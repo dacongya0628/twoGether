@@ -1,0 +1,169 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum BindingStatus {
+  active
+  ended
+}
+
+enum InvitationStatus {
+  pending
+  accepted
+  rejected
+  expired
+  cancelled
+}
+
+enum MessageType {
+  text
+  image
+}
+
+enum MessageStatus {
+  pending
+  delivered
+  read
+  failed
+}
+
+enum InteractionStatus {
+  pending
+  accepted
+  rejected
+  expired
+}
+
+model User {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  passwordHash String
+  nickname     String
+  avatar       String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  character              Character?
+  invitationsSent        CoupleInvitation[]      @relation("InvitationInviter")
+  bindingsAsA            CoupleBinding[]         @relation("BindingUserA")
+  bindingsAsB            CoupleBinding[]         @relation("BindingUserB")
+  messagesSent           Message[]               @relation("MessageSender")
+  messagesReceived       Message[]               @relation("MessageReceiver")
+  interactionsSent       InteractionInvitation[] @relation("InteractionSender")
+  interactionsReceived   InteractionInvitation[] @relation("InteractionReceiver")
+  characterEvents        CharacterEvent[]
+}
+
+model Character {
+  id             String   @id @default(cuid())
+  userId         String   @unique
+  gender         String
+  appearanceJson Json
+  positionX      Float    @default(0.5)
+  positionY      Float    @default(0.8)
+  scale          Float    @default(1)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user   User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  events CharacterEvent[]
+}
+
+model CoupleBinding {
+  id        String        @id @default(cuid())
+  userAId   String
+  userBId   String
+  status    BindingStatus @default(active)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  endedAt   DateTime?
+
+  userA                 User                    @relation("BindingUserA", fields: [userAId], references: [id])
+  userB                 User                    @relation("BindingUserB", fields: [userBId], references: [id])
+  messages              Message[]
+  interactionInvitations InteractionInvitation[]
+  characterEvents       CharacterEvent[]
+
+  @@index([userAId, status])
+  @@index([userBId, status])
+}
+
+model CoupleInvitation {
+  id            String           @id @default(cuid())
+  inviterUserId String
+  codeHash      String           @unique
+  status        InvitationStatus @default(pending)
+  expiresAt     DateTime
+  usedAt        DateTime?
+  createdAt     DateTime         @default(now())
+
+  inviter User @relation("InvitationInviter", fields: [inviterUserId], references: [id])
+
+  @@index([inviterUserId, status])
+}
+
+model Message {
+  id             String        @id @default(cuid())
+  senderUserId   String
+  receiverUserId String
+  bindingId      String
+  type           MessageType
+  content        String?       @db.VarChar(500)
+  mediaObjectKey String?
+  mediaUrl       String?
+  mediaMetadata  Json?
+  status         MessageStatus @default(pending)
+  createdAt      DateTime      @default(now())
+  deliveredAt    DateTime?
+  readAt         DateTime?
+
+  sender   User          @relation("MessageSender", fields: [senderUserId], references: [id])
+  receiver User          @relation("MessageReceiver", fields: [receiverUserId], references: [id])
+  binding  CoupleBinding @relation(fields: [bindingId], references: [id])
+
+  @@index([bindingId, createdAt])
+  @@index([receiverUserId, status])
+}
+
+model InteractionInvitation {
+  id             String             @id @default(cuid())
+  bindingId      String
+  senderUserId   String
+  receiverUserId String
+  actionId       String
+  params         Json?
+  status         InteractionStatus  @default(pending)
+  expiresAt      DateTime
+  createdAt      DateTime           @default(now())
+  handledAt      DateTime?
+
+  binding  CoupleBinding @relation(fields: [bindingId], references: [id])
+  sender   User          @relation("InteractionSender", fields: [senderUserId], references: [id])
+  receiver User          @relation("InteractionReceiver", fields: [receiverUserId], references: [id])
+
+  @@index([receiverUserId, status])
+  @@index([bindingId, status])
+}
+
+model CharacterEvent {
+  id          String   @id @default(cuid())
+  bindingId   String
+  actorUserId String
+  characterId String
+  eventType   String
+  payload     Json
+  sequence    Int
+  createdAt   DateTime @default(now())
+
+  binding   CoupleBinding @relation(fields: [bindingId], references: [id])
+  actor     User          @relation(fields: [actorUserId], references: [id])
+  character Character     @relation(fields: [characterId], references: [id])
+
+  @@unique([bindingId, sequence])
+  @@index([bindingId, createdAt])
+}

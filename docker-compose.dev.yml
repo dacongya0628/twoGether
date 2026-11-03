@@ -1,0 +1,16 @@
+services:
+  server:
+    environment:
+      NODE_ENV: development
+      JWT_ACCESS_SECRET: dev-access-secret
+      JWT_REFRESH_SECRET: dev-refresh-secret
+    # Dev overlay keeps the same image build for now; use watch later if needed.
+    restart: unless-stopped
+
+  mysql:
+    ports:
+      - "3306:3306"
+
+  redis:
+    ports:
+      - "6379:6379"

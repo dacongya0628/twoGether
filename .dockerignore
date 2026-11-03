@@ -1,0 +1,13 @@
+**/node_modules
+**/dist
+**/target
+**/.git
+**/.turbo
+**/coverage
+apps/desktop
+**/*.md
+.env
+.env.*
+!.env.example
+**/.DS_Store
+**/Thumbs.db

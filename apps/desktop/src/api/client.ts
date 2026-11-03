@@ -1,0 +1,52 @@
+const DEFAULT_BASE = "http://127.0.0.1:3000/api/v1";
+
+export class ApiError extends Error {
+  constructor(
+    public readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+function apiBase(): string {
+  return import.meta.env.VITE_API_BASE_URL ?? DEFAULT_BASE;
+}
+
+/** Authenticated JSON request helper. */
+export async function apiRequest<T>(
+  path: string,
+  options: {
+    method?: string;
+    body?: unknown;
+    token?: string | null;
+  } = {},
+): Promise<T> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (options.token) {
+    headers.Authorization = `Bearer ${options.token}`;
+  }
+
+  const response = await fetch(`${apiBase()}${path}`, {
+    method: options.method ?? "GET",
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+
+  const json = (await response.json().catch(() => ({}))) as {
+    data?: T;
+    error?: { code?: string; message?: string };
+  };
+
+  if (!response.ok) {
+    throw new ApiError(
+      json.error?.code ?? "REQUEST_FAILED",
+      json.error?.message ?? `Request failed (${response.status})`,
+    );
+  }
+
+  return json.data as T;
+}
