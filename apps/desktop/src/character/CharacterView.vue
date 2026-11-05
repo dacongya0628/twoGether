@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from "vue";
-import { getAction, type ActionId } from "./animations";
+import {
+  getAction,
+  STAGE_HEIGHT,
+  STAGE_WIDTH,
+  type ActionId,
+} from "./animations";
 
 const props = defineProps<{
   action: ActionId;
@@ -12,39 +17,129 @@ const emit = defineEmits<{
   openPanel: [];
 }>();
 
-const currentFrame = ref(getAction(props.action).frames[0]);
+const canvasRef = ref<HTMLCanvasElement | null>(null);
+const imageCache = new Map<string, HTMLImageElement>();
+
 let frameIndex = 0;
-let timer: number | undefined;
+let rafId = 0;
+let lastTs = 0;
+let playingAction: ActionId = props.action;
+let playingLoop = true;
+let playingFrames: string[] = getAction(props.action).frames;
+let frameDurationMs = 1000 / getAction(props.action).fps;
 
-function play(actionId: ActionId) {
-  if (timer) {
-    window.clearInterval(timer);
-    timer = undefined;
+function loadImage(src: string): Promise<HTMLImageElement> {
+  const cached = imageCache.get(src);
+  if (cached && cached.complete) return Promise.resolve(cached);
+
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.decoding = "async";
+    img.onload = () => {
+      imageCache.set(src, img);
+      resolve(img);
+    };
+    img.onerror = () => reject(new Error(`Failed to load ${src}`));
+    img.src = src;
+  });
+}
+
+async function preload(frames: string[]) {
+  await Promise.all(frames.map((src) => loadImage(src)));
+}
+
+/** Same-size frames: always draw full-bleed at fixed integer rect. */
+function drawFrame(src: string) {
+  const canvas = canvasRef.value;
+  if (!canvas) return;
+  const img = imageCache.get(src);
+  if (!img) return;
+
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  if (canvas.width !== STAGE_WIDTH || canvas.height !== STAGE_HEIGHT) {
+    canvas.width = STAGE_WIDTH;
+    canvas.height = STAGE_HEIGHT;
   }
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.clearRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
+  ctx.drawImage(img, 0, 0, STAGE_WIDTH, STAGE_HEIGHT);
+}
+
+function stopLoop() {
+  if (rafId) {
+    cancelAnimationFrame(rafId);
+    rafId = 0;
+  }
+}
+
+function tick(ts: number) {
+  if (!lastTs) lastTs = ts;
+  const elapsed = ts - lastTs;
+
+  if (elapsed >= frameDurationMs) {
+    lastTs += frameDurationMs;
+    if (ts - lastTs > frameDurationMs) {
+      lastTs = ts;
+    }
+
+    if (playingLoop) {
+      frameIndex = (frameIndex + 1) % playingFrames.length;
+      drawFrame(playingFrames[frameIndex]);
+    } else if (frameIndex < playingFrames.length - 1) {
+      frameIndex += 1;
+      drawFrame(playingFrames[frameIndex]);
+    } else {
+      stopLoop();
+      return;
+    }
+  }
+
+  rafId = requestAnimationFrame(tick);
+}
+
+async function play(actionId: ActionId) {
+  stopLoop();
   const config = getAction(actionId);
+  playingAction = actionId;
+  playingLoop = config.loop;
+  playingFrames = config.frames;
+  frameDurationMs = 1000 / config.fps;
   frameIndex = 0;
-  currentFrame.value = config.frames[0];
+  lastTs = 0;
 
-  if (config.frames.length <= 1) return;
+  if (!playingFrames.length) return;
 
-  const intervalMs = Math.max(40, Math.round(1000 / config.fps));
-  timer = window.setInterval(() => {
-    frameIndex = (frameIndex + 1) % config.frames.length;
-    currentFrame.value = config.frames[frameIndex];
-  }, intervalMs);
+  await preload(playingFrames);
+  if (playingAction !== actionId) return;
+
+  const canvas = canvasRef.value;
+  if (canvas) {
+    canvas.width = STAGE_WIDTH;
+    canvas.height = STAGE_HEIGHT;
+  }
+
+  drawFrame(playingFrames[0]);
+  if (playingFrames.length > 1) {
+    rafId = requestAnimationFrame(tick);
+  }
 }
 
 watch(
   () => props.action,
-  (actionId) => play(actionId),
-  { immediate: true },
+  (actionId) => {
+    void play(actionId);
+  },
 );
 
-onMounted(() => play(props.action));
-
-onUnmounted(() => {
-  if (timer) window.clearInterval(timer);
+onMounted(() => {
+  void play(props.action);
 });
+
+onUnmounted(() => stopLoop());
 
 /** Only start window drag after a small move so dblclick can fire. */
 function onMouseDown(event: MouseEvent) {
@@ -77,19 +172,26 @@ function onMouseDown(event: MouseEvent) {
 <template>
   <div
     class="stage"
-    :style="{ transform: `scale(${scale})` }"
+    :style="{
+      width: `${STAGE_WIDTH}px`,
+      height: `${STAGE_HEIGHT}px`,
+      transform: `scale(${scale})`,
+    }"
     @mousedown.left="onMouseDown"
     @dblclick.stop.prevent="emit('openPanel')"
     @contextmenu.prevent="emit('openPanel')"
   >
-    <img class="sprite" :src="currentFrame" alt="character" draggable="false" />
+    <canvas
+      ref="canvasRef"
+      class="sprite"
+      :width="STAGE_WIDTH"
+      :height="STAGE_HEIGHT"
+    />
   </div>
 </template>
 
 <style scoped>
 .stage {
-  width: 180px;
-  height: 240px;
   display: grid;
   place-items: end center;
   transform-origin: center bottom;
@@ -102,12 +204,8 @@ function onMouseDown(event: MouseEvent) {
 }
 
 .sprite {
-  max-width: 180px;
-  max-height: 240px;
-  width: auto;
-  height: auto;
-  object-fit: contain;
+  width: 238px;
+  height: 400px;
   pointer-events: none;
-  -webkit-user-drag: none;
 }
 </style>
