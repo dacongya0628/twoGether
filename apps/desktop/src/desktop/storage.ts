@@ -7,6 +7,8 @@ export interface PetWindowState {
   /** Playback frames per second for character animations. */
   fps: number;
   clickThrough: boolean;
+  /** Display name of the pet owner (shown on say page). */
+  ownerName: string;
   /** Short code for the public say-page → pet bubble relay. */
   inboxCode?: string;
 }
@@ -17,6 +19,7 @@ const DEFAULT_STATE: PetWindowState = {
   scale: 1,
   fps: 12,
   clickThrough: false,
+  ownerName: "",
 };
 
 const store = new LazyStore("pet-settings.json");

@@ -1,6 +1,9 @@
 FROM node:22-bookworm-slim AS base
 WORKDIR /app
-RUN apt-get update \
+# Use Aliyun Debian mirror (official deb.debian.org is often slow on CN servers).
+RUN sed -i 's/deb.debian.org/mirrors.aliyun.com/g' /etc/apt/sources.list.d/debian.sources \
+  && sed -i 's/deb.debian.org/mirrors.aliyun.com/g' /etc/apt/sources.list || true \
+  && apt-get update \
   && apt-get install -y --no-install-recommends openssl ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
   && npm config set registry https://registry.npmmirror.com \
@@ -28,7 +31,7 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/packages/shared ./packages/shared
 COPY --from=build /app/apps/server ./apps/server
 COPY docker/server/docker-entrypoint.js /docker-entrypoint.js
-EXPOSE 3000
+EXPOSE 9424
 WORKDIR /app/apps/server
 ENTRYPOINT ["node", "/docker-entrypoint.js"]
 CMD ["node", "dist/main.js"]

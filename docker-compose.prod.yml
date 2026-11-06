@@ -1,10 +1,5 @@
 services:
-  mysql:
-    ports: []
-
-  redis:
-    ports: []
-
+  # mysql/redis stay on Docker network only — no host 3306/6379 (avoids BT MySQL conflict).
   server:
     environment:
       NODE_ENV: production

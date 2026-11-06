@@ -11,12 +11,16 @@ const fps = ref(12);
 const clickThrough = ref(false);
 const petVisible = ref(true);
 const inboxCode = ref("");
+const ownerName = ref("");
 const copied = ref(false);
 
 const sayPageBase = import.meta.env.VITE_SAY_PAGE_URL ?? "http://127.0.0.1:5926";
 const shareUrl = computed(() => {
   const base = sayPageBase.replace(/\/$/, "");
-  return `${base}/?code=${inboxCode.value}`;
+  const params = new URLSearchParams({ code: inboxCode.value });
+  const name = ownerName.value.trim();
+  if (name) params.set("name", name);
+  return `${base}/?${params.toString()}`;
 });
 
 onMounted(async () => {
@@ -24,8 +28,15 @@ onMounted(async () => {
   scale.value = state.scale;
   fps.value = state.fps ?? 12;
   clickThrough.value = state.clickThrough;
+  ownerName.value = state.ownerName ?? "";
   inboxCode.value = await ensureInboxCode(createInboxCode);
 });
+
+async function onOwnerNameChange() {
+  const name = ownerName.value.trim().slice(0, 20);
+  ownerName.value = name;
+  await savePetState({ ownerName: name });
+}
 
 async function triggerAction(actionId: ActionId) {
   await emitAction(actionId);
@@ -76,6 +87,16 @@ async function copyShareUrl() {
     <section>
       <h2>留言入口</h2>
       <p class="hint">别人打开下面链接，发一句话，桌宠头顶会弹出消息框。</p>
+      <label class="owner-row">
+        <span>主人名字</span>
+        <input
+          v-model="ownerName"
+          type="text"
+          maxlength="20"
+          placeholder="例如：小聪"
+          @change="onOwnerNameChange"
+        />
+      </label>
       <label class="row code-row">
         <span>收件码</span>
         <strong>{{ inboxCode || "——" }}</strong>
@@ -214,6 +235,26 @@ button.secondary {
 .row em {
   white-space: nowrap;
   justify-self: end;
+}
+
+.owner-row {
+  display: grid;
+  grid-template-columns: 88px 1fr;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+  font-size: 14px;
+}
+
+.owner-row input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #c9d4e2;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 14px;
+  color: #1f2a37;
+  background: #fff;
 }
 
 .code-row {
