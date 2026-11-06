@@ -1,4 +1,4 @@
-const DEFAULT_BASE = "http://127.0.0.1:3000/api/v1";
+const DEFAULT_BASE = "http://127.0.0.1:9424/api/v1";
 
 export class ApiError extends Error {
   constructor(
@@ -10,8 +10,13 @@ export class ApiError extends Error {
   }
 }
 
-function apiBase(): string {
+/** Public API base URL (also used by inbox SSE). */
+export function apiBaseUrl(): string {
   return import.meta.env.VITE_API_BASE_URL ?? DEFAULT_BASE;
+}
+
+function apiBase(): string {
+  return apiBaseUrl();
 }
 
 /** Authenticated JSON request helper. */

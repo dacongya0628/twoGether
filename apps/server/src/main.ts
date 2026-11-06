@@ -18,7 +18,7 @@ async function bootstrap() {
     }),
   );
   app.useGlobalFilters(new AllExceptionsFilter());
-  const port = Number(process.env.PORT ?? 3000);
+  const port = Number(process.env.PORT ?? 9424);
   await app.listen(port);
 }
 

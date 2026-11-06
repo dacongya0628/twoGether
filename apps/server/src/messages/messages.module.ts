@@ -1,5 +1,10 @@
 import { Module } from "@nestjs/common";
+import { InboxHub } from "./inbox.hub";
+import { MessagesController } from "./messages.controller";
 
-/** Messages skeleton — implemented in phase 5. */
-@Module({})
+/** Live inbox relay (SSE); no message storage. */
+@Module({
+  controllers: [MessagesController],
+  providers: [InboxHub],
+})
 export class MessagesModule {}

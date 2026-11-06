@@ -19,20 +19,21 @@ const WAVE_FRAMES = toSortedFrames(
   }) as Record<string, string>,
 );
 
-/** Art authored at 12fps; all frames share 476x800. */
+const HEART_FRAMES = toSortedFrames(
+  import.meta.glob("../assets/characters/male/heart/*.png", {
+    eager: true,
+    import: "default",
+  }) as Record<string, string>,
+);
+
+/** Art authored at 12fps. Frame pixel size is read from images at runtime. */
 export const CHARACTER_FPS = 12;
-export const SOURCE_WIDTH = 476;
-export const SOURCE_HEIGHT = 800;
 
-/**
- * Exact 0.5 scale avoids sub-pixel resize jitter.
- * Display size = 238 x 400.
- */
-export const DISPLAY_SCALE = 0.5;
-export const STAGE_WIDTH = SOURCE_WIDTH * DISPLAY_SCALE;
-export const STAGE_HEIGHT = SOURCE_HEIGHT * DISPLAY_SCALE;
+/** Prefer exact 0.5 when possible; otherwise fit by max height. */
+export const PREFERRED_SCALE = 0.5;
+export const MAX_DISPLAY_HEIGHT = 400;
 
-export type ActionId = "idle" | "wave";
+export type ActionId = "idle" | "wave" | "heart";
 
 export interface AnimationConfig {
   actionId: ActionId;
@@ -60,8 +61,36 @@ export const ACTIONS: AnimationConfig[] = [
     durationMs: Math.ceil((WAVE_FRAMES.length / CHARACTER_FPS) * 1000),
     loop: false,
   },
+  {
+    actionId: "heart",
+    label: "比心",
+    frames: HEART_FRAMES,
+    fps: CHARACTER_FPS,
+    durationMs: Math.ceil((HEART_FRAMES.length / CHARACTER_FPS) * 1000),
+    loop: false,
+  },
 ];
 
 export function getAction(actionId: ActionId): AnimationConfig {
   return ACTIONS.find((item) => item.actionId === actionId) ?? ACTIONS[0];
+}
+
+/** Pick a display scale from source size (no hardcoded width/height). */
+export function resolveDisplaySize(sourceW: number, sourceH: number): {
+  scale: number;
+  width: number;
+  height: number;
+} {
+  const halfW = sourceW * PREFERRED_SCALE;
+  const halfH = sourceH * PREFERRED_SCALE;
+  if (Number.isInteger(halfW) && Number.isInteger(halfH) && halfH <= MAX_DISPLAY_HEIGHT) {
+    return { scale: PREFERRED_SCALE, width: halfW, height: halfH };
+  }
+
+  const scale = Math.min(1, MAX_DISPLAY_HEIGHT / sourceH);
+  return {
+    scale,
+    width: Math.max(1, Math.round(sourceW * scale)),
+    height: Math.max(1, Math.round(sourceH * scale)),
+  };
 }

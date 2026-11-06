@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>对桌宠说一句话</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #eef3f8;
+        --card: #ffffff;
+        --text: #1f2a37;
+        --muted: #5b6b7c;
+        --accent: #2f6fed;
+        --accent-hover: #245bd0;
+        --danger: #b42318;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        color: var(--text);
+        background: linear-gradient(160deg, #f7fbff 0%, #eef3f8 55%, #e8eef6 100%);
+      }
+
+      main {
+        width: min(100%, 420px);
+        background: var(--card);
+        border-radius: 18px;
+        padding: 28px 24px;
+        box-shadow: 0 12px 40px rgba(20, 40, 80, 0.1);
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 24px;
+      }
+
+      p {
+        margin: 8px 0 0;
+        color: var(--muted);
+        font-size: 14px;
+        line-height: 1.5;
+      }
+
+      form {
+        margin-top: 22px;
+        display: grid;
+        gap: 12px;
+      }
+
+      label {
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      input {
+        width: 100%;
+        margin-top: 6px;
+        border: 1px solid #c9d4e2;
+        border-radius: 12px;
+        padding: 12px 14px;
+        font-size: 16px;
+        color: var(--text);
+      }
+
+      input:focus {
+        outline: 2px solid rgba(47, 111, 237, 0.35);
+        border-color: var(--accent);
+      }
+
+      button {
+        border: 0;
+        border-radius: 12px;
+        padding: 12px 16px;
+        background: var(--accent);
+        color: #fff;
+        font-size: 15px;
+        cursor: pointer;
+      }
+
+      button:hover:not(:disabled) {
+        background: var(--accent-hover);
+      }
+
+      button:disabled {
+        opacity: 0.65;
+        cursor: not-allowed;
+      }
+
+      .status {
+        min-height: 20px;
+        margin-top: 14px;
+        font-size: 13px;
+      }
+
+      .status.ok {
+        color: #027a48;
+      }
+
+      .status.err {
+        color: var(--danger);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>对桌宠说一句话</h1>
+      <p>输入想说的话并发送，对方桌面上的人物会弹出消息框。</p>
+      <form id="say-form">
+        <div>
+          <label for="text">想说的话</label>
+          <input
+            id="text"
+            name="text"
+            type="text"
+            maxlength="100"
+            placeholder="今天也要加油呀"
+            autocomplete="off"
+            required
+          />
+        </div>
+        <button id="submit" type="submit">发送</button>
+      </form>
+      <p id="status" class="status" aria-live="polite"></p>
+    </main>
+    <script>
+      const params = new URLSearchParams(location.search);
+      const code = (params.get("code") || "").trim().toUpperCase();
+      // Prefer ?api=; otherwise same host as this page (LAN IP works); fallback localhost.
+      const defaultApi =
+        "http://" + (location.hostname || "127.0.0.1") + ":9424/api/v1";
+      const apiBase = (params.get("api") || defaultApi).replace(/\/$/, "");
+      const form = document.getElementById("say-form");
+      const input = document.getElementById("text");
+      const button = document.getElementById("submit");
+      const status = document.getElementById("status");
+
+      function setStatus(message, kind) {
+        status.textContent = message;
+        status.className = "status" + (kind ? " " + kind : "");
+      }
+
+      if (!/^[A-Z0-9]{6}$/.test(code)) {
+        setStatus("链接缺少有效收件码，请使用控制面板里的分享链接。", "err");
+        button.disabled = true;
+        input.disabled = true;
+      }
+
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const text = input.value.trim();
+        if (!text) {
+          setStatus("请先输入一句话。", "err");
+          return;
+        }
+
+        button.disabled = true;
+        setStatus("发送中…");
+        try {
+          const response = await fetch(
+            apiBase + "/inbox/" + encodeURIComponent(code) + "/messages",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ text }),
+            },
+          );
+          const json = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            throw new Error(
+              (json.error && json.error.message) || "发送失败（" + response.status + "）",
+            );
+          }
+          input.value = "";
+          setStatus("已发送，对方桌宠会弹出这句话。", "ok");
+        } catch (error) {
+          setStatus(error.message || "发送失败", "err");
+        } finally {
+          button.disabled = false;
+        }
+      });
+    </script>
+  </body>
+</html>

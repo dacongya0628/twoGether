@@ -2,22 +2,25 @@
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import {
   getAction,
-  STAGE_HEIGHT,
-  STAGE_WIDTH,
+  resolveDisplaySize,
   type ActionId,
 } from "./animations";
 
 const props = defineProps<{
   action: ActionId;
   scale: number;
+  fps: number;
 }>();
 
 const emit = defineEmits<{
   dragStart: [];
+  select: [];
   openPanel: [];
 }>();
 
 const canvasRef = ref<HTMLCanvasElement | null>(null);
+const stageWidth = ref(200);
+const stageHeight = ref(274);
 const imageCache = new Map<string, HTMLImageElement>();
 
 let frameIndex = 0;
@@ -26,7 +29,9 @@ let lastTs = 0;
 let playingAction: ActionId = props.action;
 let playingLoop = true;
 let playingFrames: string[] = getAction(props.action).frames;
-let frameDurationMs = 1000 / getAction(props.action).fps;
+let frameDurationMs = 1000 / Math.max(1, props.fps);
+let drawW = 200;
+let drawH = 274;
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   const cached = imageCache.get(src);
@@ -48,6 +53,21 @@ async function preload(frames: string[]) {
   await Promise.all(frames.map((src) => loadImage(src)));
 }
 
+/** Apply canvas size from first frame's natural pixels. */
+function applySourceSize(img: HTMLImageElement) {
+  const size = resolveDisplaySize(img.naturalWidth, img.naturalHeight);
+  drawW = size.width;
+  drawH = size.height;
+  stageWidth.value = size.width;
+  stageHeight.value = size.height;
+
+  const canvas = canvasRef.value;
+  if (canvas) {
+    canvas.width = drawW;
+    canvas.height = drawH;
+  }
+}
+
 /** Same-size frames: always draw full-bleed at fixed integer rect. */
 function drawFrame(src: string) {
   const canvas = canvasRef.value;
@@ -58,15 +78,15 @@ function drawFrame(src: string) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
-  if (canvas.width !== STAGE_WIDTH || canvas.height !== STAGE_HEIGHT) {
-    canvas.width = STAGE_WIDTH;
-    canvas.height = STAGE_HEIGHT;
+  if (canvas.width !== drawW || canvas.height !== drawH) {
+    canvas.width = drawW;
+    canvas.height = drawH;
   }
 
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  ctx.clearRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
-  ctx.drawImage(img, 0, 0, STAGE_WIDTH, STAGE_HEIGHT);
+  ctx.clearRect(0, 0, drawW, drawH);
+  ctx.drawImage(img, 0, 0, drawW, drawH);
 }
 
 function stopLoop() {
@@ -107,7 +127,7 @@ async function play(actionId: ActionId) {
   playingAction = actionId;
   playingLoop = config.loop;
   playingFrames = config.frames;
-  frameDurationMs = 1000 / config.fps;
+  frameDurationMs = 1000 / Math.max(1, props.fps);
   frameIndex = 0;
   lastTs = 0;
 
@@ -116,11 +136,8 @@ async function play(actionId: ActionId) {
   await preload(playingFrames);
   if (playingAction !== actionId) return;
 
-  const canvas = canvasRef.value;
-  if (canvas) {
-    canvas.width = STAGE_WIDTH;
-    canvas.height = STAGE_HEIGHT;
-  }
+  const first = imageCache.get(playingFrames[0]);
+  if (first) applySourceSize(first);
 
   drawFrame(playingFrames[0]);
   if (playingFrames.length > 1) {
@@ -135,13 +152,20 @@ watch(
   },
 );
 
+watch(
+  () => props.fps,
+  (fps) => {
+    frameDurationMs = 1000 / Math.max(1, fps);
+  },
+);
+
 onMounted(() => {
   void play(props.action);
 });
 
 onUnmounted(() => stopLoop());
 
-/** Only start window drag after a small move so dblclick can fire. */
+/** Drag to move window; click (no move) selects character for action orbs. */
 function onMouseDown(event: MouseEvent) {
   if (event.button !== 0) return;
   const startX = event.screenX;
@@ -159,13 +183,18 @@ function onMouseDown(event: MouseEvent) {
     }
   };
 
+  const onUp = () => {
+    cleanup();
+    if (!dragging) emit("select");
+  };
+
   const cleanup = () => {
     window.removeEventListener("mousemove", onMove);
-    window.removeEventListener("mouseup", cleanup);
+    window.removeEventListener("mouseup", onUp);
   };
 
   window.addEventListener("mousemove", onMove);
-  window.addEventListener("mouseup", cleanup);
+  window.addEventListener("mouseup", onUp);
 }
 </script>
 
@@ -173,8 +202,8 @@ function onMouseDown(event: MouseEvent) {
   <div
     class="stage"
     :style="{
-      width: `${STAGE_WIDTH}px`,
-      height: `${STAGE_HEIGHT}px`,
+      width: `${stageWidth}px`,
+      height: `${stageHeight}px`,
       transform: `scale(${scale})`,
     }"
     @mousedown.left="onMouseDown"
@@ -184,8 +213,9 @@ function onMouseDown(event: MouseEvent) {
     <canvas
       ref="canvasRef"
       class="sprite"
-      :width="STAGE_WIDTH"
-      :height="STAGE_HEIGHT"
+      :width="stageWidth"
+      :height="stageHeight"
+      :style="{ width: `${stageWidth}px`, height: `${stageHeight}px` }"
     />
   </div>
 </template>
@@ -204,8 +234,6 @@ function onMouseDown(event: MouseEvent) {
 }
 
 .sprite {
-  width: 238px;
-  height: 400px;
   pointer-events: none;
 }
 </style>
