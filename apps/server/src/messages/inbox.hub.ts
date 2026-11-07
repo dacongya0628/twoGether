@@ -26,6 +26,12 @@ export class InboxHub {
     if (set.size === 0) this.clients.delete(key);
   }
 
+  /** Whether any desktop SSE client is listening for this code. */
+  isOnline(code: string): boolean {
+    const set = this.clients.get(code.toUpperCase());
+    return !!set && set.size > 0;
+  }
+
   /** Push a JSON payload to all listeners; returns delivered client count. */
   publish(code: string, data: Record<string, unknown>): number {
     const set = this.clients.get(code.toUpperCase());

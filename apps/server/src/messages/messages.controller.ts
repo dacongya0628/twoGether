@@ -21,6 +21,13 @@ const CODE_RE = /^[A-Za-z0-9]{6}$/;
 export class MessagesController {
   constructor(private readonly hub: InboxHub) {}
 
+  /** Public webpage checks whether the desktop pet is listening. */
+  @Get(":code/status")
+  status(@Param("code") code: string) {
+    this.assertCode(code);
+    return { data: { online: this.hub.isOnline(code) } };
+  }
+
   /** Desktop keeps this SSE open to receive live say-messages. */
   @Get(":code/stream")
   stream(

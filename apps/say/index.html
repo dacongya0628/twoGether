@@ -3,7 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>TwoGether 留言</title>
+    <title>TwoGether</title>
+    <link rel="icon" type="image/png" href="./logo.png" />
+    <link rel="apple-touch-icon" href="./logo.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -110,6 +112,44 @@
         margin: 4px 0 0;
         color: var(--muted);
         font-size: 12px;
+      }
+
+      .presence {
+        margin-left: auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex: 0 0 auto;
+        padding: 5px 10px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.85);
+        border: 1px solid #d7ebfa;
+        font-size: 12px;
+        font-weight: 800;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+
+      .presence-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #b7b0a8;
+        box-shadow: 0 0 0 3px rgba(183, 176, 168, 0.25);
+      }
+
+      .presence.online {
+        color: var(--ok);
+        border-color: rgba(47, 155, 106, 0.35);
+      }
+
+      .presence.online .presence-dot {
+        background: #2f9b6a;
+        box-shadow: 0 0 0 3px rgba(47, 155, 106, 0.22);
+      }
+
+      .presence.offline {
+        color: var(--muted);
       }
 
       .lead {
@@ -471,6 +511,10 @@
             <h1 id="title">给桌宠留句话</h1>
             <p>和小家伙待在一起</p>
           </div>
+          <div id="presence" class="presence offline" aria-live="polite">
+            <span class="presence-dot" aria-hidden="true"></span>
+            <span id="presence-text">检测中</span>
+          </div>
         </header>
 
         <p id="subtitle" class="lead">
@@ -583,43 +627,87 @@
       const status = document.getElementById("status");
       const title = document.getElementById("title");
       const subtitle = document.getElementById("subtitle");
+      const presence = document.getElementById("presence");
+      const presenceText = document.getElementById("presence-text");
       const actionButtons = Array.from(
         document.querySelectorAll("#action-row [data-action]"),
       );
       const codeOk = /^[A-Z0-9]{6}$/.test(code);
+      let busy = false;
+      let petOnline = false;
 
       function setStatus(message, kind) {
         status.textContent = message;
         status.className = "status" + (kind ? " " + kind : "");
       }
 
-      function setBusy(busy) {
-        button.disabled = busy || !codeOk;
-        input.disabled = busy || !codeOk;
+      /** Sync input/action disabled state from code / online / busy. */
+      function applyControls() {
+        const disabled = busy || !codeOk || !petOnline;
+        button.disabled = disabled;
+        input.disabled = disabled;
         actionButtons.forEach((btn) => {
-          btn.disabled = busy || !codeOk;
+          btn.disabled = disabled;
         });
+      }
+
+      function setBusy(next) {
+        busy = next;
+        applyControls();
+      }
+
+      function setPresence(online) {
+        const prev = petOnline;
+        petOnline = online;
+        presence.className = "presence " + (online ? "online" : "offline");
+        presenceText.textContent = online ? "在线" : "离线";
+        applyControls();
+        if (!codeOk) return;
+        if (!online) {
+          setStatus("对方桌宠现在不在线，留言和动作暂时不可用。", "err");
+        } else if (!prev) {
+          setStatus("桌宠在线啦，可以留言了～", "ok");
+        }
+      }
+
+      /** Poll whether desktop SSE is listening for this code. */
+      async function refreshPresence() {
+        if (!codeOk) return;
+        try {
+          const response = await fetch(
+            apiBase + "/inbox/" + encodeURIComponent(code) + "/status",
+          );
+          const json = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            throw new Error("status failed");
+          }
+          setPresence(!!(json.data && json.data.online));
+        } catch {
+          setPresence(false);
+          setStatus("无法确认桌宠状态，请稍后再试。", "err");
+        }
       }
 
       if (ownerName) {
         title.textContent = "给「" + ownerName + "」留句话";
         subtitle.textContent =
           "写给 " + ownerName + " 的桌宠，也可以点下面按钮让它动一动～";
-        document.title = "给" + ownerName + "的桌宠留言";
       }
 
       if (!codeOk) {
         setStatus("链接缺少有效收件码，请使用控制面板里的分享链接。", "err");
-        setBusy(false);
-        button.disabled = true;
-        input.disabled = true;
-        actionButtons.forEach((btn) => {
-          btn.disabled = true;
-        });
+        presence.className = "presence offline";
+        presenceText.textContent = "无效";
+        applyControls();
+      } else {
+        applyControls();
+        refreshPresence();
+        setInterval(refreshPresence, 5000);
       }
 
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
+        if (!petOnline) return;
         const text = input.value.trim();
         if (!text) {
           setStatus("请先输入一句话呀～", "err");
@@ -647,6 +735,7 @@
           setStatus("送到啦！对方桌宠会看到～", "ok");
         } catch (error) {
           setStatus(error.message || "发送失败", "err");
+          refreshPresence();
         } finally {
           setBusy(false);
         }
@@ -654,6 +743,7 @@
 
       actionButtons.forEach((btn) => {
         btn.addEventListener("click", async () => {
+          if (!petOnline) return;
           const actionId = btn.getAttribute("data-action");
           if (!actionId) return;
           setBusy(true);
@@ -677,6 +767,7 @@
             setStatus("桌宠开始表演啦～", "ok");
           } catch (error) {
             setStatus(error.message || "动作发送失败", "err");
+            refreshPresence();
           } finally {
             setBusy(false);
           }
