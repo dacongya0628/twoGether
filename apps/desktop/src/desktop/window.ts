@@ -11,6 +11,11 @@ export async function setClickThrough(enabled: boolean): Promise<void> {
   await getCurrentWindow().setIgnoreCursorEvents(enabled);
 }
 
+/** Keep the current window above others. */
+export async function setAlwaysOnTop(enabled: boolean): Promise<void> {
+  await getCurrentWindow().setAlwaysOnTop(enabled);
+}
+
 /** Start native window drag. */
 export async function startWindowDrag(): Promise<void> {
   await getCurrentWindow().startDragging();

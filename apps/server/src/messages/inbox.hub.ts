@@ -1,7 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import type { Response } from "express";
 
-/** In-memory SSE fan-out; messages are not stored. */
+/** In-memory SSE fan-out; payloads are not stored. */
 @Injectable()
 export class InboxHub {
   private readonly clients = new Map<string, Set<Response>>();
@@ -26,12 +26,12 @@ export class InboxHub {
     if (set.size === 0) this.clients.delete(key);
   }
 
-  /** Push a one-shot message to all listeners; returns delivered client count. */
-  publish(code: string, text: string): number {
+  /** Push a JSON payload to all listeners; returns delivered client count. */
+  publish(code: string, data: Record<string, unknown>): number {
     const set = this.clients.get(code.toUpperCase());
     if (!set || set.size === 0) return 0;
 
-    const payload = `data: ${JSON.stringify({ text })}\n\n`;
+    const payload = `data: ${JSON.stringify(data)}\n\n`;
     let delivered = 0;
     for (const res of [...set]) {
       try {

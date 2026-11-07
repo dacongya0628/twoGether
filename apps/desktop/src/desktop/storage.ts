@@ -1,4 +1,9 @@
 import { LazyStore } from "@tauri-apps/plugin-store";
+import {
+  DEFAULT_REMINDERS,
+  normalizeReminders,
+  type ReminderSettings,
+} from "./reminders";
 
 export interface PetWindowState {
   x: number;
@@ -7,10 +12,14 @@ export interface PetWindowState {
   /** Playback frames per second for character animations. */
   fps: number;
   clickThrough: boolean;
+  /** Keep pet window above other windows. */
+  alwaysOnTop: boolean;
   /** Display name of the pet owner (shown on say page). */
   ownerName: string;
   /** Short code for the public say-page → pet bubble relay. */
   inboxCode?: string;
+  /** Local care reminders. */
+  reminders: ReminderSettings;
 }
 
 const DEFAULT_STATE: PetWindowState = {
@@ -19,7 +28,9 @@ const DEFAULT_STATE: PetWindowState = {
   scale: 1,
   fps: 12,
   clickThrough: false,
+  alwaysOnTop: true,
   ownerName: "",
+  reminders: structuredClone(DEFAULT_REMINDERS),
 };
 
 const store = new LazyStore("pet-settings.json");
@@ -36,6 +47,8 @@ export async function loadPetState(): Promise<PetWindowState> {
   const saved = await store.get<PetWindowState>("pet");
   const merged = { ...DEFAULT_STATE, ...(saved ?? {}) };
   merged.fps = normalizeFps(merged.fps);
+  merged.alwaysOnTop = saved?.alwaysOnTop ?? DEFAULT_STATE.alwaysOnTop;
+  merged.reminders = normalizeReminders(saved?.reminders ?? merged.reminders);
   return merged;
 }
 
@@ -43,6 +56,7 @@ export async function loadPetState(): Promise<PetWindowState> {
 export async function savePetState(state: Partial<PetWindowState>): Promise<void> {
   const current = await loadPetState();
   const next = { ...current, ...state };
+  if (state.reminders) next.reminders = normalizeReminders(state.reminders);
   await store.set("pet", next);
   await store.save();
 }

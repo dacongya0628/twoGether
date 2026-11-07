@@ -36,6 +36,8 @@ fn set_pet_visible(app: AppHandle, visible: bool) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_store::Builder::new().build())
+        .plugin(tauri_plugin_autostart::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![open_panel, set_pet_visible])
         .setup(|app| {
             let show_pet = MenuItem::with_id(app, "show_pet", "显示角色", true, None::<&str>)?;

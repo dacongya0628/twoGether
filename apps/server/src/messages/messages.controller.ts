@@ -12,6 +12,7 @@ import {
 } from "@nestjs/common";
 import type { Request, Response } from "express";
 import { InboxHub } from "./inbox.hub";
+import { SendInboxActionDto } from "./dto/send-inbox-action.dto";
 import { SendInboxMessageDto } from "./dto/send-inbox-message.dto";
 
 const CODE_RE = /^[A-Za-z0-9]{6}$/;
@@ -56,7 +57,26 @@ export class MessagesController {
       });
     }
 
-    const delivered = this.hub.publish(code, text);
+    const delivered = this.hub.publish(code, { type: "message", text });
+    if (delivered === 0) {
+      throw new NotFoundException({
+        code: "INBOX_OFFLINE",
+        message: "Inbox is offline",
+      });
+    }
+
+    return { data: { ok: true, delivered } };
+  }
+
+  /** Public webpage triggers a pet action here; not persisted. */
+  @Post(":code/actions")
+  @HttpCode(200)
+  sendAction(@Param("code") code: string, @Body() dto: SendInboxActionDto) {
+    this.assertCode(code);
+    const delivered = this.hub.publish(code, {
+      type: "action",
+      actionId: dto.actionId,
+    });
     if (delivered === 0) {
       throw new NotFoundException({
         code: "INBOX_OFFLINE",

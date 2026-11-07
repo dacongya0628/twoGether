@@ -3,17 +3,22 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>对桌宠说一句话</title>
+    <title>TwoGether 留言</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;800&family=ZCOOL+KuaiLe&display=swap"
+      rel="stylesheet"
+    />
     <style>
       :root {
-        color-scheme: light;
-        --bg: #eef3f8;
-        --card: #ffffff;
-        --text: #1f2a37;
-        --muted: #5b6b7c;
-        --accent: #2f6fed;
-        --accent-hover: #245bd0;
-        --danger: #b42318;
+        --sky: #6eb6f0;
+        --sky-deep: #3f92d8;
+        --ink: #4a3428;
+        --muted: #8a7366;
+        --line: rgba(110, 182, 240, 0.35);
+        --danger: #d36b7d;
+        --ok: #2f9b6a;
       }
 
       * {
@@ -25,118 +30,271 @@
         min-height: 100vh;
         display: grid;
         place-items: center;
-        padding: 24px;
-        font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-        color: var(--text);
-        background: linear-gradient(160deg, #f7fbff 0%, #eef3f8 55%, #e8eef6 100%);
+        padding: 20px 14px 32px;
+        color: var(--ink);
+        font-family: "Nunito", "PingFang SC", "Microsoft YaHei", sans-serif;
+        background:
+          radial-gradient(circle at 12% 18%, rgba(255, 194, 209, 0.4), transparent 42%),
+          radial-gradient(circle at 88% 8%, rgba(255, 236, 170, 0.5), transparent 36%),
+          linear-gradient(165deg, #dff1ff 0%, #f7fbff 42%, #fff3e9 100%);
       }
 
-      main {
+      .shell {
         width: min(100%, 420px);
-        background: var(--card);
-        border-radius: 18px;
-        padding: 28px 24px;
-        box-shadow: 0 12px 40px rgba(20, 40, 80, 0.1);
+        position: relative;
       }
 
-      h1 {
+      .blob {
+        position: absolute;
+        border-radius: 50%;
+        filter: blur(10px);
+        pointer-events: none;
+        z-index: 0;
+      }
+
+      .blob-a {
+        width: 120px;
+        height: 120px;
+        left: -28px;
+        bottom: 10%;
+        background: rgba(110, 182, 240, 0.2);
+      }
+
+      .blob-b {
+        width: 96px;
+        height: 96px;
+        right: -20px;
+        top: 16%;
+        background: rgba(255, 194, 209, 0.24);
+      }
+
+      .card {
+        position: relative;
+        z-index: 1;
+        padding: 16px 16px 18px;
+        border-radius: 22px;
+        background: rgba(255, 255, 255, 0.88);
+        border: 2px solid var(--line);
+        box-shadow: 0 12px 26px rgba(90, 140, 190, 0.12);
+        backdrop-filter: blur(8px);
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 14px;
+        padding: 8px 10px;
+        border-radius: 16px;
+        background: rgba(255, 255, 255, 0.75);
+        border: 2px solid var(--line);
+      }
+
+      .logo {
+        width: 64px;
+        height: auto;
+        flex: 0 0 auto;
+        filter: drop-shadow(0 4px 8px rgba(63, 146, 216, 0.16));
+      }
+
+      .brand-text h1 {
         margin: 0;
-        font-size: 24px;
+        font-family: "ZCOOL KuaiLe", "Nunito", "Microsoft YaHei", sans-serif;
+        font-size: 22px;
+        font-weight: 400;
+        color: var(--sky-deep);
+        line-height: 1.2;
       }
 
-      p {
-        margin: 8px 0 0;
+      .brand-text p {
+        margin: 4px 0 0;
         color: var(--muted);
-        font-size: 14px;
+        font-size: 12px;
+      }
+
+      .lead {
+        margin: 0 0 4px;
+        color: var(--muted);
+        font-size: 13px;
         line-height: 1.5;
       }
 
-      form {
-        margin-top: 22px;
-        display: grid;
-        gap: 12px;
+      .section {
+        margin-top: 16px;
       }
 
-      label {
-        font-size: 13px;
+      .section-title {
+        margin: 0 0 8px;
+        font-family: "ZCOOL KuaiLe", "Nunito", "Microsoft YaHei", sans-serif;
+        font-size: 17px;
+        font-weight: 400;
+        color: var(--sky-deep);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .section-title .dot {
+        color: #f0c84a;
+        font-size: 12px;
+      }
+
+      .hint {
+        margin: 0 0 10px;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.45;
+      }
+
+      label.field-label {
+        display: block;
+        margin-bottom: 6px;
+        font-size: 12px;
+        font-weight: 800;
         color: var(--muted);
       }
 
-      input {
+      input[type="text"] {
         width: 100%;
-        margin-top: 6px;
-        border: 1px solid #c9d4e2;
-        border-radius: 12px;
-        padding: 12px 14px;
-        font-size: 16px;
-        color: var(--text);
-      }
-
-      input:focus {
-        outline: 2px solid rgba(47, 111, 237, 0.35);
-        border-color: var(--accent);
-      }
-
-      button {
-        border: 0;
-        border-radius: 12px;
-        padding: 12px 16px;
-        background: var(--accent);
-        color: #fff;
+        border: 2px solid #d7ebfa;
+        border-radius: 14px;
+        padding: 11px 13px;
         font-size: 15px;
+        color: var(--ink);
+        background: #fff;
+        outline: none;
+      }
+
+      input[type="text"]:focus {
+        border-color: var(--sky);
+        box-shadow: 0 0 0 3px rgba(110, 182, 240, 0.2);
+      }
+
+      .btn {
+        border: 0;
+        border-radius: 999px;
+        padding: 11px 14px;
+        font-size: 14px;
+        font-weight: 800;
         cursor: pointer;
       }
 
-      button:hover:not(:disabled) {
-        background: var(--accent-hover);
+      .btn:hover:not(:disabled) {
+        filter: brightness(1.03);
       }
 
-      button:disabled {
-        opacity: 0.65;
+      .btn:disabled {
+        opacity: 0.6;
         cursor: not-allowed;
       }
 
-      .status {
-        min-height: 20px;
-        margin-top: 14px;
+      .btn-primary {
+        width: 100%;
+        margin-top: 10px;
+        background: linear-gradient(180deg, #7fc0f5 0%, var(--sky-deep) 100%);
+        color: #fff;
+        box-shadow: 0 5px 0 #2f74b5;
+      }
+
+      .action-row {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+      }
+
+      .btn-action {
+        background: linear-gradient(180deg, #ffe08a 0%, #f0c84a 100%);
+        color: #5c4018;
+        box-shadow: 0 4px 0 #d4a82e;
+        padding: 11px 6px;
         font-size: 13px;
       }
 
+      .status {
+        min-height: 18px;
+        margin: 12px 0 0;
+        text-align: center;
+        font-size: 13px;
+        font-weight: 700;
+      }
+
       .status.ok {
-        color: #027a48;
+        color: var(--ok);
       }
 
       .status.err {
         color: var(--danger);
       }
+
+      .foot {
+        margin-top: 12px;
+        text-align: center;
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      @media (max-width: 380px) {
+        .action-row {
+          grid-template-columns: 1fr;
+        }
+      }
     </style>
   </head>
   <body>
-    <main>
-      <h1 id="title">对桌宠说一句话</h1>
-      <p id="subtitle">输入想说的话并发送，对方桌面上的人物会弹出消息框。</p>
-      <form id="say-form">
-        <div>
-          <label for="text">想说的话</label>
-          <input
-            id="text"
-            name="text"
-            type="text"
-            maxlength="100"
-            placeholder="今天也要加油呀"
-            autocomplete="off"
-            required
-          />
-        </div>
-        <button id="submit" type="submit">发送</button>
-      </form>
-      <p id="status" class="status" aria-live="polite"></p>
-    </main>
+    <div class="shell">
+      <div class="blob blob-a" aria-hidden="true"></div>
+      <div class="blob blob-b" aria-hidden="true"></div>
+
+      <main class="card">
+        <header class="brand">
+          <img class="logo" src="./logo.png" alt="TwoGether" />
+          <div class="brand-text">
+            <h1 id="title">给桌宠留句话</h1>
+            <p>和小家伙待在一起</p>
+          </div>
+        </header>
+
+        <p id="subtitle" class="lead">
+          写一句想说的话，也可以让桌宠做个可爱动作～
+        </p>
+
+        <section class="section">
+          <h2 class="section-title"><span class="dot">✦</span> 写留言</h2>
+          <p class="hint">最多 100 字，发送后会出现在对方桌宠身边</p>
+          <form id="say-form">
+            <label class="field-label" for="text">想说的话</label>
+            <input
+              id="text"
+              name="text"
+              type="text"
+              maxlength="100"
+              placeholder="今天也要加油呀"
+              autocomplete="off"
+              required
+            />
+            <button id="submit" class="btn btn-primary" type="submit">发送留言</button>
+          </form>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title"><span class="dot">✦</span> 让桌宠动一动</h2>
+          <p class="hint">点一下，对方电脑上的人物就会表演</p>
+          <div class="action-row" id="action-row">
+            <button type="button" class="btn btn-action" data-action="wave">打招呼</button>
+            <button type="button" class="btn btn-action" data-action="heart">比心</button>
+            <button type="button" class="btn btn-action" data-action="idle">待机</button>
+          </div>
+        </section>
+
+        <p id="status" class="status" aria-live="polite"></p>
+        <p class="foot">TwoGether · 双人桌面陪伴</p>
+      </main>
+    </div>
+
     <script>
       const params = new URLSearchParams(location.search);
       const code = (params.get("code") || "").trim().toUpperCase();
       const ownerName = (params.get("name") || "").trim().slice(0, 20);
-      // Prefer ?api=; on :80/:443 use same-origin /api/v1; else host:9424 for direct port access.
       const defaultApi =
         location.port === "" || location.port === "80" || location.port === "443"
           ? location.origin + "/api/v1"
@@ -151,34 +309,50 @@
       const status = document.getElementById("status");
       const title = document.getElementById("title");
       const subtitle = document.getElementById("subtitle");
+      const actionButtons = Array.from(
+        document.querySelectorAll("#action-row [data-action]"),
+      );
+      const codeOk = /^[A-Z0-9]{6}$/.test(code);
 
       function setStatus(message, kind) {
         status.textContent = message;
         status.className = "status" + (kind ? " " + kind : "");
       }
 
+      function setBusy(busy) {
+        button.disabled = busy || !codeOk;
+        input.disabled = busy || !codeOk;
+        actionButtons.forEach((btn) => {
+          btn.disabled = busy || !codeOk;
+        });
+      }
+
       if (ownerName) {
-        title.textContent = "给「" + ownerName + "」的桌宠留言";
+        title.textContent = "给「" + ownerName + "」留句话";
         subtitle.textContent =
-          "你的话会显示在 " + ownerName + " 电脑上的桌宠身边。";
+          "写给 " + ownerName + " 的桌宠，也可以点下面按钮让它动一动～";
         document.title = "给" + ownerName + "的桌宠留言";
       }
 
-      if (!/^[A-Z0-9]{6}$/.test(code)) {
+      if (!codeOk) {
         setStatus("链接缺少有效收件码，请使用控制面板里的分享链接。", "err");
+        setBusy(false);
         button.disabled = true;
         input.disabled = true;
+        actionButtons.forEach((btn) => {
+          btn.disabled = true;
+        });
       }
 
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
         const text = input.value.trim();
         if (!text) {
-          setStatus("请先输入一句话。", "err");
+          setStatus("请先输入一句话呀～", "err");
           return;
         }
 
-        button.disabled = true;
+        setBusy(true);
         setStatus("发送中…");
         try {
           const response = await fetch(
@@ -196,12 +370,43 @@
             );
           }
           input.value = "";
-          setStatus("已发送，对方桌宠会弹出这句话。", "ok");
+          setStatus("送到啦！对方桌宠会看到～", "ok");
         } catch (error) {
           setStatus(error.message || "发送失败", "err");
         } finally {
-          button.disabled = false;
+          setBusy(false);
         }
+      });
+
+      actionButtons.forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const actionId = btn.getAttribute("data-action");
+          if (!actionId) return;
+          setBusy(true);
+          setStatus("动作发送中…");
+          try {
+            const response = await fetch(
+              apiBase + "/inbox/" + encodeURIComponent(code) + "/actions",
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ actionId }),
+              },
+            );
+            const json = await response.json().catch(() => ({}));
+            if (!response.ok) {
+              throw new Error(
+                (json.error && json.error.message) ||
+                  "动作发送失败（" + response.status + "）",
+              );
+            }
+            setStatus("桌宠开始表演啦～", "ok");
+          } catch (error) {
+            setStatus(error.message || "动作发送失败", "err");
+          } finally {
+            setBusy(false);
+          }
+        });
       });
     </script>
   </body>

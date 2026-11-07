@@ -28,6 +28,7 @@ html.window-panel #app {
 }
 
 html.window-panel #app {
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
 }

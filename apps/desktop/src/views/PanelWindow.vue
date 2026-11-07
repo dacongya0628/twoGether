@@ -1,18 +1,44 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
+import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
 import { ACTIONS, type ActionId } from "../character/animations";
 import { ensureInboxCode, loadPetState, savePetState } from "../desktop/storage";
-import { emitAction, emitClickThrough, emitFps, emitScale } from "../desktop/events";
+import {
+  emitAction,
+  emitAlwaysOnTop,
+  emitClickThrough,
+  emitFps,
+  emitInboxMail,
+  emitReminders,
+  emitScale,
+  onInboxMail,
+} from "../desktop/events";
 import { setPetVisible } from "../desktop/window";
 import { createInboxCode } from "../desktop/inbox";
+import { clearMails, loadMails, type InboxMail } from "../desktop/inbox-mail";
+import {
+  clampInterval,
+  createReminderId,
+  DEFAULT_REMINDERS,
+  normalizeReminders,
+  type ReminderSettings,
+} from "../desktop/reminders";
+import logoUrl from "../assets/logo/logo.png";
 
 const scale = ref(1);
 const fps = ref(12);
 const clickThrough = ref(false);
+const alwaysOnTop = ref(true);
+const autoStart = ref(false);
 const petVisible = ref(true);
 const inboxCode = ref("");
 const ownerName = ref("");
 const copied = ref(false);
+const reminders = ref<ReminderSettings>(normalizeReminders(DEFAULT_REMINDERS));
+const customDraft = ref("");
+const customInterval = ref(60);
+const mails = ref<InboxMail[]>([]);
+let unlistenMail: (() => void) | undefined;
 
 const sayPageBase = import.meta.env.VITE_SAY_PAGE_URL ?? "http://127.0.0.1:5926";
 const shareUrl = computed(() => {
@@ -23,13 +49,44 @@ const shareUrl = computed(() => {
   return `${base}/?${params.toString()}`;
 });
 
+async function refreshMails() {
+  mails.value = await loadMails();
+}
+
+function formatMailTime(at: number): string {
+  const d = new Date(at);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+async function onClearMails() {
+  await clearMails();
+  mails.value = [];
+  await emitInboxMail(0);
+}
+
 onMounted(async () => {
   const state = await loadPetState();
-  scale.value = state.scale;
+  scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
   fps.value = state.fps ?? 12;
   clickThrough.value = state.clickThrough;
+  alwaysOnTop.value = state.alwaysOnTop ?? true;
   ownerName.value = state.ownerName ?? "";
+  reminders.value = normalizeReminders(state.reminders);
   inboxCode.value = await ensureInboxCode(createInboxCode);
+  await refreshMails();
+  unlistenMail = await onInboxMail(() => {
+    void refreshMails();
+  });
+  try {
+    autoStart.value = await isAutostartEnabled();
+  } catch {
+    autoStart.value = false;
+  }
+});
+
+onUnmounted(() => {
+  unlistenMail?.();
 });
 
 async function onOwnerNameChange() {
@@ -43,8 +100,10 @@ async function triggerAction(actionId: ActionId) {
 }
 
 async function onScaleChange() {
-  await emitScale(scale.value);
-  await savePetState({ scale: scale.value });
+  const next = Math.min(1, Math.max(0.1, Number(scale.value) || 1));
+  scale.value = next;
+  await emitScale(next);
+  await savePetState({ scale: next });
 }
 
 async function onFpsChange() {
@@ -57,6 +116,45 @@ async function onFpsChange() {
 async function onClickThroughChange() {
   await emitClickThrough(clickThrough.value);
   await savePetState({ clickThrough: clickThrough.value });
+}
+
+async function onAlwaysOnTopChange() {
+  await emitAlwaysOnTop(alwaysOnTop.value);
+  await savePetState({ alwaysOnTop: alwaysOnTop.value });
+}
+
+async function onAutoStartChange() {
+  try {
+    if (autoStart.value) await enableAutostart();
+    else await disableAutostart();
+  } catch {
+    autoStart.value = await isAutostartEnabled().catch(() => false);
+  }
+}
+
+async function persistReminders() {
+  const next = normalizeReminders(reminders.value);
+  reminders.value = next;
+  await savePetState({ reminders: next });
+  await emitReminders(next);
+}
+
+async function addCustomReminder() {
+  const text = customDraft.value.trim().slice(0, 40);
+  if (!text) return;
+  reminders.value.customs.push({
+    id: createReminderId(),
+    text,
+    enabled: true,
+    intervalMin: clampInterval(customInterval.value),
+  });
+  customDraft.value = "";
+  await persistReminders();
+}
+
+async function removeCustomReminder(id: string) {
+  reminders.value.customs = reminders.value.customs.filter((item) => item.id !== id);
+  await persistReminders();
 }
 
 async function togglePetVisible() {
@@ -79,215 +177,732 @@ async function copyShareUrl() {
 
 <template>
   <main class="panel">
-    <header>
-      <h1>TwoGether</h1>
-      <p>控制面板 · 动画与桌面设置</p>
+    <div class="bg-blob blob-a" aria-hidden="true" />
+    <div class="bg-blob blob-b" aria-hidden="true" />
+
+    <header class="brand">
+      <img class="logo" :src="logoUrl" alt="TwoGether" />
+      <div class="brand-text">
+        <h1>控制面板</h1>
+        <p>和小家伙待在一起</p>
+      </div>
     </header>
 
-    <section>
-      <h2>留言入口</h2>
-      <p class="hint">别人打开下面链接，发一句话，桌宠头顶会弹出消息框。</p>
-      <label class="owner-row">
-        <span>主人名字</span>
-        <input
-          v-model="ownerName"
-          type="text"
-          maxlength="20"
-          placeholder="例如：小聪"
-          @change="onOwnerNameChange"
-        />
-      </label>
-      <label class="row code-row">
-        <span>收件码</span>
-        <strong>{{ inboxCode || "——" }}</strong>
-      </label>
-      <div class="share">
-        <input :value="shareUrl" readonly />
-        <button type="button" class="secondary" @click="copyShareUrl">
-          {{ copied ? "已复制" : "复制链接" }}
-        </button>
-      </div>
-    </section>
+    <div class="board">
+      <div class="col">
+        <section class="card">
+          <h2><span class="dot">✦</span> 留言入口</h2>
+          <p class="hint">把链接发给朋友，他们说的话会冒在桌宠头顶～</p>
 
-    <section>
-      <h2>角色动作</h2>
-      <div class="actions">
-        <button
-          v-for="item in ACTIONS"
-          :key="item.actionId"
-          type="button"
-          @click="triggerAction(item.actionId)"
-        >
-          {{ item.label }}
-        </button>
-      </div>
-      <p class="hint">也可点击桌面角色，在身边的悬浮球里选动作。</p>
-    </section>
+          <label class="field">
+            <span class="label">主人名字</span>
+            <input
+              v-model="ownerName"
+              type="text"
+              maxlength="20"
+              placeholder="例如：小聪"
+              @change="onOwnerNameChange"
+            />
+          </label>
 
-    <section>
-      <h2>桌面设置</h2>
-      <label class="row">
-        <span>角色大小</span>
-        <input
-          v-model.number="scale"
-          type="range"
-          min="0.7"
-          max="1.4"
-          step="0.05"
-          @change="onScaleChange"
-        />
-        <em>{{ scale.toFixed(2) }}</em>
-      </label>
-      <label class="row">
-        <span>动画帧频</span>
-        <input
-          v-model.number="fps"
-          type="range"
-          min="4"
-          max="30"
-          step="1"
-          @change="onFpsChange"
-        />
-        <em>{{ fps }}fps</em>
-      </label>
-      <label class="row">
-        <span>鼠标穿透</span>
-        <input v-model="clickThrough" type="checkbox" @change="onClickThroughChange" />
-      </label>
-      <button type="button" class="secondary" @click="togglePetVisible">
-        {{ petVisible ? "隐藏角色窗口" : "显示角色窗口" }}
-      </button>
-    </section>
+          <div class="code-chip">
+            <span class="label">收件码</span>
+            <strong>{{ inboxCode || "——" }}</strong>
+          </div>
+
+          <div class="share">
+            <input class="share-input" :value="shareUrl" readonly />
+            <button type="button" class="btn soft" @click="copyShareUrl">
+              {{ copied ? "已复制 ✓" : "复制链接" }}
+            </button>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2><span class="dot">✦</span> 角色动作</h2>
+          <div class="actions">
+            <button
+              v-for="item in ACTIONS"
+              :key="item.actionId"
+              type="button"
+              class="btn action"
+              @click="triggerAction(item.actionId)"
+            >
+              {{ item.label }}
+            </button>
+          </div>
+          <p class="hint">也可以点桌宠身边的小圆球选动作哦</p>
+        </section>
+
+        <section class="card">
+          <h2><span class="dot">✦</span> 桌面设置</h2>
+
+          <label class="slider-row">
+            <span class="label">角色大小</span>
+            <input
+              v-model.number="scale"
+              type="range"
+              min="0.1"
+              max="1"
+              step="0.05"
+              @change="onScaleChange"
+            />
+            <em>{{ scale.toFixed(2) }}</em>
+          </label>
+
+          <label class="slider-row">
+            <span class="label">动画帧频</span>
+            <input
+              v-model.number="fps"
+              type="range"
+              min="4"
+              max="30"
+              step="1"
+              @change="onFpsChange"
+            />
+            <em>{{ fps }}fps</em>
+          </label>
+
+          <div class="toggle-grid">
+            <label class="toggle-row">
+              <span class="label">鼠标穿透</span>
+              <input
+                v-model="clickThrough"
+                class="toggle"
+                type="checkbox"
+                @change="onClickThroughChange"
+              />
+            </label>
+
+            <label class="toggle-row">
+              <span class="label">窗口置顶</span>
+              <input
+                v-model="alwaysOnTop"
+                class="toggle"
+                type="checkbox"
+                @change="onAlwaysOnTopChange"
+              />
+            </label>
+
+            <label class="toggle-row">
+              <span class="label">开机自启</span>
+              <input
+                v-model="autoStart"
+                class="toggle"
+                type="checkbox"
+                @change="onAutoStartChange"
+              />
+            </label>
+          </div>
+
+          <button type="button" class="btn ghost" @click="togglePetVisible">
+            {{ petVisible ? "先把角色藏起来" : "把角色叫出来" }}
+          </button>
+        </section>
+      </div>
+
+      <div class="col">
+        <section class="card mail-card">
+          <h2><span class="dot">✦</span> 留言记录</h2>
+          <p class="hint">朋友发来的话都会留在这里，可随时回看</p>
+          <div v-if="mails.length === 0" class="mail-empty">还没有留言哦</div>
+          <ul v-else class="mail-list">
+            <li v-for="item in mails" :key="item.id" :class="{ unread: !item.read }">
+              <div class="mail-meta">
+                <span>{{ formatMailTime(item.at) }}</span>
+                <em v-if="!item.read">未读</em>
+              </div>
+              <p>{{ item.text }}</p>
+            </li>
+          </ul>
+          <button
+            v-if="mails.length > 0"
+            type="button"
+            class="btn ghost"
+            @click="onClearMails"
+          >
+            清空留言记录
+          </button>
+        </section>
+
+        <section class="card">
+          <h2><span class="dot">✦</span> 贴心提醒</h2>
+          <p class="hint">到点会提醒你；气泡和系统通知可分开开/关</p>
+
+          <div class="toggle-grid">
+            <label class="toggle-row">
+              <span class="label">角色气泡</span>
+              <input
+                v-model="reminders.notifyBubble"
+                class="toggle"
+                type="checkbox"
+                @change="persistReminders"
+              />
+            </label>
+            <label class="toggle-row">
+              <span class="label">系统通知</span>
+              <input
+                v-model="reminders.notifySystem"
+                class="toggle"
+                type="checkbox"
+                @change="persistReminders"
+              />
+            </label>
+          </div>
+
+          <div
+            v-for="preset in reminders.presets"
+            :key="preset.id"
+            class="remind-row"
+          >
+            <label class="remind-enable">
+              <input
+                v-model="preset.enabled"
+                class="toggle"
+                type="checkbox"
+                @change="persistReminders"
+              />
+              <span>{{ preset.label }}</span>
+            </label>
+            <label class="remind-interval">
+              每
+              <input
+                v-model.number="preset.intervalMin"
+                type="number"
+                min="1"
+                max="240"
+                @change="persistReminders"
+              />
+              分钟
+            </label>
+          </div>
+
+          <div class="custom-box">
+            <span class="label">自定义提醒</span>
+            <div class="custom-add">
+              <input
+                v-model="customDraft"
+                type="text"
+                maxlength="40"
+                placeholder="提醒文案，例如：该吃药啦"
+              />
+              <input
+                v-model.number="customInterval"
+                class="mins"
+                type="number"
+                min="1"
+                max="240"
+                title="间隔分钟"
+              />
+              <button type="button" class="btn soft" @click="addCustomReminder">添加</button>
+            </div>
+
+            <div
+              v-for="item in reminders.customs"
+              :key="item.id"
+              class="remind-row"
+            >
+              <label class="remind-enable">
+                <input
+                  v-model="item.enabled"
+                  class="toggle"
+                  type="checkbox"
+                  @change="persistReminders"
+                />
+                <span>{{ item.text }}</span>
+              </label>
+              <label class="remind-interval">
+                每
+                <input
+                  v-model.number="item.intervalMin"
+                  type="number"
+                  min="1"
+                  max="240"
+                  @change="persistReminders"
+                />
+                分钟
+                <button type="button" class="linkish" @click="removeCustomReminder(item.id)">
+                  删除
+                </button>
+              </label>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
 
     <footer>
-      <p>提示：单击角色弹出动作球；拖动角色移动；双击/右键打开本面板。</p>
+      <p>单击出动作球 · 拖动移动 · 双击/右键打开本面板</p>
     </footer>
   </main>
 </template>
 
 <style scoped>
+@import url("https://fonts.googleapis.com/css2?family=Nunito:wght@600;800&family=ZCOOL+KuaiLe&display=swap");
+
 .panel {
+  --sky: #6eb6f0;
+  --sky-deep: #3f92d8;
+  --cream: #fff6e8;
+  --blush: #ffc2d1;
+  --ink: #4a3428;
+  --muted: #8a7366;
+  --card: rgba(255, 255, 255, 0.82);
+  --line: rgba(110, 182, 240, 0.35);
+
+  position: relative;
+  isolation: isolate;
+  overflow-x: hidden;
+  overflow-y: visible;
   min-height: 100%;
-  padding: 24px 24px 48px;
+  height: auto;
+  padding: 14px 14px 28px;
   box-sizing: border-box;
-  background: linear-gradient(160deg, #f7fbff 0%, #eef3f8 55%, #e8eef6 100%);
-  color: #1f2a37;
-  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  display: flex;
+  flex-direction: column;
+  color: var(--ink);
+  background:
+    radial-gradient(circle at 12% 18%, rgba(255, 194, 209, 0.45), transparent 42%),
+    radial-gradient(circle at 88% 8%, rgba(255, 236, 170, 0.55), transparent 36%),
+    linear-gradient(165deg, #dff1ff 0%, #f7fbff 42%, #fff3e9 100%);
+  font-family: "Nunito", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 
-header h1 {
+.bg-blob {
+  position: absolute;
+  z-index: -1;
+  border-radius: 50%;
+  filter: blur(8px);
+  pointer-events: none;
+}
+
+.blob-a {
+  width: 180px;
+  height: 180px;
+  left: -48px;
+  bottom: 12%;
+  background: rgba(110, 182, 240, 0.22);
+  animation: floaty 7s ease-in-out infinite;
+}
+
+.blob-b {
+  width: 140px;
+  height: 140px;
+  right: -36px;
+  top: 38%;
+  background: rgba(255, 194, 209, 0.28);
+  animation: floaty 8.5s ease-in-out infinite reverse;
+}
+
+@keyframes floaty {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 0 0 auto;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 2px solid var(--line);
+  box-shadow: 0 8px 18px rgba(90, 140, 190, 0.08);
+}
+
+.board {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.logo {
+  width: 72px;
+  height: auto;
+  flex: 0 0 auto;
+  filter: drop-shadow(0 4px 8px rgba(63, 146, 216, 0.18));
+}
+
+.brand-text h1 {
   margin: 0;
-  font-size: 28px;
-  letter-spacing: 0.02em;
+  font-family: "ZCOOL KuaiLe", "Nunito", "Microsoft YaHei", sans-serif;
+  font-size: 22px;
+  font-weight: 400;
+  color: var(--sky-deep);
+  line-height: 1.2;
 }
 
-header p,
-footer p,
-.hint {
-  margin: 8px 0 0;
-  color: #5b6b7c;
-  font-size: 13px;
+.brand-text p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0.03em;
 }
 
-section {
-  margin-top: 28px;
+.card {
+  margin: 0;
+  padding: 14px 14px 16px;
+  border-radius: 18px;
+  background: var(--card);
+  border: 2px solid var(--line);
+  box-shadow: 0 10px 24px rgba(90, 140, 190, 0.1);
+  backdrop-filter: blur(8px);
+}
+
+.mail-card {
+  display: flex;
+  flex-direction: column;
 }
 
 h2 {
-  margin: 0 0 12px;
-  font-size: 16px;
-}
-
-.actions {
+  margin: 0 0 8px;
+  font-family: "ZCOOL KuaiLe", "Nunito", "Microsoft YaHei", sans-serif;
+  font-size: 20px;
+  font-weight: 400;
+  color: var(--sky-deep);
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 10px;
-}
-
-button {
-  border: 0;
-  border-radius: 10px;
-  padding: 10px 16px;
-  background: #2f6fed;
-  color: #fff;
-  font-size: 14px;
-  cursor: pointer;
-}
-
-button:hover {
-  background: #245bd0;
-}
-
-button.secondary {
-  background: #44566c;
-}
-
-.row {
-  display: grid;
-  grid-template-columns: 88px 1fr 56px;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
+  gap: 8px;
+}
+
+.dot {
+  color: #f0c84a;
   font-size: 14px;
 }
 
-.row em {
-  white-space: nowrap;
-  justify-self: end;
+.hint,
+footer p {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
-.owner-row {
-  display: grid;
-  grid-template-columns: 88px 1fr;
-  align-items: center;
-  gap: 10px;
-  margin: 12px 0;
-  font-size: 14px;
+.label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--muted);
+  letter-spacing: 0.04em;
 }
 
-.owner-row input {
-  width: 100%;
-  box-sizing: border-box;
-  border: 1px solid #c9d4e2;
-  border-radius: 10px;
-  padding: 10px 12px;
-  font-size: 14px;
-  color: #1f2a37;
-  background: #fff;
-}
-
-.code-row {
-  grid-template-columns: 88px 1fr;
+.field {
+  display: block;
   margin-top: 12px;
 }
 
-.code-row strong {
-  font-size: 20px;
-  letter-spacing: 0.12em;
+.field input,
+.share-input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 2px solid #d7ebfa;
+  border-radius: 14px;
+  padding: 11px 14px;
+  font-size: 14px;
+  color: var(--ink);
+  background: #fff;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.field input:focus,
+.share-input:focus {
+  border-color: var(--sky);
+  box-shadow: 0 0 0 3px rgba(110, 182, 240, 0.2);
+}
+
+.code-chip {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #fff8e8, #eef7ff);
+  border: 2px dashed #f0c84a;
+}
+
+.code-chip strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 22px;
+  letter-spacing: 0.18em;
+  color: var(--sky-deep);
+  font-family: "Nunito", sans-serif;
 }
 
 .share {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
-  margin-top: 8px;
+  margin-top: 12px;
+  min-width: 0;
 }
 
-.share input {
+.actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.btn {
+  border: 0;
+  border-radius: 999px;
+  padding: 10px 16px;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+}
+
+.btn:hover {
+  transform: translateY(-1px);
+}
+
+.btn:active {
+  transform: translateY(0);
+}
+
+.btn.action {
+  background: linear-gradient(180deg, #7fc0f5 0%, var(--sky-deep) 100%);
+  color: #fff;
+  box-shadow: 0 6px 0 #2f74b5;
+}
+
+.btn.action:hover {
+  box-shadow: 0 7px 0 #2f74b5;
+}
+
+.btn.soft {
+  background: linear-gradient(180deg, #ffe08a 0%, #f0c84a 100%);
+  color: #5c4018;
+  box-shadow: 0 5px 0 #d4a82e;
+}
+
+.btn.ghost {
   width: 100%;
-  box-sizing: border-box;
-  border: 1px solid #c9d4e2;
-  border-radius: 10px;
-  padding: 10px 12px;
+  margin-top: 8px;
+  background: #fff;
+  color: var(--sky-deep);
+  border: 2px solid #cfe7fb;
+  box-shadow: 0 4px 0 #b7d7ef;
+}
+
+.slider-row {
+  display: grid;
+  grid-template-columns: 72px 1fr 48px;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.slider-row .label {
+  margin: 0;
+}
+
+.slider-row em {
+  font-style: normal;
+  text-align: right;
   font-size: 12px;
-  color: #1f2a37;
+  font-weight: 800;
+  color: var(--sky-deep);
+}
+
+.slider-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--sky);
+}
+
+.toggle-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 12px;
+  margin: 4px 0 8px;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.65);
+  border: 1px solid #d7ebfa;
+}
+
+.toggle-row .label {
+  margin: 0;
+}
+
+.toggle {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--sky);
+}
+
+footer {
+  flex: 0 0 auto;
+  margin-top: 16px;
+  padding-bottom: 4px;
+  text-align: center;
+}
+
+.remind-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.7);
+  border: 1px solid #d7ebfa;
+}
+
+.remind-enable {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.remind-interval {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.remind-interval input[type="number"],
+.custom-add .mins {
+  width: 64px;
+  border: 2px solid #d7ebfa;
+  border-radius: 10px;
+  padding: 6px 8px;
+  font-size: 13px;
+  color: var(--ink);
   background: #fff;
 }
 
-em {
+.custom-box {
+  margin-top: 14px;
+}
+
+.custom-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px auto;
+  gap: 8px;
+  margin-top: 6px;
+  min-width: 0;
+}
+
+.custom-add input[type="text"] {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 2px solid #d7ebfa;
+  border-radius: 14px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--ink);
+  background: #fff;
+}
+
+.linkish {
+  border: 0;
+  background: transparent;
+  color: #d36b7d;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 0 4px;
+}
+
+.mail-empty {
+  margin-top: 10px;
+  padding: 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.mail-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  max-height: 320px;
+  overflow: auto;
+  display: grid;
+  gap: 8px;
+}
+
+.mail-list li {
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid #d7ebfa;
+}
+
+.mail-list li.unread {
+  border-color: #f0c84a;
+  background: linear-gradient(135deg, #fff8e8, #eef7ff);
+}
+
+.mail-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.mail-meta em {
   font-style: normal;
-  text-align: right;
-  color: #5b6b7c;
+  color: #d36b7d;
+  font-weight: 800;
+}
+
+.mail-list p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+@media (max-width: 700px) {
+  .board {
+    grid-template-columns: 1fr;
+  }
+
+  .toggle-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .actions {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 </style>
