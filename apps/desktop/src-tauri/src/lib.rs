@@ -6,6 +6,8 @@ use tauri::{
 
 fn show_panel(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("panel") {
+        // Restore if user minimized the panel earlier.
+        let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
     }
