@@ -24,6 +24,8 @@ import {
   type ReminderSettings,
 } from "../desktop/reminders";
 import logoUrl from "../assets/logo/logo.png";
+import donateWechatUrl from "../assets/donate/wx.jpg";
+import donateAlipayUrl from "../assets/donate/zfb.jpg";
 
 const scale = ref(1);
 const fps = ref(12);
@@ -431,6 +433,34 @@ async function copyShareUrl() {
       </div>
     </div>
 
+    <section class="donate-card">
+      <div class="donate-head">
+        <span class="donate-emoji" aria-hidden="true">🧋</span>
+        <div>
+          <h2>请喝杯奶茶</h2>
+          <p>TwoGether 免费开放使用。如果这个小桌宠让你觉得有趣，欢迎随意支持一下～</p>
+        </div>
+      </div>
+      <div class="donate-tips">
+        <span>推荐给朋友</span>
+        <span>扫码请杯奶茶</span>
+      </div>
+      <div class="donate-grid">
+        <figure class="donate-item wx">
+          <div class="donate-qr">
+            <img :src="donateWechatUrl" alt="微信收款码" />
+          </div>
+          <figcaption>微信支付</figcaption>
+        </figure>
+        <figure class="donate-item zfb">
+          <div class="donate-qr">
+            <img :src="donateAlipayUrl" alt="支付宝收款码" />
+          </div>
+          <figcaption>支付宝</figcaption>
+        </figure>
+      </div>
+    </section>
+
     <footer>
       <p>单击出动作球 · 拖动移动 · 双击/右键打开本面板</p>
     </footer>
@@ -755,6 +785,134 @@ footer p {
   width: 18px;
   height: 18px;
   accent-color: var(--sky);
+}
+
+.donate-card {
+  margin-top: 12px;
+  padding: 16px;
+  border-radius: 20px;
+  background:
+    radial-gradient(circle at 12% 18%, rgba(255, 194, 209, 0.35), transparent 46%),
+    linear-gradient(160deg, #fff8ef 0%, #fff3e4 55%, #eef7ff 100%);
+  border: 2px solid rgba(240, 200, 74, 0.45);
+  box-shadow: 0 10px 24px rgba(196, 150, 90, 0.1);
+}
+
+.donate-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.donate-emoji {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 2px solid rgba(240, 200, 74, 0.55);
+  font-size: 22px;
+  box-shadow: 0 4px 0 rgba(212, 168, 46, 0.25);
+}
+
+.donate-head h2 {
+  margin: 0;
+  font-family: "ZCOOL KuaiLe", "Nunito", "Microsoft YaHei", sans-serif;
+  font-size: 20px;
+  font-weight: 400;
+  color: #c47a2c;
+}
+
+.donate-head p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.donate-tips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.donate-tips span {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(240, 200, 74, 0.4);
+  color: #9a6a32;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.donate-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.donate-item {
+  margin: 0;
+  padding: 12px 10px 10px;
+  text-align: center;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 6px 14px rgba(90, 140, 190, 0.08);
+}
+
+.donate-qr {
+  width: min(100%, 148px);
+  margin: 0 auto;
+  padding: 8px;
+  border-radius: 14px;
+  background: #fff;
+  border: 2px solid #ece3d4;
+}
+
+.donate-item.wx .donate-qr {
+  border-color: rgba(41, 185, 69, 0.35);
+}
+
+.donate-item.zfb .donate-qr {
+  border-color: rgba(22, 119, 255, 0.35);
+}
+
+.donate-qr img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  border-radius: 8px;
+}
+
+.donate-item figcaption {
+  margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 72px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.donate-item.wx figcaption {
+  color: #1f8f3a;
+  background: rgba(41, 185, 69, 0.12);
+}
+
+.donate-item.zfb figcaption {
+  color: #1769d4;
+  background: rgba(22, 119, 255, 0.12);
 }
 
 footer {
