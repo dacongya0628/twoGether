@@ -8,6 +8,7 @@ import {
   setAlwaysOnTop,
   setClickThrough,
   setPetHitRegions,
+  setPetWindowScale,
   setWindowPosition,
   startWindowDrag,
 } from "../desktop/window";
@@ -194,6 +195,7 @@ onMounted(async () => {
   scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
   fps.value = state.fps ?? 12;
   await setWindowPosition(state.x, state.y);
+  await setPetWindowScale(scale.value);
   await setClickThrough(state.clickThrough);
   await setAlwaysOnTop(state.alwaysOnTop ?? true);
   todayMailCount.value = await countTodayMails();
@@ -218,6 +220,7 @@ onMounted(async () => {
   unsubscribers.push(
     await onScale(async (nextScale) => {
       scale.value = nextScale;
+      await setPetWindowScale(nextScale);
       await savePetState({ scale: nextScale });
     }),
   );
@@ -266,7 +269,7 @@ onUnmounted(() => {
 
 <template>
   <div class="pet-root" @mousedown.self="menuOpen = false">
-    <div class="pet-stage" :style="{ transform: `scale(${scale})` }">
+    <div class="pet-stage" :style="{ transform: `translateX(-50%) scale(${scale})` }">
       <div v-if="bubbleText" class="bubble">{{ bubbleText }}<span class="bubble-tail" aria-hidden="true"></span></div>
 
       <button
@@ -311,13 +314,14 @@ onUnmounted(() => {
   width: 100vw;
   height: 100vh;
   overflow: hidden;
-  display: grid;
-  place-items: end center;
+  position: relative;
   background: transparent;
 }
 
 .pet-stage {
-  position: relative;
+  position: absolute;
+  left: 50%;
+  bottom: 0;
   display: grid;
   place-items: end center;
   transform-origin: center bottom;

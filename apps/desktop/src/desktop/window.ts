@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow, LogicalPosition } from "@tauri-apps/api/window";
+import { getCurrentWindow, LogicalPosition, LogicalSize } from "@tauri-apps/api/window";
 
 /** Current window handle. */
 export function currentWindow() {
@@ -19,6 +19,20 @@ export async function setPetHitRegions(regions: Array<{
   height: number;
 }>): Promise<void> {
   await invoke("set_pet_hit_regions", { regions });
+}
+
+/** Resize around the pet's bottom center when its display scale changes. */
+export async function setPetWindowScale(scale: number): Promise<void> {
+  const win = getCurrentWindow();
+  const factor = await win.scaleFactor();
+  const [position, size] = await Promise.all([win.outerPosition(), win.outerSize()]);
+  const width = Math.ceil(320 * scale);
+  const height = Math.ceil(380 * scale);
+  await win.setSize(new LogicalSize(width, height));
+  await win.setPosition(new LogicalPosition(
+    (position.x + (size.width - width * factor) / 2) / factor,
+    (position.y + size.height - height * factor) / factor,
+  ));
 }
 
 /** Keep the current window above others. */
