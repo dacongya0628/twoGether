@@ -15,6 +15,7 @@ import {
 } from "../desktop/events";
 import { setPetVisible } from "../desktop/window";
 import { createInboxCode } from "../desktop/inbox";
+import { apiRequest } from "../api/client";
 import { clearMails, loadMails, type InboxMail } from "../desktop/inbox-mail";
 import {
   clampInterval,
@@ -40,6 +41,7 @@ const reminders = ref<ReminderSettings>(normalizeReminders(DEFAULT_REMINDERS));
 const customDraft = ref("");
 const customInterval = ref(60);
 const mails = ref<InboxMail[]>([]);
+const statistics = ref<{ downloads: number; installs: number } | null>(null);
 let unlistenMail: (() => void) | undefined;
 
 const sayPageBase = import.meta.env.VITE_SAY_PAGE_URL ?? "http://127.0.0.1:5926";
@@ -55,6 +57,15 @@ async function refreshMails() {
   mails.value = await loadMails();
 }
 
+/** Load the public counts without blocking panel settings. */
+async function refreshStatistics() {
+  try {
+    statistics.value = await apiRequest<{ downloads: number; installs: number }>("/statistics");
+  } catch {
+    statistics.value = null;
+  }
+}
+
 function formatMailTime(at: number): string {
   const d = new Date(at);
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -68,6 +79,7 @@ async function onClearMails() {
 }
 
 onMounted(async () => {
+  void refreshStatistics();
   const state = await loadPetState();
   scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
   fps.value = state.fps ?? 12;
@@ -187,6 +199,7 @@ async function copyShareUrl() {
       <div class="brand-text">
         <h1>控制面板</h1>
         <p>和小家伙待在一起</p>
+        <p class="statistics">下载 {{ statistics?.downloads ?? "—" }} 次 · 安装 {{ statistics?.installs ?? "—" }} 次</p>
       </div>
     </header>
 

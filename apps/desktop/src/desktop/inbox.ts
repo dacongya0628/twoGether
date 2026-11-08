@@ -16,6 +16,7 @@ export function createInboxCode(): string {
 export interface InboxHandlers {
   onMessage: (text: string) => void;
   onAction: (actionId: ActionId) => void;
+  onConnected?: () => void;
 }
 
 /** Open SSE to receive say-messages / remote actions. Returns a close function. */
@@ -23,6 +24,7 @@ export function subscribeInbox(code: string, handlers: InboxHandlers): () => voi
   const url = `${apiBaseUrl()}/inbox/${encodeURIComponent(code)}/stream`;
   const source = new EventSource(url);
 
+  source.onopen = () => handlers.onConnected?.();
   source.onmessage = (event) => {
     try {
       const data = JSON.parse(event.data) as {

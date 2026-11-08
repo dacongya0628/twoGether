@@ -70,3 +70,13 @@ export async function ensureInboxCode(create: () => string): Promise<string> {
   const saved = await loadPetState();
   return saved.inboxCode ?? code;
 }
+
+/** Keep a random install ID across launches without using hardware identifiers. */
+export async function ensureInstallId(): Promise<string> {
+  const current = await store.get<string>("installation-id");
+  if (current) return current;
+  const id = crypto.randomUUID();
+  await store.set("installation-id", id);
+  await store.save();
+  return id;
+}

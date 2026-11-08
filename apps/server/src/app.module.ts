@@ -10,6 +10,7 @@ import { MessagesModule } from "./messages/messages.module";
 import { InteractionsModule } from "./interactions/interactions.module";
 import { UploadsModule } from "./uploads/uploads.module";
 import { WebsocketModule } from "./websocket/websocket.module";
+import { StatisticsModule } from "./statistics/statistics.module";
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { WebsocketModule } from "./websocket/websocket.module";
     InteractionsModule,
     UploadsModule,
     WebsocketModule,
+    StatisticsModule,
   ],
 })
 export class AppModule {}

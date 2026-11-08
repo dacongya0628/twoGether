@@ -363,6 +363,15 @@
         border-color: rgba(138, 115, 102, 0.35);
       }
 
+      .download-stats {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 16px;
+        margin: 12px 0 0;
+        color: var(--muted);
+        font-size: 12px;
+      }
+
       .donate-card {
         margin-top: 16px;
         padding: 14px;
@@ -574,6 +583,10 @@
               <span>安装包 · .dmg</span>
             </a>
           </div>
+          <p class="download-stats" aria-live="polite">
+            <span>下载 <strong id="download-count">—</strong> 次</span>
+            <span>安装 <strong id="install-count">—</strong> 次</span>
+          </p>
         </section>
 
         <section class="donate-card">
@@ -632,6 +645,9 @@
       const actionButtons = Array.from(
         document.querySelectorAll("#action-row [data-action]"),
       );
+      const downloadButtons = Array.from(document.querySelectorAll(".download-btn"));
+      const downloadCount = document.getElementById("download-count");
+      const installCount = document.getElementById("install-count");
       const codeOk = /^[A-Z0-9]{6}$/.test(code);
       let busy = false;
       let petOnline = false;
@@ -640,6 +656,55 @@
         status.textContent = message;
         status.className = "status" + (kind ? " " + kind : "");
       }
+
+      /** Show the same public totals as the desktop panel. */
+      function showStatistics(data) {
+        downloadCount.textContent = String(data.downloads);
+        installCount.textContent = String(data.installs);
+      }
+
+      /** Leave unavailable counts as dashes instead of reporting zero. */
+      async function refreshStatistics() {
+        try {
+          const response = await fetch(apiBase + "/statistics");
+          if (!response.ok) return;
+          const json = await response.json();
+          showStatistics(json.data);
+        } catch {
+          // The download links remain available without the statistics API.
+        }
+      }
+
+      /** Count a website download only when the linked file exists. */
+      async function startDownload(event) {
+        event.preventDefault();
+        const url = event.currentTarget.href;
+        try {
+          const file = await fetch(url, { method: "HEAD" });
+          if (!file.ok) {
+            setStatus("安装包暂不可用，请稍后再试。", "err");
+            return;
+          }
+        } catch {
+          setStatus("无法确认安装包是否可用，请稍后再试。", "err");
+          return;
+        }
+        try {
+          const response = await fetch(apiBase + "/statistics/downloads", {
+            method: "POST",
+          });
+          if (response.ok) {
+            const json = await response.json();
+            showStatistics(json.data);
+          }
+        } catch {
+          // A statistics outage must not prevent a valid download.
+        }
+        location.assign(url);
+      }
+
+      downloadButtons.forEach((link) => link.addEventListener("click", startDownload));
+      void refreshStatistics();
 
       /** Sync input/action disabled state from code / online / busy. */
       function applyControls() {

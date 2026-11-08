@@ -10,7 +10,8 @@ import {
   setWindowPosition,
   startWindowDrag,
 } from "../desktop/window";
-import { ensureInboxCode, loadPetState, savePetState } from "../desktop/storage";
+import { ensureInboxCode, ensureInstallId, loadPetState, savePetState } from "../desktop/storage";
+import { apiRequest } from "../api/client";
 import {
   emitInboxMail,
   onAction,
@@ -40,6 +41,7 @@ let actionTimer: number | undefined;
 let menuTimer: number | undefined;
 let bubbleTimer: number | undefined;
 let closeInbox: (() => void) | undefined;
+let installationReported = false;
 let reminderRunner: ReminderRunner | undefined;
 const unsubscribers: Array<() => void> = [];
 /** How long a bubble stays before auto-hiding. */
@@ -131,6 +133,21 @@ async function openEnvelope(event: MouseEvent) {
   await openPanelWindow();
 }
 
+/** Report once after the inbox connection confirms the server is reachable. */
+async function reportInstallation() {
+  if (installationReported) return;
+  try {
+    const deviceId = await ensureInstallId();
+    await apiRequest("/statistics/installations", {
+      method: "POST",
+      body: { deviceId },
+    });
+    installationReported = true;
+  } catch {
+    // Retry on the next connection or launch.
+  }
+}
+
 onMounted(async () => {
   const state = await loadPetState();
   scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
@@ -142,6 +159,9 @@ onMounted(async () => {
 
   const inboxCode = await ensureInboxCode(createInboxCode);
   closeInbox = subscribeInbox(inboxCode, {
+    onConnected: () => {
+      void reportInstallation();
+    },
     onMessage: (text) => {
       void onIncomingMail(text);
     },

@@ -167,3 +167,13 @@ model CharacterEvent {
   @@unique([bindingId, sequence])
   @@index([bindingId, createdAt])
 }
+
+model DownloadCounter {
+  id    Int @id
+  count Int @default(0)
+}
+
+model Installation {
+  deviceId  String   @id @db.VarChar(36)
+  createdAt DateTime @default(now())
+}
