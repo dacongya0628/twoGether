@@ -7,6 +7,7 @@ import {
   openPanelWindow,
   setAlwaysOnTop,
   setClickThrough,
+  setPetHitRegions,
   setWindowPosition,
   startWindowDrag,
 } from "../desktop/window";
@@ -43,6 +44,7 @@ let bubbleTimer: number | undefined;
 let closeInbox: (() => void) | undefined;
 let installationReported = false;
 let reminderRunner: ReminderRunner | undefined;
+let hitRegionObserver: MutationObserver | undefined;
 const unsubscribers: Array<() => void> = [];
 /** How long a bubble stays before auto-hiding. */
 const BUBBLE_MS = 5000;
@@ -116,6 +118,15 @@ async function persistPosition() {
   await savePetState({ x: pos.x, y: pos.y, scale: scale.value });
 }
 
+/** Keep a click on the pet distinct from moving its window. */
+async function onPetPointerDown(event: PointerEvent) {
+  if (await startWindowDrag(event)) {
+    await persistPosition();
+  } else {
+    toggleMenu();
+  }
+}
+
 /** Incoming web message: save mail, update badge, show latest content. */
 async function onIncomingMail(text: string) {
   const { mail, totalToday } = await addMail(text);
@@ -148,7 +159,37 @@ async function reportInstallation() {
   }
 }
 
+/** Keep the native hit region aligned with the pet and visible controls. */
+function updateHitRegions() {
+  const ratio = window.devicePixelRatio;
+  const regions = Array.from(
+    document.querySelectorAll<HTMLElement>(".pet-stage .stage, .pet-stage .bubble, .pet-stage .bubble-tail, .pet-stage .envelope, .pet-stage .badge, .pet-stage .orb"),
+    (element) => {
+      const rect = element.getBoundingClientRect();
+      const x = Math.floor(rect.left * ratio);
+      const y = Math.floor(rect.top * ratio);
+      return {
+        x,
+        y,
+        width: Math.ceil(rect.right * ratio) - x,
+        height: Math.ceil(rect.bottom * ratio) - y,
+      };
+    },
+  );
+  void setPetHitRegions(regions);
+}
+
 onMounted(async () => {
+  hitRegionObserver = new MutationObserver(updateHitRegions);
+  hitRegionObserver.observe(document.querySelector(".pet-stage")!, {
+    attributes: true,
+    childList: true,
+    characterData: true,
+    subtree: true,
+  });
+  updateHitRegions();
+  window.addEventListener("resize", updateHitRegions);
+
   const state = await loadPetState();
   scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
   fps.value = state.fps ?? 12;
@@ -209,8 +250,6 @@ onMounted(async () => {
       todayMailCount.value = totalToday;
     }),
   );
-
-  window.addEventListener("mouseup", persistPosition);
 });
 
 onUnmounted(() => {
@@ -219,15 +258,16 @@ onUnmounted(() => {
   if (bubbleTimer) window.clearTimeout(bubbleTimer);
   reminderRunner?.stop();
   closeInbox?.();
-  window.removeEventListener("mouseup", persistPosition);
+  hitRegionObserver?.disconnect();
+  window.removeEventListener("resize", updateHitRegions);
   unsubscribers.forEach((fn) => fn());
 });
 </script>
 
 <template>
   <div class="pet-root" @mousedown.self="menuOpen = false">
-    <div class="pet-stage">
-      <div v-if="bubbleText" class="bubble">{{ bubbleText }}</div>
+    <div class="pet-stage" :style="{ transform: `scale(${scale})` }">
+      <div v-if="bubbleText" class="bubble">{{ bubbleText }}<span class="bubble-tail" aria-hidden="true"></span></div>
 
       <button
         v-if="todayMailCount > 0"
@@ -258,10 +298,8 @@ onUnmounted(() => {
 
       <CharacterView
         :action="action"
-        :scale="scale"
         :fps="fps"
-        @drag-start="startWindowDrag"
-        @select="toggleMenu"
+        @drag-start="onPetPointerDown"
         @open-panel="openPanelWindow"
       />
     </div>
@@ -282,6 +320,7 @@ onUnmounted(() => {
   position: relative;
   display: grid;
   place-items: end center;
+  transform-origin: center bottom;
   /* Wide enough so a 15-char bubble is not clipped. */
   min-width: 280px;
 }
@@ -310,8 +349,7 @@ onUnmounted(() => {
   box-sizing: border-box;
 }
 
-.bubble::after {
-  content: "";
+.bubble-tail {
   position: absolute;
   left: 50%;
   bottom: -7px;
@@ -360,7 +398,7 @@ onUnmounted(() => {
 
 .orb.active {
   background: #1f4fb8;
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.75), 0 4px 14px rgba(20, 40, 80, 0.28);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.75), 0 4px 14px rgba(20, 40, 80, 0.28);
 }
 
 .orb span {

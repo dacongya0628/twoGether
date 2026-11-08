@@ -4,6 +4,53 @@ use tauri::{
     AppHandle, Manager, WindowEvent,
 };
 
+#[derive(serde::Deserialize)]
+struct HitRegion {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
+/// Limit pet-window hit testing to visible, interactive content on Windows.
+#[tauri::command]
+fn set_pet_hit_regions(window: tauri::WebviewWindow, regions: Vec<HitRegion>) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Graphics::Gdi::{
+            CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR,
+        };
+
+        let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+        unsafe {
+            let region = CreateRectRgn(0, 0, 0, 0);
+            if region.is_invalid() {
+                return Err("Could not create pet hit region".into());
+            }
+            for rect in regions {
+                let part = CreateRectRgn(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+                if part.is_invalid() {
+                    let _ = DeleteObject(region.into());
+                    return Err("Could not create pet hit region".into());
+                }
+                let result = CombineRgn(Some(region), Some(region), Some(part), RGN_OR);
+                let _ = DeleteObject(part.into());
+                if result.0 == 0 {
+                    let _ = DeleteObject(region.into());
+                    return Err("Could not combine pet hit regions".into());
+                }
+            }
+            if SetWindowRgn(hwnd, Some(region), true) == 0 {
+                let _ = DeleteObject(region.into());
+                return Err("Could not set pet hit region".into());
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (window, regions);
+    Ok(())
+}
+
 fn show_panel(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("panel") {
         // Restore if user minimized the panel earlier.
@@ -40,7 +87,11 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
-        .invoke_handler(tauri::generate_handler![open_panel, set_pet_visible])
+        .invoke_handler(tauri::generate_handler![
+            open_panel,
+            set_pet_visible,
+            set_pet_hit_regions
+        ])
         .setup(|app| {
             let show_pet = MenuItem::with_id(app, "show_pet", "显示角色", true, None::<&str>)?;
             let hide_pet = MenuItem::with_id(app, "hide_pet", "隐藏角色", true, None::<&str>)?;

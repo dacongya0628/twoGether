@@ -8,13 +8,11 @@ import {
 
 const props = defineProps<{
   action: ActionId;
-  scale: number;
   fps: number;
 }>();
 
 const emit = defineEmits<{
-  dragStart: [];
-  select: [];
+  dragStart: [event: PointerEvent];
   openPanel: [];
 }>();
 
@@ -165,36 +163,9 @@ onMounted(() => {
 
 onUnmounted(() => stopLoop());
 
-/** Drag to move window; click (no move) selects character for action orbs. */
-function onMouseDown(event: MouseEvent) {
-  if (event.button !== 0) return;
-  const startX = event.screenX;
-  const startY = event.screenY;
-  let dragging = false;
-
-  const onMove = (moveEvent: MouseEvent) => {
-    if (dragging) return;
-    const dx = Math.abs(moveEvent.screenX - startX);
-    const dy = Math.abs(moveEvent.screenY - startY);
-    if (dx > 4 || dy > 4) {
-      dragging = true;
-      cleanup();
-      emit("dragStart");
-    }
-  };
-
-  const onUp = () => {
-    cleanup();
-    if (!dragging) emit("select");
-  };
-
-  const cleanup = () => {
-    window.removeEventListener("mousemove", onMove);
-    window.removeEventListener("mouseup", onUp);
-  };
-
-  window.addEventListener("mousemove", onMove);
-  window.addEventListener("mouseup", onUp);
+/** Forward the pointer so the window can distinguish a click from a drag. */
+function onPointerDown(event: PointerEvent) {
+  if (event.button === 0) emit("dragStart", event);
 }
 </script>
 
@@ -204,9 +175,8 @@ function onMouseDown(event: MouseEvent) {
     :style="{
       width: `${stageWidth}px`,
       height: `${stageHeight}px`,
-      transform: `scale(${scale})`,
     }"
-    @mousedown.left="onMouseDown"
+    @pointerdown.left="onPointerDown"
     @dblclick.stop.prevent="emit('openPanel')"
     @contextmenu.prevent="emit('openPanel')"
   >
@@ -224,9 +194,9 @@ function onMouseDown(event: MouseEvent) {
 .stage {
   display: grid;
   place-items: end center;
-  transform-origin: center bottom;
   cursor: grab;
   user-select: none;
+  touch-action: none;
 }
 
 .stage:active {
