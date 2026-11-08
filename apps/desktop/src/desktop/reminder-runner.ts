@@ -36,6 +36,26 @@ export class ReminderRunner {
       }, ms);
       this.timers.push(timer);
     }
+
+    for (const item of settings.scheduled) {
+      const at = Date.parse(item.at);
+      if (item.enabled && item.text && at > Date.now()) {
+        this.scheduleOnce(settings, item.text, at);
+      }
+    }
+  }
+
+  /** Wait in bounded chunks; a missed time is never replayed after a restart. */
+  private scheduleOnce(settings: ReminderSettings, text: string, at: number) {
+    const wait = () => {
+      const remaining = at - Date.now();
+      if (remaining <= 0) {
+        if (Date.now() - at < 60_000) void this.fire(settings, text);
+        return;
+      }
+      this.timers.push(window.setTimeout(wait, Math.min(remaining, 2_147_483_647)));
+    };
+    wait();
   }
 
   stop() {

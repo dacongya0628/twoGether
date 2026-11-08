@@ -40,8 +40,15 @@ const copied = ref(false);
 const reminders = ref<ReminderSettings>(normalizeReminders(DEFAULT_REMINDERS));
 const customDraft = ref("");
 const customInterval = ref(60);
+const scheduledDraft = ref("");
+const scheduledAt = ref("");
+const scheduledError = ref("");
 const mails = ref<InboxMail[]>([]);
 const statistics = ref<{ downloads: number; installs: number } | null>(null);
+const feedbackText = ref("");
+const feedbackStatus = ref("");
+const feedbackBusy = ref(false);
+const feedbackError = ref(false);
 let unlistenMail: (() => void) | undefined;
 
 const sayPageBase = import.meta.env.VITE_SAY_PAGE_URL ?? "http://127.0.0.1:5926";
@@ -169,6 +176,51 @@ async function addCustomReminder() {
 async function removeCustomReminder(id: string) {
   reminders.value.customs = reminders.value.customs.filter((item) => item.id !== id);
   await persistReminders();
+}
+
+/** Add a one-time reminder only for a future local date and time. */
+async function addScheduledReminder() {
+  const text = scheduledDraft.value.trim().slice(0, 40);
+  const at = Date.parse(scheduledAt.value);
+  if (!text || !Number.isFinite(at) || at <= Date.now()) {
+    scheduledError.value = "请输入提醒内容和未来的日期时间";
+    return;
+  }
+  reminders.value.scheduled.push({
+    id: createReminderId(),
+    text,
+    enabled: true,
+    at: new Date(at).toISOString(),
+  });
+  scheduledDraft.value = "";
+  scheduledAt.value = "";
+  scheduledError.value = "";
+  await persistReminders();
+}
+
+/** Remove a scheduled reminder from local settings. */
+async function removeScheduledReminder(id: string) {
+  reminders.value.scheduled = reminders.value.scheduled.filter((item) => item.id !== id);
+  await persistReminders();
+}
+
+/** Submit panel feedback through the server mail endpoint. */
+async function sendFeedback() {
+  const text = feedbackText.value.trim();
+  if (!text || feedbackBusy.value) return;
+  feedbackBusy.value = true;
+  feedbackStatus.value = "";
+  try {
+    await apiRequest("/feedback", { method: "POST", body: { text, source: "desktop" } });
+    feedbackText.value = "";
+    feedbackError.value = false;
+    feedbackStatus.value = "反馈已发送，谢谢你！";
+  } catch (error) {
+    feedbackError.value = true;
+    feedbackStatus.value = error instanceof Error ? error.message : "发送失败，请稍后重试";
+  } finally {
+    feedbackBusy.value = false;
+  }
 }
 
 async function togglePetVisible() {
@@ -442,6 +494,61 @@ async function copyShareUrl() {
               </label>
             </div>
           </div>
+
+          <div class="custom-box">
+            <span class="label">指定时间提醒（仅一次）</span>
+            <div class="scheduled-add">
+              <input
+                v-model="scheduledDraft"
+                type="text"
+                maxlength="40"
+                placeholder="提醒内容"
+                aria-label="提醒内容"
+              />
+              <input
+                v-model="scheduledAt"
+                type="datetime-local"
+                aria-label="提醒日期时间"
+              />
+              <button type="button" class="btn soft" @click="addScheduledReminder">添加</button>
+            </div>
+            <p v-if="scheduledError" class="hint" role="alert">{{ scheduledError }}</p>
+            <div v-for="item in reminders.scheduled" :key="item.id" class="remind-row">
+              <label class="remind-enable">
+                <input
+                  v-model="item.enabled"
+                  class="toggle"
+                  type="checkbox"
+                  :disabled="Date.parse(item.at) <= Date.now()"
+                  @change="persistReminders"
+                />
+                <span>{{ item.text }}</span>
+              </label>
+              <span class="remind-interval">
+                {{ new Date(item.at).toLocaleString() }}
+                <span v-if="Date.parse(item.at) <= Date.now()">已过期</span>
+                <button type="button" class="linkish" @click="removeScheduledReminder(item.id)">
+                  删除
+                </button>
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2><span class="dot">✦</span> 意见反馈</h2>
+          <form @submit.prevent="sendFeedback">
+            <label class="field">
+              <span class="label">想告诉我们的事</span>
+              <textarea v-model="feedbackText" maxlength="1000" required placeholder="遇到的问题或建议"></textarea>
+            </label>
+            <button type="submit" class="btn soft" :disabled="feedbackBusy">
+              {{ feedbackBusy ? "发送中…" : "发送反馈" }}
+            </button>
+            <p v-if="feedbackStatus" class="hint" :class="{ 'feedback-error': feedbackError }" role="status">
+              {{ feedbackStatus }}
+            </p>
+          </form>
         </section>
       </div>
     </div>
@@ -652,6 +759,7 @@ footer p {
 }
 
 .field input,
+.field textarea,
 .share-input {
   width: 100%;
   min-width: 0;
@@ -667,9 +775,20 @@ footer p {
 }
 
 .field input:focus,
+.field textarea:focus,
 .share-input:focus {
   border-color: var(--sky);
   box-shadow: 0 0 0 3px rgba(110, 182, 240, 0.2);
+}
+
+.field textarea {
+  min-height: 88px;
+  resize: vertical;
+  font: inherit;
+}
+
+.feedback-error {
+  color: #bf4b61;
 }
 
 .code-chip {
@@ -997,6 +1116,26 @@ footer {
   font-size: 13px;
   color: var(--ink);
   background: #fff;
+}
+
+.scheduled-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.scheduled-add input {
+  min-width: 0;
+  border: 2px solid #d7ebfa;
+  border-radius: 10px;
+  padding: 8px;
+  color: var(--ink);
+  background: #fff;
+}
+
+.scheduled-add input[type="text"] {
+  flex: 1 1 160px;
 }
 
 .linkish {

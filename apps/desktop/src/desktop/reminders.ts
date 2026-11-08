@@ -17,6 +17,13 @@ export interface CustomReminder {
   intervalMin: number;
 }
 
+export interface ScheduledReminder {
+  id: string;
+  text: string;
+  enabled: boolean;
+  at: string;
+}
+
 export interface ReminderSettings {
   /** Show pet speech bubble. */
   notifyBubble: boolean;
@@ -24,6 +31,7 @@ export interface ReminderSettings {
   notifySystem: boolean;
   presets: ReminderPreset[];
   customs: CustomReminder[];
+  scheduled: ScheduledReminder[];
 }
 
 export const DEFAULT_REMINDERS: ReminderSettings = {
@@ -53,6 +61,7 @@ export const DEFAULT_REMINDERS: ReminderSettings = {
     },
   ],
   customs: [],
+  scheduled: [],
 };
 
 /** Merge saved reminder settings with defaults. */
@@ -79,11 +88,21 @@ export function normalizeReminders(input?: Partial<ReminderSettings> | null): Re
       intervalMin: clampInterval(item.intervalMin),
     }));
 
+  const scheduled = (input.scheduled ?? [])
+    .filter((item) => item && typeof item.text === "string" && Number.isFinite(Date.parse(item.at)))
+    .map((item) => ({
+      id: item.id || createReminderId(),
+      text: item.text.trim().slice(0, 40),
+      enabled: Boolean(item.enabled),
+      at: item.at,
+    }));
+
   return {
     notifyBubble: input.notifyBubble ?? base.notifyBubble,
     notifySystem: input.notifySystem ?? base.notifySystem,
     presets,
     customs,
+    scheduled,
   };
 }
 

@@ -210,6 +210,25 @@
         box-shadow: 0 0 0 3px rgba(110, 182, 240, 0.2);
       }
 
+      #feedback-text {
+        width: 100%;
+        min-height: 96px;
+        resize: vertical;
+        border: 2px solid #d7ebfa;
+        border-radius: 14px;
+        padding: 11px 13px;
+        font: inherit;
+        font-size: 14px;
+        color: var(--ink);
+        background: #fff;
+        outline: none;
+      }
+
+      #feedback-text:focus {
+        border-color: var(--sky);
+        box-shadow: 0 0 0 3px rgba(110, 182, 240, 0.2);
+      }
+
       .btn {
         border: 0;
         border-radius: 999px;
@@ -557,6 +576,16 @@
           </div>
         </section>
 
+        <section class="section">
+          <h2 class="section-title"><span class="dot">✦</span> 意见反馈</h2>
+          <form id="feedback-form">
+            <label class="field-label" for="feedback-text">遇到的问题或建议</label>
+            <textarea id="feedback-text" maxlength="1000" required placeholder="把你的想法告诉我们"></textarea>
+            <button id="feedback-submit" class="btn btn-primary" type="submit">发送反馈</button>
+            <p id="feedback-status" class="status" role="status" aria-live="polite"></p>
+          </form>
+        </section>
+
         <section class="download-card">
           <div class="download-head">
             <div>
@@ -648,6 +677,10 @@
       const downloadButtons = Array.from(document.querySelectorAll(".download-btn"));
       const downloadCount = document.getElementById("download-count");
       const installCount = document.getElementById("install-count");
+      const feedbackForm = document.getElementById("feedback-form");
+      const feedbackText = document.getElementById("feedback-text");
+      const feedbackButton = document.getElementById("feedback-submit");
+      const feedbackStatus = document.getElementById("feedback-status");
       const codeOk = /^[A-Z0-9]{6}$/.test(code);
       let busy = false;
       let petOnline = false;
@@ -803,6 +836,34 @@
           refreshPresence();
         } finally {
           setBusy(false);
+        }
+      });
+
+      feedbackForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const text = feedbackText.value.trim();
+        if (!text) return;
+        feedbackButton.disabled = true;
+        feedbackStatus.textContent = "发送中…";
+        feedbackStatus.className = "status";
+        try {
+          const response = await fetch(apiBase + "/feedback", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text, source: "web" }),
+          });
+          const json = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            throw new Error((json.error && json.error.message) || "发送失败，请稍后重试");
+          }
+          feedbackText.value = "";
+          feedbackStatus.textContent = "反馈已发送，谢谢你！";
+          feedbackStatus.className = "status ok";
+        } catch (error) {
+          feedbackStatus.textContent = error.message || "发送失败，请稍后重试";
+          feedbackStatus.className = "status err";
+        } finally {
+          feedbackButton.disabled = false;
         }
       });
 
