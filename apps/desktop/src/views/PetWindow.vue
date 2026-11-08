@@ -344,7 +344,6 @@ onUnmounted(() => {
   white-space: pre-line;
   word-break: keep-all;
   overflow-wrap: normal;
-  box-shadow: 0 6px 18px rgba(20, 40, 80, 0.22);
   pointer-events: none;
   box-sizing: border-box;
 }
@@ -358,7 +357,6 @@ onUnmounted(() => {
   margin-left: -6px;
   background: rgba(255, 255, 255, 0.96);
   transform: rotate(45deg);
-  box-shadow: 2px 2px 4px rgba(20, 40, 80, 0.08);
 }
 
 /* Fixed row above head — same Y, evenly spaced, no overlap on body. */
@@ -387,7 +385,6 @@ onUnmounted(() => {
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 4px 14px rgba(20, 40, 80, 0.28);
   display: grid;
   place-items: center;
 }
@@ -398,7 +395,7 @@ onUnmounted(() => {
 
 .orb.active {
   background: #1f4fb8;
-  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.75), 0 4px 14px rgba(20, 40, 80, 0.28);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.75);
 }
 
 .orb span {
@@ -418,7 +415,6 @@ onUnmounted(() => {
   background: linear-gradient(180deg, #fff7e4 0%, #ffe08a 100%);
   color: #5c4018;
   cursor: pointer;
-  box-shadow: 0 4px 12px rgba(80, 60, 20, 0.22);
   display: grid;
   place-items: center;
 }
@@ -443,7 +439,6 @@ onUnmounted(() => {
   font-weight: 700;
   line-height: 18px;
   text-align: center;
-  box-shadow: 0 2px 6px rgba(180, 40, 70, 0.35);
   pointer-events: none;
 }
 </style>
