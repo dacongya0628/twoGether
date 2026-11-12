@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
 import CharacterView from "../character/CharacterView.vue";
-import { ACTIONS, getAction, type ActionId } from "../character/animations";
+import { ACTIONS, getAction, type ActionId, type CharacterId } from "../character/animations";
 import {
   getWindowPosition,
   openPanelWindow,
@@ -18,6 +18,7 @@ import {
   emitInboxMail,
   onAction,
   onAlwaysOnTop,
+  onCharacter,
   onClickThrough,
   onFps,
   onInboxMail,
@@ -32,8 +33,10 @@ import {
 } from "../desktop/inbox-mail";
 import { ReminderRunner } from "../desktop/reminder-runner";
 import type { ReminderSettings } from "../desktop/reminders";
+import { checkForUpdate } from "../desktop/updater";
 
 const action = ref<ActionId>("idle");
+const characterId = ref<CharacterId>("male");
 const scale = ref(1);
 const fps = ref(12);
 const menuOpen = ref(false);
@@ -76,7 +79,7 @@ function playAction(next: ActionId) {
   }
   action.value = next;
   menuOpen.value = false;
-  const config = getAction(next);
+  const config = getAction(next, characterId.value);
   if (!config.loop && config.frames.length > 0) {
     const durationMs = Math.ceil((config.frames.length / Math.max(1, fps.value)) * 1000);
     actionTimer = window.setTimeout(() => {
@@ -180,6 +183,22 @@ function updateHitRegions() {
   void setPetHitRegions(regions);
 }
 
+/** Reconnect the inbox with the current character without changing its share code. */
+function connectInbox(code: string) {
+  closeInbox?.();
+  closeInbox = subscribeInbox(code, {
+    onConnected: () => {
+      void reportInstallation();
+    },
+    onMessage: (text) => {
+      void onIncomingMail(text);
+    },
+    onAction: (actionId) => {
+      playAction(actionId);
+    },
+  }, characterId.value);
+}
+
 onMounted(async () => {
   hitRegionObserver = new MutationObserver(updateHitRegions);
   hitRegionObserver.observe(document.querySelector(".pet-stage")!, {
@@ -192,6 +211,7 @@ onMounted(async () => {
   window.addEventListener("resize", updateHitRegions);
 
   const state = await loadPetState();
+  characterId.value = state.characterId;
   scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
   fps.value = state.fps ?? 12;
   await setWindowPosition(state.x, state.y);
@@ -201,22 +221,19 @@ onMounted(async () => {
   todayMailCount.value = await countTodayMails();
 
   const inboxCode = await ensureInboxCode(createInboxCode);
-  closeInbox = subscribeInbox(inboxCode, {
-    onConnected: () => {
-      void reportInstallation();
-    },
-    onMessage: (text) => {
-      void onIncomingMail(text);
-    },
-    onAction: (actionId) => {
-      playAction(actionId);
-    },
-  });
+  connectInbox(inboxCode);
 
   reminderRunner = new ReminderRunner(showBubble);
   reminderRunner.restart(state.reminders);
 
   unsubscribers.push(await onAction(playAction));
+  unsubscribers.push(
+    await onCharacter((nextCharacter) => {
+      characterId.value = nextCharacter;
+      playAction("idle");
+      connectInbox(inboxCode);
+    }),
+  );
   unsubscribers.push(
     await onScale(async (nextScale) => {
       scale.value = nextScale;
@@ -253,6 +270,9 @@ onMounted(async () => {
       todayMailCount.value = totalToday;
     }),
   );
+  void checkForUpdate(state.updateMode).catch(() => {
+    // A failed startup check must not interrupt the pet window.
+  });
 });
 
 onUnmounted(() => {
@@ -301,6 +321,7 @@ onUnmounted(() => {
 
       <CharacterView
         :action="action"
+        :character="characterId"
         :fps="fps"
         @drag-start="onPetPointerDown"
         @open-panel="openPanelWindow"

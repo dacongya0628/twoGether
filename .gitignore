@@ -42,6 +42,7 @@ Desktop.ini
 **/src-tauri/gen/
 **/src-tauri/WixTools/
 *.pdb
+apps/desktop/.tauri-updater.key*
 
 # Test / coverage
 coverage/

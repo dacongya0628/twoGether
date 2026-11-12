@@ -1,20 +1,21 @@
 import { Injectable } from "@nestjs/common";
 import type { Response } from "express";
+import type { CharacterGender } from "@twogether/shared";
 
 /** In-memory SSE fan-out; payloads are not stored. */
 @Injectable()
 export class InboxHub {
-  private readonly clients = new Map<string, Set<Response>>();
+  private readonly clients = new Map<string, Map<Response, CharacterGender>>();
 
   /** Register an SSE client for a short code. */
-  subscribe(code: string, res: Response): void {
+  subscribe(code: string, res: Response, characterId: CharacterGender = "male"): void {
     const key = code.toUpperCase();
     let set = this.clients.get(key);
     if (!set) {
-      set = new Set();
+      set = new Map();
       this.clients.set(key, set);
     }
-    set.add(res);
+    set.set(res, characterId);
   }
 
   /** Remove an SSE client when the connection closes. */
@@ -26,10 +27,15 @@ export class InboxHub {
     if (set.size === 0) this.clients.delete(key);
   }
 
-  /** Whether any desktop SSE client is listening for this code. */
-  isOnline(code: string): boolean {
+  /** Report the latest connected pet's selected character and supported actions. */
+  status(code: string) {
     const set = this.clients.get(code.toUpperCase());
-    return !!set && set.size > 0;
+    const characterId = set ? [...set.values()].pop() ?? null : null;
+    return {
+      online: characterId !== null,
+      characterId,
+      actionIds: characterId === null ? [] : ["idle"],
+    };
   }
 
   /** Push a JSON payload to all listeners; returns delivered client count. */
@@ -39,7 +45,7 @@ export class InboxHub {
 
     const payload = `data: ${JSON.stringify(data)}\n\n`;
     let delivered = 0;
-    for (const res of [...set]) {
+    for (const res of [...set.keys()]) {
       try {
         res.write(payload);
         delivered += 1;

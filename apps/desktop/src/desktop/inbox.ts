@@ -1,8 +1,8 @@
 import { apiBaseUrl } from "../api/client";
-import type { ActionId } from "../character/animations";
+import { ACTIONS, type ActionId, type CharacterId } from "../character/animations";
 
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const ACTION_IDS = new Set<ActionId>(["idle", "wave", "heart"]);
+const ACTION_IDS = new Set<ActionId>(ACTIONS.map((item) => item.actionId));
 
 /** Create a 6-char inbox short code. */
 export function createInboxCode(): string {
@@ -20,8 +20,8 @@ export interface InboxHandlers {
 }
 
 /** Open SSE to receive say-messages / remote actions. Returns a close function. */
-export function subscribeInbox(code: string, handlers: InboxHandlers): () => void {
-  const url = `${apiBaseUrl()}/inbox/${encodeURIComponent(code)}/stream`;
+export function subscribeInbox(code: string, handlers: InboxHandlers, characterId: CharacterId): () => void {
+  const url = `${apiBaseUrl()}/inbox/${encodeURIComponent(code)}/stream?characterId=${encodeURIComponent(characterId)}`;
   const source = new EventSource(url);
 
   source.onopen = () => handlers.onConnected?.();

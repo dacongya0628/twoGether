@@ -1,6 +1,6 @@
 import { IsIn, IsString } from "class-validator";
 
-const ACTION_IDS = ["idle", "wave", "heart"] as const;
+const ACTION_IDS = ["idle"] as const;
 
 export class SendInboxActionDto {
   @IsString()

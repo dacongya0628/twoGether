@@ -4,10 +4,12 @@ import {
   getAction,
   resolveDisplaySize,
   type ActionId,
+  type CharacterId,
 } from "./animations";
 
 const props = defineProps<{
   action: ActionId;
+  character: CharacterId;
   fps: number;
 }>();
 
@@ -24,9 +26,9 @@ const imageCache = new Map<string, HTMLImageElement>();
 let frameIndex = 0;
 let rafId = 0;
 let lastTs = 0;
-let playingAction: ActionId = props.action;
+let playRequest = 0;
 let playingLoop = true;
-let playingFrames: string[] = getAction(props.action).frames;
+let playingFrames: string[] = getAction(props.action, props.character).frames;
 let frameDurationMs = 1000 / Math.max(1, props.fps);
 let drawW = 200;
 let drawH = 274;
@@ -119,10 +121,11 @@ function tick(ts: number) {
   rafId = requestAnimationFrame(tick);
 }
 
+/** Restart playback and discard stale loads after a character change. */
 async function play(actionId: ActionId) {
   stopLoop();
-  const config = getAction(actionId);
-  playingAction = actionId;
+  const request = ++playRequest;
+  const config = getAction(actionId, props.character);
   playingLoop = config.loop;
   playingFrames = config.frames;
   frameDurationMs = 1000 / Math.max(1, props.fps);
@@ -132,7 +135,7 @@ async function play(actionId: ActionId) {
   if (!playingFrames.length) return;
 
   await preload(playingFrames);
-  if (playingAction !== actionId) return;
+  if (request !== playRequest) return;
 
   const first = imageCache.get(playingFrames[0]);
   if (first) applySourceSize(first);
@@ -144,8 +147,8 @@ async function play(actionId: ActionId) {
 }
 
 watch(
-  () => props.action,
-  (actionId) => {
+  () => [props.action, props.character] as const,
+  ([actionId]) => {
     void play(actionId);
   },
 );
@@ -161,7 +164,10 @@ onMounted(() => {
   void play(props.action);
 });
 
-onUnmounted(() => stopLoop());
+onUnmounted(() => {
+  playRequest += 1;
+  stopLoop();
+});
 
 /** Forward the pointer so the window can distinguish a click from a drag. */
 function onPointerDown(event: PointerEvent) {

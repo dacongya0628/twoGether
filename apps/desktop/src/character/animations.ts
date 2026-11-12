@@ -12,15 +12,8 @@ const IDLE_FRAMES = toSortedFrames(
   }) as Record<string, string>,
 );
 
-const WAVE_FRAMES = toSortedFrames(
-  import.meta.glob("../assets/characters/male/wave/*.png", {
-    eager: true,
-    import: "default",
-  }) as Record<string, string>,
-);
-
-const HEART_FRAMES = toSortedFrames(
-  import.meta.glob("../assets/characters/male/heart/*.png", {
+const FEMALE_IDLE_FRAMES = toSortedFrames(
+  import.meta.glob("../assets/characters/female/idle/*.png", {
     eager: true,
     import: "default",
   }) as Record<string, string>,
@@ -34,6 +27,7 @@ export const PREFERRED_SCALE = 0.5;
 export const MAX_DISPLAY_HEIGHT = 400;
 
 export type ActionId = "idle" | "wave" | "heart";
+export type CharacterId = "male" | "female";
 
 export interface AnimationConfig {
   actionId: ActionId;
@@ -53,26 +47,14 @@ export const ACTIONS: AnimationConfig[] = [
     durationMs: 0,
     loop: true,
   },
-  {
-    actionId: "wave",
-    label: "打招呼",
-    frames: WAVE_FRAMES,
-    fps: CHARACTER_FPS,
-    durationMs: Math.ceil((WAVE_FRAMES.length / CHARACTER_FPS) * 1000),
-    loop: false,
-  },
-  {
-    actionId: "heart",
-    label: "比心",
-    frames: HEART_FRAMES,
-    fps: CHARACTER_FPS,
-    durationMs: Math.ceil((HEART_FRAMES.length / CHARACTER_FPS) * 1000),
-    loop: false,
-  },
 ];
 
-export function getAction(actionId: ActionId): AnimationConfig {
-  return ACTIONS.find((item) => item.actionId === actionId) ?? ACTIONS[0];
+/** Use male idle frames until the selected character's artwork is available. */
+export function getAction(actionId: ActionId, characterId: CharacterId = "male"): AnimationConfig {
+  const action = ACTIONS.find((item) => item.actionId === actionId) ?? ACTIONS[0];
+  return characterId === "female" && FEMALE_IDLE_FRAMES.length
+    ? { ...action, frames: FEMALE_IDLE_FRAMES }
+    : action;
 }
 
 /** Pick a display scale from source size (no hardcoded width/height). */

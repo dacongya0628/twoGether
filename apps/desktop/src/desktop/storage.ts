@@ -1,11 +1,14 @@
 import { LazyStore } from "@tauri-apps/plugin-store";
+import type { CharacterId } from "../character/animations";
 import {
   DEFAULT_REMINDERS,
   normalizeReminders,
   type ReminderSettings,
 } from "./reminders";
+import type { UpdateMode } from "./updater";
 
 export interface PetWindowState {
+  characterId: CharacterId;
   x: number;
   y: number;
   scale: number;
@@ -20,9 +23,11 @@ export interface PetWindowState {
   inboxCode?: string;
   /** Local care reminders. */
   reminders: ReminderSettings;
+  updateMode: UpdateMode;
 }
 
 const DEFAULT_STATE: PetWindowState = {
+  characterId: "male",
   x: 80,
   y: 80,
   scale: 1,
@@ -31,6 +36,7 @@ const DEFAULT_STATE: PetWindowState = {
   alwaysOnTop: true,
   ownerName: "",
   reminders: structuredClone(DEFAULT_REMINDERS),
+  updateMode: "confirm",
 };
 
 const store = new LazyStore("pet-settings.json");
@@ -46,9 +52,11 @@ function normalizeFps(value: unknown): number {
 export async function loadPetState(): Promise<PetWindowState> {
   const saved = await store.get<PetWindowState>("pet");
   const merged = { ...DEFAULT_STATE, ...(saved ?? {}) };
+  merged.characterId = saved?.characterId === "female" ? "female" : "male";
   merged.fps = normalizeFps(merged.fps);
   merged.alwaysOnTop = saved?.alwaysOnTop ?? DEFAULT_STATE.alwaysOnTop;
   merged.reminders = normalizeReminders(saved?.reminders ?? merged.reminders);
+  merged.updateMode = saved?.updateMode === "auto" ? "auto" : "confirm";
   return merged;
 }
 

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
-import { ACTIONS, type ActionId } from "../character/animations";
+import { getVersion } from "@tauri-apps/api/app";
+import { ACTIONS, type ActionId, type CharacterId } from "../character/animations";
 import { ensureInboxCode, loadPetState, savePetState } from "../desktop/storage";
 import {
   emitAction,
   emitAlwaysOnTop,
+  emitCharacter,
   emitClickThrough,
   emitFps,
   emitInboxMail,
@@ -17,11 +19,14 @@ import { setPetVisible } from "../desktop/window";
 import { createInboxCode } from "../desktop/inbox";
 import { apiRequest } from "../api/client";
 import { clearMails, loadMails, type InboxMail } from "../desktop/inbox-mail";
+import { checkForUpdate, type UpdateMode } from "../desktop/updater";
 import {
   clampInterval,
   createReminderId,
   DEFAULT_REMINDERS,
   normalizeReminders,
+  REMINDER_WEEKDAYS,
+  type ReminderPresetId,
   type ReminderSettings,
 } from "../desktop/reminders";
 import logoUrl from "../assets/logo/logo.png";
@@ -29,6 +34,7 @@ import donateWechatUrl from "../assets/donate/wx.jpg";
 import donateAlipayUrl from "../assets/donate/zfb.jpg";
 
 const scale = ref(1);
+const characterId = ref<CharacterId>("male");
 const fps = ref(12);
 const clickThrough = ref(false);
 const alwaysOnTop = ref(true);
@@ -40,6 +46,7 @@ const copied = ref(false);
 const reminders = ref<ReminderSettings>(normalizeReminders(DEFAULT_REMINDERS));
 const customDraft = ref("");
 const customInterval = ref(60);
+const customWeekdays = ref(REMINDER_WEEKDAYS.map((day) => day.value));
 const scheduledDraft = ref("");
 const scheduledAt = ref("");
 const scheduledError = ref("");
@@ -49,6 +56,10 @@ const feedbackText = ref("");
 const feedbackStatus = ref("");
 const feedbackBusy = ref(false);
 const feedbackError = ref(false);
+const updateMode = ref<UpdateMode>("confirm");
+const appVersion = ref("");
+const updateStatus = ref("");
+const updateBusy = ref(false);
 let unlistenMail: (() => void) | undefined;
 
 const sayPageBase = import.meta.env.VITE_SAY_PAGE_URL ?? "http://127.0.0.1:5926";
@@ -88,12 +99,15 @@ async function onClearMails() {
 onMounted(async () => {
   void refreshStatistics();
   const state = await loadPetState();
+  characterId.value = state.characterId;
   scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
   fps.value = state.fps ?? 12;
   clickThrough.value = state.clickThrough;
   alwaysOnTop.value = state.alwaysOnTop ?? true;
   ownerName.value = state.ownerName ?? "";
   reminders.value = normalizeReminders(state.reminders);
+  updateMode.value = state.updateMode;
+  appVersion.value = await getVersion().catch(() => "");
   inboxCode.value = await ensureInboxCode(createInboxCode);
   await refreshMails();
   unlistenMail = await onInboxMail(() => {
@@ -118,6 +132,12 @@ async function onOwnerNameChange() {
 
 async function triggerAction(actionId: ActionId) {
   await emitAction(actionId);
+}
+
+/** Persist character selection and apply it to the pet immediately. */
+async function onCharacterChange() {
+  await savePetState({ characterId: characterId.value });
+  await emitCharacter(characterId.value);
 }
 
 async function onScaleChange() {
@@ -153,6 +173,31 @@ async function onAutoStartChange() {
   }
 }
 
+/** Save the selected update installation mode. */
+async function onUpdateModeChange() {
+  await savePetState({ updateMode: updateMode.value });
+}
+
+/** Run a user-requested update check and show its outcome. */
+async function onCheckUpdate() {
+  if (updateBusy.value) return;
+  updateBusy.value = true;
+  updateStatus.value = "正在检查更新…";
+  try {
+    const result = await checkForUpdate(updateMode.value);
+    updateStatus.value = {
+      current: "当前已是最新版本",
+      cancelled: "已稍后安装",
+      installed: "安装完成，正在重启",
+      unavailable: "请在桌面应用中检查更新",
+    }[result];
+  } catch {
+    updateStatus.value = "检查或安装失败，请稍后重试";
+  } finally {
+    updateBusy.value = false;
+  }
+}
+
 async function persistReminders() {
   const next = normalizeReminders(reminders.value);
   reminders.value = next;
@@ -160,14 +205,22 @@ async function persistReminders() {
   await emitReminders(next);
 }
 
+/** Remove a built-in reminder permanently from local settings. */
+async function removePresetReminder(id: ReminderPresetId) {
+  reminders.value.presets = reminders.value.presets.filter((item) => item.id !== id);
+  await persistReminders();
+}
+
+/** Add an interval reminder for the selected weekdays. */
 async function addCustomReminder() {
   const text = customDraft.value.trim().slice(0, 40);
-  if (!text) return;
+  if (!text || !customWeekdays.value.length) return;
   reminders.value.customs.push({
     id: createReminderId(),
     text,
     enabled: true,
     intervalMin: clampInterval(customInterval.value),
+    weekdays: [...customWeekdays.value],
   });
   customDraft.value = "";
   await persistReminders();
@@ -286,7 +339,17 @@ async function copyShareUrl() {
         </section>
 
         <section class="card">
-          <h2><span class="dot">✦</span> 角色动作</h2>
+          <h2><span class="dot">✦</span> 角色选择</h2>
+          <div class="character-options" role="group" aria-label="角色选择">
+            <label :class="{ selected: characterId === 'male' }">
+              <input v-model="characterId" type="radio" name="character" value="male" @change="onCharacterChange" />
+              男生
+            </label>
+            <label :class="{ selected: characterId === 'female' }">
+              <input v-model="characterId" type="radio" name="character" value="female" @change="onCharacterChange" />
+              女生
+            </label>
+          </div>
           <div class="actions">
             <button
               v-for="item in ACTIONS"
@@ -366,6 +429,25 @@ async function copyShareUrl() {
             {{ petVisible ? "先把角色藏起来" : "把角色叫出来" }}
           </button>
         </section>
+
+        <section class="card">
+          <h2><span class="dot">✦</span> 版本更新</h2>
+          <p class="hint">当前版本 v{{ appVersion || "—" }}</p>
+          <div class="update-modes">
+            <label :class="{ selected: updateMode === 'confirm' }">
+              <input v-model="updateMode" type="radio" value="confirm" @change="onUpdateModeChange" />
+              确认后安装
+            </label>
+            <label :class="{ selected: updateMode === 'auto' }">
+              <input v-model="updateMode" type="radio" value="auto" @change="onUpdateModeChange" />
+              自动安装
+            </label>
+          </div>
+          <button type="button" class="btn ghost" :disabled="updateBusy" @click="onCheckUpdate">
+            {{ updateBusy ? "检查中…" : "检查更新" }}
+          </button>
+          <p v-if="updateStatus" class="hint" role="status">{{ updateStatus }}</p>
+        </section>
       </div>
 
       <div class="col">
@@ -422,26 +504,46 @@ async function copyShareUrl() {
             :key="preset.id"
             class="remind-row"
           >
-            <label class="remind-enable">
+            <div class="remind-enable">
               <input
                 v-model="preset.enabled"
                 class="toggle"
                 type="checkbox"
+                :aria-label="`启用${preset.label}提醒`"
                 @change="persistReminders"
               />
-              <span>{{ preset.label }}</span>
-            </label>
-            <label class="remind-interval">
+              <input
+                v-model="preset.label"
+                class="remind-name"
+                type="text"
+                maxlength="20"
+                aria-label="提醒名称"
+                @change="persistReminders"
+              />
+            </div>
+            <div class="remind-interval">
               每
               <input
                 v-model.number="preset.intervalMin"
                 type="number"
                 min="1"
                 max="240"
+                :aria-label="`${preset.label}间隔分钟`"
                 @change="persistReminders"
               />
               分钟
-            </label>
+              <button type="button" class="linkish" @click="removePresetReminder(preset.id)">
+                删除
+              </button>
+            </div>
+            <input
+              v-model="preset.text"
+              class="remind-text"
+              type="text"
+              maxlength="40"
+              :aria-label="`${preset.label}提醒内容`"
+              @change="persistReminders"
+            />
           </div>
 
           <div class="custom-box">
@@ -461,8 +563,21 @@ async function copyShareUrl() {
                 max="240"
                 title="间隔分钟"
               />
-              <button type="button" class="btn soft" @click="addCustomReminder">添加</button>
+              <button
+                type="button"
+                class="btn soft"
+                :disabled="!customDraft.trim() || !customWeekdays.length"
+                @click="addCustomReminder"
+              >添加</button>
             </div>
+            <fieldset class="weekday-options">
+              <legend>重复</legend>
+              <label v-for="day in REMINDER_WEEKDAYS" :key="day.value" :class="{ selected: customWeekdays.includes(day.value) }">
+                <input v-model="customWeekdays" type="checkbox" :value="day.value" />
+                {{ day.label }}
+              </label>
+            </fieldset>
+            <p v-if="!customWeekdays.length" class="hint" role="status">请选择重复日期</p>
 
             <div
               v-for="item in reminders.customs"
@@ -492,6 +607,14 @@ async function copyShareUrl() {
                   删除
                 </button>
               </label>
+              <fieldset class="weekday-options">
+                <legend>重复</legend>
+                <label v-for="day in REMINDER_WEEKDAYS" :key="day.value" :class="{ selected: item.weekdays.includes(day.value) }">
+                  <input v-model="item.weekdays" type="checkbox" :value="day.value" @change="persistReminders" />
+                  {{ day.label }}
+                </label>
+              </fieldset>
+              <p v-if="!item.weekdays.length" class="hint" role="status">未选择重复日期，暂停提醒</p>
             </div>
           </div>
 
@@ -919,6 +1042,41 @@ footer p {
   accent-color: var(--sky);
 }
 
+.character-options,
+.update-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.character-options label,
+.update-modes label {
+  padding: 8px;
+  text-align: center;
+  border: 1px solid #d7ebfa;
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.character-options label.selected,
+.update-modes label.selected {
+  border-color: var(--sky-deep);
+  color: var(--sky-deep);
+  font-weight: 800;
+}
+
+.character-options label:focus-within,
+.update-modes label:focus-within {
+  outline: 2px solid var(--sky-deep);
+}
+
+.character-options input,
+.update-modes input {
+  position: absolute;
+  opacity: 0;
+}
+
 .donate-card {
   margin-top: 12px;
   padding: 16px;
@@ -1081,6 +1239,69 @@ footer {
   gap: 6px;
   font-size: 12px;
   color: var(--muted);
+}
+
+.remind-name,
+.remind-text {
+  min-width: 0;
+  box-sizing: border-box;
+  border: 2px solid #d7ebfa;
+  border-radius: 8px;
+  padding: 6px 8px;
+  font: inherit;
+  color: var(--ink);
+  background: #fff;
+}
+
+.remind-name {
+  width: 132px;
+}
+
+.remind-text {
+  width: 100%;
+  font-size: 13px;
+}
+
+.weekday-options {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 0;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.weekday-options legend {
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.weekday-options label {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 2px;
+  border: 1px solid #d7ebfa;
+  border-radius: 6px;
+  background: #fff;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.weekday-options label.selected {
+  border-color: var(--sky-deep);
+  color: var(--sky-deep);
+}
+
+.weekday-options input {
+  margin: 0;
+  accent-color: var(--sky-deep);
 }
 
 .remind-interval input[type="number"],

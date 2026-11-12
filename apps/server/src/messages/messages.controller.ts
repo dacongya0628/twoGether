@@ -7,6 +7,7 @@ import {
   NotFoundException,
   Param,
   Post,
+  Query,
   Req,
   Res,
 } from "@nestjs/common";
@@ -25,17 +26,24 @@ export class MessagesController {
   @Get(":code/status")
   status(@Param("code") code: string) {
     this.assertCode(code);
-    return { data: { online: this.hub.isOnline(code) } };
+    return { data: this.hub.status(code) };
   }
 
   /** Desktop keeps this SSE open to receive live say-messages. */
   @Get(":code/stream")
   stream(
     @Param("code") code: string,
+    @Query("characterId") characterId: string = "male",
     @Req() req: Request,
     @Res() res: Response,
   ) {
     this.assertCode(code);
+    if (characterId !== "male" && characterId !== "female") {
+      throw new BadRequestException({
+        code: "INVALID_CHARACTER",
+        message: "Invalid character",
+      });
+    }
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
     res.setHeader("Cache-Control", "no-cache, no-transform");
     res.setHeader("Connection", "keep-alive");
@@ -43,7 +51,7 @@ export class MessagesController {
     res.flushHeaders();
     res.write(": connected\n\n");
 
-    this.hub.subscribe(code, res);
+    this.hub.subscribe(code, res, characterId);
     const onClose = () => {
       this.hub.unsubscribe(code, res);
       req.off("close", onClose);

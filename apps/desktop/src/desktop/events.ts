@@ -1,8 +1,9 @@
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { ActionId } from "../character/animations";
+import type { ActionId, CharacterId } from "../character/animations";
 import type { ReminderSettings } from "./reminders";
 
 export const EVENT_ACTION = "twogether://character/action";
+export const EVENT_CHARACTER = "twogether://character/select";
 export const EVENT_SCALE = "twogether://character/scale";
 export const EVENT_FPS = "twogether://character/fps";
 export const EVENT_CLICK_THROUGH = "twogether://pet/click-through";
@@ -14,6 +15,11 @@ export const EVENT_OPEN_PANEL = "twogether://panel/open";
 /** Broadcast a character action to all windows. */
 export async function emitAction(actionId: ActionId): Promise<void> {
   await emit(EVENT_ACTION, { actionId });
+}
+
+/** Broadcast the selected character to the pet window. */
+export async function emitCharacter(characterId: CharacterId): Promise<void> {
+  await emit(EVENT_CHARACTER, { characterId });
 }
 
 /** Broadcast character scale. */
@@ -51,6 +57,13 @@ export async function onAction(
 ): Promise<UnlistenFn> {
   return listen<{ actionId: ActionId }>(EVENT_ACTION, (event) => {
     handler(event.payload.actionId);
+  });
+}
+
+/** Listen for character selection changes. */
+export async function onCharacter(handler: (characterId: CharacterId) => void): Promise<UnlistenFn> {
+  return listen<{ characterId: CharacterId }>(EVENT_CHARACTER, (event) => {
+    handler(event.payload.characterId);
   });
 }
 

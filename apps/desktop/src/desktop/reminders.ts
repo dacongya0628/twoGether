@@ -1,6 +1,16 @@
 /** Built-in reminder kinds. */
 export type ReminderPresetId = "water" | "rest" | "stretch";
 
+export const REMINDER_WEEKDAYS = [
+  { value: 1, label: "周一" },
+  { value: 2, label: "周二" },
+  { value: 3, label: "周三" },
+  { value: 4, label: "周四" },
+  { value: 5, label: "周五" },
+  { value: 6, label: "周六" },
+  { value: 0, label: "周日" },
+];
+
 export interface ReminderPreset {
   id: ReminderPresetId;
   label: string;
@@ -15,6 +25,8 @@ export interface CustomReminder {
   text: string;
   enabled: boolean;
   intervalMin: number;
+  /** Local weekdays, using Date.getDay() (Sunday is 0). */
+  weekdays: number[];
 }
 
 export interface ScheduledReminder {
@@ -69,11 +81,14 @@ export function normalizeReminders(input?: Partial<ReminderSettings> | null): Re
   const base = DEFAULT_REMINDERS;
   if (!input) return structuredClone(base);
 
-  const presets = base.presets.map((preset) => {
+  const presets = base.presets.filter((preset) =>
+    !input.presets || input.presets.some((item) => item.id === preset.id),
+  ).map((preset) => {
     const saved = input.presets?.find((item) => item.id === preset.id);
     return {
       ...preset,
-      // Keep latest cute copy from defaults; only persist enable/interval.
+      label: saved?.label?.trim().slice(0, 20) || preset.label,
+      text: saved?.text?.trim().slice(0, 40) || preset.text,
       enabled: saved?.enabled ?? preset.enabled,
       intervalMin: clampInterval(saved?.intervalMin ?? preset.intervalMin),
     };
@@ -86,6 +101,9 @@ export function normalizeReminders(input?: Partial<ReminderSettings> | null): Re
       text: item.text.trim().slice(0, 40),
       enabled: Boolean(item.enabled),
       intervalMin: clampInterval(item.intervalMin),
+      weekdays: REMINDER_WEEKDAYS.map((day) => day.value).filter((day) =>
+        !Array.isArray(item.weekdays) || item.weekdays.includes(day),
+      ),
     }));
 
   const scheduled = (input.scheduled ?? [])
