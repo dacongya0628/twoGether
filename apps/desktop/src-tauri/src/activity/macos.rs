@@ -15,7 +15,6 @@ extern "C" {
     fn CGEventGetIntegerValueField(event: Event, field: u32) -> i64;
     fn CGEventSourceKeyState(source: i32, key: u16) -> bool;
     fn CGSessionCopyCurrentDictionary() -> Ref;
-    static kCGSessionOnConsoleKey: Ref;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -104,10 +103,13 @@ pub(super) fn session_active() -> bool {
         let session = CGSessionCopyCurrentDictionary();
         if session.is_null() { return false; }
         let lock_key = CFStringCreateWithCString(ptr::null(), b"CGSSessionScreenIsLocked\0".as_ptr().cast(), 0x08000100);
+        // kCGSessionOnConsoleKey is a CFSTR macro, not an exported symbol.
+        let console_key = CFStringCreateWithCString(ptr::null(), b"kCGSSessionOnConsoleKey\0".as_ptr().cast(), 0x08000100);
         let locked = CFDictionaryGetValue(session, lock_key);
-        let on_console = CFDictionaryGetValue(session, kCGSessionOnConsoleKey);
+        let on_console = CFDictionaryGetValue(session, console_key);
         let active = !on_console.is_null() && CFBooleanGetValue(on_console)
             && (locked.is_null() || !CFBooleanGetValue(locked));
+        CFRelease(console_key);
         CFRelease(lock_key);
         CFRelease(session);
         active
