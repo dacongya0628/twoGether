@@ -3,4 +3,14 @@ services:
   server:
     environment:
       NODE_ENV: production
+      ADMIN_DATA_DIR: /var/lib/twogether/admin
+      DOWNLOADS_DIR: /app/downloads
+      CONTENT_SEED_PATH: /app/content-seed/catalog.json
+      PUBLIC_ORIGIN: https://twogether.dacongya.cn
+    volumes:
+      - admin_data:/var/lib/twogether/admin
+      - ./apps/say/downloads:/app/downloads
     restart: always
+
+volumes:
+  admin_data:

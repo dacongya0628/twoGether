@@ -1,0 +1,242 @@
+import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { resolve, join } from "node:path";
+import { unzipSync, zipSync } from "fflate";
+import type { AdminState, ContentAction, ContentCatalog, ContentCharacter, Release } from "./content.types";
+
+const ID = /^[a-z][a-z0-9_-]{0,39}$/;
+const PLATFORMS = ["windows-x86_64", "darwin-x86_64", "darwin-aarch64", "linux-x86_64"];
+const PUBLIC_KEY = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlCOTg1QTdGQ0FDRDk0NTMKUldSVGxNM0tmMXFZbTFSWmtDQXZ2bnV0QjV3VzRjdUF6bEhuclRVY2tRZjFhSkZaNzdWWEh4USsK";
+
+/** Reject malformed management input before it reaches persisted state. */
+function text(value: unknown, max: number, required = true): string {
+  if (typeof value !== "string" || value.length > max || (required && !value.trim())) throw new BadRequestException("字段内容或长度不正确");
+  return value.trim();
+}
+
+/** Validate IDs used by desktop messages and public resource manifests. */
+function id(value: unknown): string {
+  const result = text(value, 40);
+  if (!ID.test(result)) throw new BadRequestException("标识须以小写字母开头，仅含字母、数字、下划线和短横线");
+  return result;
+}
+
+@Injectable()
+export class ContentService {
+  readonly downloads = resolve(process.env.DOWNLOADS_DIR || "../say/downloads");
+  private readonly dataDir = resolve(process.env.ADMIN_DATA_DIR || "../../admin-data");
+  private readonly statePath = join(this.dataDir, "state.json");
+  private state: AdminState;
+
+  constructor() {
+    mkdirSync(this.dataDir, { recursive: true });
+    mkdirSync(join(this.downloads, "content"), { recursive: true });
+    const seedPath = resolve(process.env.CONTENT_SEED_PATH || "../../deploy/content-seed/catalog.json");
+    const seed: ContentCatalog = existsSync(seedPath) ? JSON.parse(readFileSync(seedPath, "utf8")) : { revision: "builtin", characters: [] };
+    this.state = existsSync(this.statePath) ? JSON.parse(readFileSync(this.statePath, "utf8")) : {
+      characters: structuredClone(seed.characters),
+      catalog: seed,
+      releases: [],
+      instructions: "Windows：下载安装包后双击安装。\nmacOS：下载对应芯片版本，将 TwoGether 拖入应用程序文件夹。",
+      latest: existsSync(join(this.downloads, "latest.json")) ? JSON.parse(readFileSync(join(this.downloads, "latest.json"), "utf8")) : null,
+    };
+    // Deploying a newly compiled version can replace the public updater manifest independently.
+    if (existsSync(join(this.downloads, "latest.json"))) this.state.latest = JSON.parse(readFileSync(join(this.downloads, "latest.json"), "utf8"));
+    this.save();
+  }
+
+  /** Atomically replace JSON so interrupted writes preserve the previous state. */
+  private writeJson(path: string, value: unknown) {
+    const temp = `${path}.${randomUUID()}.tmp`;
+    writeFileSync(temp, JSON.stringify(value, null, 2));
+    renameSync(temp, path);
+  }
+
+  /** Persist management data outside the static website directory. */
+  private save() { this.writeJson(this.statePath, this.state); }
+
+  /** Return a detached snapshot to avoid accidental mutations by request handlers. */
+  snapshot(): AdminState { return structuredClone(this.state); }
+
+  /** Expose only the last published content to public clients. */
+  catalog(): ContentCatalog { return structuredClone(this.state.catalog); }
+
+  /** Return current download links and installation copy for the public website. */
+  downloadInfo() { return { latest: this.state.latest, instructions: this.state.instructions }; }
+
+  /** Find an editable character by stable identifier. */
+  private character(characterId: string): ContentCharacter {
+    const character = this.state.characters.find((item) => item.id === characterId);
+    if (!character) throw new NotFoundException("角色不存在");
+    return character;
+  }
+
+  /** Create or update a character without replacing its uploaded actions. */
+  putCharacter(characterId: string, body: Record<string, unknown>) {
+    id(characterId);
+    const name = text(body.name, 40);
+    if (!["male", "female"].includes(String(body.gender)) || typeof body.enabled !== "boolean") throw new BadRequestException("角色性别或启用状态不正确");
+    let character = this.state.characters.find((item) => item.id === characterId);
+    if (!character) {
+      if (this.state.characters.length >= 40) throw new BadRequestException("角色数量上限为40");
+      character = { id: characterId, name, gender: body.gender as "male" | "female", enabled: body.enabled, actions: [] };
+      this.state.characters.push(character);
+    } else Object.assign(character, { name, gender: body.gender, enabled: body.enabled });
+    this.save();
+    return character;
+  }
+
+  /** Delete a draft character; published clients retain it until the next publish. */
+  deleteCharacter(characterId: string) {
+    this.character(characterId);
+    this.state.characters = this.state.characters.filter((item) => item.id !== characterId);
+    this.save();
+  }
+
+  /** Validate PNG frames and write an immutable, content-addressed animation archive. */
+  uploadAction(characterId: string, actionId: string, body: Record<string, unknown>, path: string) {
+    const character = this.character(characterId);
+    id(actionId);
+    if (character.actions.length >= 30 && !character.actions.some((item) => item.id === actionId)) throw new BadRequestException("每个角色最多30个动作");
+    const metadata = this.actionMetadata(body);
+    let files: Record<string, Uint8Array>;
+    try {
+      let total = 0, count = 0;
+      files = unzipSync(readFileSync(path), { filter: (entry) => {
+        if (entry.name.startsWith("__MACOSX/") || entry.name.endsWith("/")) return false;
+        if (entry.name.includes("..") || entry.name.includes("\\") || entry.name.startsWith("/")) throw new Error("path");
+        if (!/\.png$/i.test(entry.name)) return false;
+        total += entry.originalSize;
+        if (++count > 512 || entry.originalSize > 20 * 1024 * 1024 || total > 512 * 1024 * 1024) throw new Error("size");
+        return true;
+      } });
+    } catch { throw new BadRequestException("ZIP 无效，最多512帧、单帧20MB、解压后512MB"); }
+    const names = Object.keys(files).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+    if (!names.length) throw new BadRequestException("ZIP 中没有 PNG 图片");
+    const frames: Record<string, Uint8Array> = {};
+    let dimensions = "";
+    names.forEach((name, index) => {
+      const png = Buffer.from(files[name]);
+      if (png.length < 33 || png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a" || png.subarray(12, 16).toString() !== "IHDR") throw new BadRequestException("文件不是有效的 PNG 图片");
+      const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
+      if (!width || !height || width > 2048 || height > 2048) throw new BadRequestException("图片宽高须在1至2048之间");
+      const size = `${width}x${height}`;
+      if (dimensions && dimensions !== size) throw new BadRequestException("同一个动作的所有图片尺寸必须一致");
+      dimensions = size;
+      frames[`frame_${String(index + 1).padStart(4, "0")}.png`] = png;
+    });
+    const archive = zipSync(frames, { level: 0, mtime: new Date("2020-01-01T00:00:00Z") });
+    const sha256 = createHash("sha256").update(archive).digest("hex");
+    writeFileSync(join(this.downloads, "content", `${sha256}.zip`), archive);
+    writeFileSync(join(this.downloads, "content", `${sha256}.png`), files[names[0]]);
+    const action: ContentAction = { id: actionId, ...metadata, sha256, frameCount: names.length, url: `/downloads/content/${sha256}.zip`, preview: `/downloads/content/${sha256}.png` };
+    character.actions = character.actions.filter((item) => item.id !== actionId);
+    character.actions.push(action);
+    this.save();
+    return action;
+  }
+
+  /** Validate playback metadata shared by uploads and metadata-only changes. */
+  private actionMetadata(body: Record<string, unknown>) {
+    const fps = Number(body.fps);
+    if (!Number.isInteger(fps) || fps < 4 || fps > 30) throw new BadRequestException("帧率范围为4至30");
+    if (![true, false, "true", "false"].includes(body.loop as boolean) || ![true, false, "true", "false"].includes(body.enabled as boolean)) throw new BadRequestException("循环或启用状态不正确");
+    return { name: text(body.name, 40), fps, loop: body.loop === true || body.loop === "true", enabled: body.enabled === true || body.enabled === "true" };
+  }
+
+  /** Change action labels and playback without reuploading artwork. */
+  putAction(characterId: string, actionId: string, body: Record<string, unknown>) {
+    const action = this.character(characterId).actions.find((item) => item.id === actionId);
+    if (!action) throw new NotFoundException("动作不存在");
+    Object.assign(action, this.actionMetadata(body));
+    this.save();
+    return action;
+  }
+
+  /** Remove an action from the draft while keeping immutable published archives. */
+  deleteAction(characterId: string, actionId: string) {
+    const character = this.character(characterId);
+    character.actions = character.actions.filter((item) => item.id !== actionId);
+    this.save();
+  }
+
+  /** Publish a complete character snapshot with a usable looping idle per character. */
+  publish() {
+    const characters = structuredClone(this.state.characters).filter((item) => item.enabled);
+    if (!characters.length) throw new BadRequestException("至少启用一个角色");
+    for (const character of characters) {
+      character.actions = character.actions.filter((item) => item.enabled);
+      if (!character.actions.some((item) => item.id === "idle" && item.loop)) throw new BadRequestException(`${character.name} 需要启用循环播放的 idle 待机动作`);
+    }
+    this.state.catalog = { revision: randomUUID(), characters };
+    this.save();
+    return this.catalog();
+  }
+
+  /** Verify the Tauri Minisign artifact signature against the client's public key. */
+  private verifyInstaller(path: string, signature: string) {
+    try {
+      const pub = Buffer.from(Buffer.from(process.env.UPDATER_PUBLIC_KEY || PUBLIC_KEY, "base64").toString().trim().split(/\r?\n/)[1], "base64");
+      const sig = Buffer.from(Buffer.from(signature, "base64").toString().trim().split(/\r?\n/)[1], "base64");
+      if (pub.length !== 42 || sig.length !== 74 || !pub.subarray(2, 10).equals(sig.subarray(2, 10))) throw new Error();
+      const key = createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), pub.subarray(10)]), format: "der", type: "spki" });
+      const bytes = readFileSync(path);
+      const algorithm = sig.subarray(0, 2).toString();
+      if (algorithm !== "Ed" && algorithm !== "ED") throw new Error();
+      const message = algorithm === "ED" ? createHash("blake2b512").update(bytes).digest() : bytes;
+      if (!verify(null, message, key, sig.subarray(10))) throw new Error();
+    } catch { throw new BadRequestException("安装包签名校验失败，请使用本项目签名的安装包和对应 .sig 内容"); }
+  }
+
+  /** Store a signed installer as an unpublished release, using generated safe filenames. */
+  uploadRelease(body: Record<string, unknown>, path: string, originalName: string) {
+    const version = text(body.version, 30);
+    if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) throw new BadRequestException("版本号格式为 0.1.4");
+    const platform = text(body.platform, 40);
+    if (!PLATFORMS.includes(platform)) throw new BadRequestException("不支持的平台");
+    const title = text(body.title, 120, false), notes = text(body.notes, 12_000, false);
+    const signature = text(body.signature, 4096);
+    const extension = platform.startsWith("windows") ? ".exe" : platform.startsWith("darwin") ? ".app.tar.gz" : ".AppImage.tar.gz";
+    if (!originalName.endsWith(extension)) throw new BadRequestException(`该平台需要 ${extension} 更新包`);
+    this.verifyInstaller(path, signature);
+    const releaseId = randomUUID();
+    const filename = `TwoGether_${version}_${platform}_${releaseId}${extension}`;
+    renameSync(path, join(this.downloads, filename));
+    const release: Release = { id: releaseId, version, platform, title, notes, signature, url: `/downloads/${filename}`, createdAt: new Date().toISOString() };
+    this.state.releases.unshift(release);
+    this.save();
+    return release;
+  }
+
+  /** Update release copy before or after publication; publishing applies it to clients. */
+  putRelease(releaseId: string, body: Record<string, unknown>) {
+    const release = this.state.releases.find((item) => item.id === releaseId);
+    if (!release) throw new NotFoundException("版本不存在");
+    release.title = text(body.title, 120, false);
+    release.notes = text(body.notes, 12_000, false);
+    this.save();
+    return release;
+  }
+
+  /** Atomically publish updater metadata while retaining other platforms of the same version. */
+  publishRelease(releaseId: string) {
+    const release = this.state.releases.find((item) => item.id === releaseId);
+    if (!release) throw new NotFoundException("版本不存在");
+    const origin = (process.env.PUBLIC_ORIGIN || "https://twogether.dacongya.cn").replace(/\/$/, "");
+    release.publishedAt = new Date().toISOString();
+    const platforms = this.state.latest?.version === release.version ? { ...this.state.latest.platforms } : {};
+    platforms[release.platform] = { url: origin + release.url, signature: release.signature };
+    this.state.latest = { version: release.version, title: release.title, notes: [release.title, release.notes].filter(Boolean).join("\n\n"), pub_date: release.publishedAt, platforms };
+    this.writeJson(join(this.downloads, "latest.json"), this.state.latest);
+    this.save();
+    return this.state.latest;
+  }
+
+  /** Save installation instructions independently of program release versions. */
+  putInstructions(body: Record<string, unknown>) {
+    this.state.instructions = text(body.instructions, 12_000, false);
+    this.save();
+    return this.state.instructions;
+  }
+}

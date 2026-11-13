@@ -1,5 +1,5 @@
 import { LazyStore } from "@tauri-apps/plugin-store";
-import type { CharacterId } from "../character/animations";
+import { CHARACTER_FPS, type CharacterId } from "../character/animations";
 import {
   DEFAULT_REMINDERS,
   normalizeReminders,
@@ -31,7 +31,7 @@ const DEFAULT_STATE: PetWindowState = {
   x: 80,
   y: 80,
   scale: 1,
-  fps: 12,
+  fps: CHARACTER_FPS,
   clickThrough: false,
   alwaysOnTop: true,
   ownerName: "",
@@ -52,7 +52,7 @@ function normalizeFps(value: unknown): number {
 export async function loadPetState(): Promise<PetWindowState> {
   const saved = await store.get<PetWindowState>("pet");
   const merged = { ...DEFAULT_STATE, ...(saved ?? {}) };
-  merged.characterId = saved?.characterId === "female" ? "female" : "male";
+  merged.characterId = typeof saved?.characterId === "string" && /^[a-z][a-z0-9_-]{0,39}$/.test(saved.characterId) ? saved.characterId : "male";
   merged.fps = normalizeFps(merged.fps);
   merged.alwaysOnTop = saved?.alwaysOnTop ?? DEFAULT_STATE.alwaysOnTop;
   merged.reminders = normalizeReminders(saved?.reminders ?? merged.reminders);

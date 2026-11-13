@@ -12,7 +12,7 @@ export async function checkForUpdate(mode: UpdateMode): Promise<"current" | "can
   if (!update) return "current";
 
   if (mode === "confirm") {
-    const accepted = await ask(`发现新版本 ${update.version}，现在下载并安装吗？`, {
+    const accepted = await ask(`发现新版本 ${update.version}\n\n${update.body ?? ""}\n\n现在下载并安装吗？`, {
       title: "TwoGether 更新",
       kind: "info",
       okLabel: "安装",

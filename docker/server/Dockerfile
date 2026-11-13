@@ -31,6 +31,7 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/packages/shared ./packages/shared
 COPY --from=build /app/apps/server ./apps/server
 COPY docker/server/docker-entrypoint.js /docker-entrypoint.js
+COPY deploy/content-seed /app/content-seed
 EXPOSE 9424
 WORKDIR /app/apps/server
 ENTRYPOINT ["node", "/docker-entrypoint.js"]

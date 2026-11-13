@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import CharacterView from "../character/CharacterView.vue";
-import { ACTIONS, getAction, type ActionId, type CharacterId } from "../character/animations";
+import { CHARACTER_FPS, getActions, getCharacters, contentRevision, type ActionId, type CharacterId } from "../character/animations";
+import { restoreContent, syncContent } from "../character/content";
 import {
   getWindowPosition,
   openPanelWindow,
@@ -38,8 +40,11 @@ import { checkForUpdate } from "../desktop/updater";
 
 const action = ref<ActionId>("idle");
 const characterId = ref<CharacterId>("male");
+const availableActions = computed(() => getActions(characterId.value));
+const playback = ref(0);
+let petHeight = 380;
 const scale = ref(1);
-const fps = ref(12);
+const fps = ref(CHARACTER_FPS);
 const menuOpen = ref(false);
 const bubbleText = ref("");
 const todayMailCount = ref(0);
@@ -54,10 +59,10 @@ const activityError = ref("");
 const keyboardSaving = ref(false);
 let activityTimer: number | undefined;
 let activityLoading = false;
-let actionTimer: number | undefined;
 let menuTimer: number | undefined;
 let bubbleTimer: number | undefined;
 let closeInbox: (() => void) | undefined;
+let contentTimer: number | undefined;
 let installationReported = false;
 let reminderRunner: ReminderRunner | undefined;
 let hitRegionObserver: MutationObserver | undefined;
@@ -143,20 +148,20 @@ function formatBubbleText(text: string): string {
   return lines.join("\n");
 }
 
+/** Replay supported actions; the renderer returns to idle after its last frame. */
 function playAction(next: ActionId) {
-  if (actionTimer) {
-    window.clearTimeout(actionTimer);
-    actionTimer = undefined;
-  }
+  if (!availableActions.value.some((item) => item.actionId === next)) return;
   action.value = next;
+  playback.value += 1;
   menuOpen.value = false;
-  const config = getAction(next, characterId.value);
-  if (!config.loop && config.frames.length > 0) {
-    const durationMs = Math.ceil((config.frames.length / Math.max(1, fps.value)) * 1000);
-    actionTimer = window.setTimeout(() => {
-      action.value = "idle";
-    }, durationMs);
-  }
+}
+
+/** Keep the character and hover controls inside the native window. */
+async function onCharacterResize(size: { width: number; height: number }) {
+  const height = size.height + 106;
+  if (height === petHeight) return;
+  petHeight = height;
+  await setPetWindowScale(scale.value, petHeight);
 }
 
 function toggleMenu() {
@@ -283,16 +288,33 @@ onMounted(async () => {
 
   const state = await loadPetState();
   characterId.value = state.characterId;
+  await restoreContent();
+  if (!getCharacters().some((item) => item.id === characterId.value)) {
+    characterId.value = getCharacters()[0].id;
+    await savePetState({ characterId: characterId.value });
+  }
   scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
-  fps.value = state.fps ?? 12;
+  fps.value = state.fps ?? CHARACTER_FPS;
   await setWindowPosition(state.x, state.y);
-  await setPetWindowScale(scale.value);
+  await setPetWindowScale(scale.value, petHeight);
   await setClickThrough(state.clickThrough);
   await setAlwaysOnTop(state.alwaysOnTop ?? true);
   todayMailCount.value = await countTodayMails();
 
   const inboxCode = await ensureInboxCode(createInboxCode);
   connectInbox(inboxCode);
+
+  unsubscribers.push(watch(contentRevision, () => {
+    if (!getCharacters().some((item) => item.id === characterId.value)) {
+      characterId.value = getCharacters()[0].id;
+      void savePetState({ characterId: characterId.value });
+    }
+    playAction("idle");
+    connectInbox(inboxCode);
+  }));
+  void syncContent().catch(() => {});
+  unsubscribers.push(await listen("twogether://content/sync", () => { void syncContent().catch(() => {}); }));
+  contentTimer = window.setInterval(() => { void syncContent().catch(() => {}); }, 10 * 60_000);
 
   reminderRunner = new ReminderRunner(showBubble);
   reminderRunner.restart(state.reminders);
@@ -308,7 +330,7 @@ onMounted(async () => {
   unsubscribers.push(
     await onScale(async (nextScale) => {
       scale.value = nextScale;
-      await setPetWindowScale(nextScale);
+      await setPetWindowScale(nextScale, petHeight);
       await savePetState({ scale: nextScale });
     }),
   );
@@ -347,8 +369,8 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  window.clearInterval(contentTimer);
   hideActivity();
-  if (actionTimer) window.clearTimeout(actionTimer);
   if (menuTimer) window.clearTimeout(menuTimer);
   if (bubbleTimer) window.clearTimeout(bubbleTimer);
   reminderRunner?.stop();
@@ -388,7 +410,7 @@ onUnmounted(() => {
 
       <div v-if="menuOpen" class="orb-layer">
         <button
-          v-for="item in ACTIONS"
+          v-for="item in availableActions"
           :key="item.actionId"
           type="button"
           class="orb"
@@ -405,6 +427,9 @@ onUnmounted(() => {
         :action="action"
         :character="characterId"
         :fps="fps"
+        :playback="playback"
+        @resize="onCharacterResize"
+        @finished="playAction('idle')"
         @pointerenter="showActivity"
         @drag-start="onPetPointerDown"
         @open-panel="openPanelWindow"
@@ -520,15 +545,18 @@ onUnmounted(() => {
   transform: rotate(45deg);
 }
 
-/* Fixed row above head — same Y, evenly spaced, no overlap on body. */
+/* Keep dynamically added actions within the native window and scroll longer rows. */
 .orb-layer {
   position: absolute;
   left: 50%;
   top: 0;
   transform: translate(-50%, -56px);
   display: flex;
+  width: max-content;
+  max-width: 280px;
+  overflow-x: auto;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 12px;
   z-index: 5;
   pointer-events: none;

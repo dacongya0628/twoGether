@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>TwoGether 管理端</title>
+  <link rel="icon" href="../logo.png" />
+  <link rel="stylesheet" href="./admin.css?v=014" />
+  <script src="./fflate.js?v=014" defer></script>
+  <script src="./admin.js?v=014" defer></script>
+</head>
+<body>
+  <header class="header"><a class="brand" href="/admin/"><img src="../logo.png" alt="" /><span>TwoGether <small>管理端</small></span></a><div class="header-right"><a href="/" target="_blank" rel="noopener">查看网站</a><button id="logout" type="button" hidden>退出登录</button></div></header>
+  <div id="notice" role="status" aria-live="polite"></div><progress id="progress" max="100" hidden></progress>
+  <main id="login-view" class="login-view">
+    <form id="login-form" class="login-form"><img src="../logo.png" alt="TwoGether" /><h1>欢迎回来</h1><label>管理员账号<input name="username" autocomplete="username" required value="admin" maxlength="80" /></label><label>密码<input name="password" type="password" autocomplete="current-password" required maxlength="1024" /></label><button class="primary" type="submit">登录管理端</button></form>
+  </main>
+  <main id="workspace" hidden>
+    <nav class="tabs" aria-label="管理功能"><button type="button" data-tab="characters" class="active" aria-current="page">角色与动作</button><button type="button" data-tab="releases">安装包与更新</button><button type="button" data-tab="instructions">安装说明</button></nav>
+    <section id="characters" class="view">
+      <div class="page-title"><div><p class="eyebrow">CONTENT</p><h1>角色与动作</h1></div><div class="commands"><button id="new-character" type="button">新增角色</button><button id="publish-content" class="primary" type="button">发布角色资源</button></div></div>
+      <div class="summary"><span id="character-count"></span><span id="published-at"></span><span id="draft-status" class="badge"></span></div>
+      <div class="character-layout"><aside><h2>角色</h2><div id="character-list"></div></aside><div class="character-detail"><div id="character-empty" class="empty">还没有角色</div><div id="character-editor" hidden>
+        <form id="character-form" class="fields"><label>角色标识<input name="id" pattern="[a-z][a-z0-9_-]{0,39}" maxlength="40" required /></label><label>角色名称<input name="name" maxlength="40" required /></label><label>性别<select name="gender"><option value="male">男生</option><option value="female">女生</option></select></label><label class="check"><input name="enabled" type="checkbox" checked />启用角色</label><div class="commands"><button class="primary" type="submit">保存角色</button><button id="delete-character" class="danger" type="button">删除角色</button></div></form>
+        <div class="section-title"><h2>动作</h2><button id="new-action" type="button">上传动作</button></div><div id="action-list" class="action-grid"></div>
+      </div></div></div>
+    </section>
+    <section id="releases" class="view" hidden>
+      <div class="page-title"><div><p class="eyebrow">RELEASES</p><h1>安装包与更新</h1></div><button id="new-release" class="primary" type="button">上传安装包</button></div><div class="summary"><span id="latest-version"></span></div><div id="release-list" class="release-list"></div>
+    </section>
+    <section id="instructions" class="view" hidden>
+      <div class="page-title"><div><p class="eyebrow">INSTALLATION</p><h1>安装说明</h1></div></div><form id="instructions-form"><label>下载页安装说明<textarea name="instructions" rows="15" maxlength="12000"></textarea></label><button class="primary" type="submit">保存并发布说明</button></form>
+    </section>
+  </main>
+  <dialog id="action-dialog"><form id="action-form"><div class="dialog-heading"><h2>动作设置</h2><button type="button" class="icon close-dialog" title="关闭" aria-label="关闭">×</button></div><div class="action-edit"><div class="preview"><img id="action-preview" alt="动作预览" hidden /><span id="preview-empty">暂无预览</span><button id="preview-toggle" class="icon" type="button" title="播放或暂停" aria-label="播放或暂停"><span class="play-icon"></span></button></div><div class="fields"><label>动作标识<input name="id" pattern="[a-z][a-z0-9_-]{0,39}" maxlength="40" required placeholder="idle" /></label><label>动作名称<input name="name" maxlength="40" required /></label><label>帧率<input name="fps" type="number" min="4" max="30" step="1" value="24" required /></label><label class="check"><input name="loop" type="checkbox" />循环播放</label><label class="check"><input name="enabled" type="checkbox" checked />启用动作</label></div></div><label>PNG 帧序列 ZIP<input name="file" type="file" accept=".zip" /></label><p class="hint">待机动作标识为 idle；ZIP ≤ 256MB，最多512帧，同一动作图片尺寸一致、宽高 ≤ 2048px。</p><div class="dialog-footer"><button type="button" class="close-dialog">取消</button><button class="primary" type="submit">保存动作</button></div></form></dialog>
+  <dialog id="release-dialog"><form id="release-form"><div class="dialog-heading"><h2>安装包与更新</h2><button type="button" class="icon close-dialog" title="关闭" aria-label="关闭">×</button></div><div class="fields"><label>版本号<input name="version" required maxlength="30" placeholder="0.1.4" /></label><label>平台<select name="platform"><option value="windows-x86_64">Windows x64</option><option value="darwin-aarch64">macOS Apple Silicon</option><option value="darwin-x86_64">macOS Intel</option><option value="linux-x86_64">Linux x64</option></select></label><label class="wide">更新标题<input name="title" maxlength="120" /></label><label class="wide">更新备注<textarea name="notes" rows="5" maxlength="12000"></textarea></label><label class="wide upload-field">已签名安装包<input name="file" type="file" accept=".exe,.gz" required /></label><label class="wide upload-field">对应 .sig 文件<input name="sigFile" type="file" accept=".sig" /></label><label class="wide upload-field">签名内容<textarea name="signature" rows="3" maxlength="4096" required spellcheck="false"></textarea></label></div><div class="dialog-footer"><button type="button" class="close-dialog">取消</button><button class="primary" type="submit">保存版本</button></div></form></dialog>
+</body>
+</html>

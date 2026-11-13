@@ -1,5 +1,5 @@
 import { notifySystem } from "./notify";
-import type { ReminderSettings } from "./reminders";
+import { nextScheduledAt, type ReminderSettings, type ScheduledReminder } from "./reminders";
 
 type FireHandler = (text: string) => void;
 
@@ -20,7 +20,7 @@ export class ReminderRunner {
     const jobs: Array<{ text: string; intervalMin: number; weekdays?: number[] }> = [];
     for (const preset of settings.presets) {
       if (preset.enabled && preset.intervalMin > 0) {
-        jobs.push({ text: preset.text, intervalMin: preset.intervalMin });
+        jobs.push({ text: preset.text, intervalMin: preset.intervalMin, weekdays: preset.weekdays });
       }
     }
     for (const custom of settings.customs) {
@@ -39,19 +39,23 @@ export class ReminderRunner {
     }
 
     for (const item of settings.scheduled) {
-      const at = Date.parse(item.at);
-      if (item.enabled && item.text && at > Date.now()) {
-        this.scheduleOnce(settings, item.text, at);
+      if (item.enabled && item.text) {
+        this.scheduleReminder(settings, item);
       }
     }
   }
 
-  /** Wait in bounded chunks; a missed time is never replayed after a restart. */
-  private scheduleOnce(settings: ReminderSettings, text: string, at: number) {
+  /** Schedule each weekly occurrence using local dates so daylight-saving changes keep its clock time. */
+  private scheduleReminder(settings: ReminderSettings, item: ScheduledReminder) {
+    let at = nextScheduledAt(item);
+    if (at === null) return;
     const wait = () => {
+      if (at === null) return;
       const remaining = at - Date.now();
       if (remaining <= 0) {
-        if (Date.now() - at < 60_000) void this.fire(settings, text);
+        if (Date.now() - at < 60_000) void this.fire(settings, item.text);
+        at = item.repeat === "weekly" ? nextScheduledAt(item) : null;
+        if (at !== null) wait();
         return;
       }
       this.timers.push(window.setTimeout(wait, Math.min(remaining, 2_147_483_647)));

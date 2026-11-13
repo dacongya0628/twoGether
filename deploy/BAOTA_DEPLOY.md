@@ -1,8 +1,64 @@
-# TwoGether 0.1.1 宝塔部署与更新
+# TwoGether 0.1.4 宝塔部署与更新
+
+## 0.1.4 管理端更新步骤
+
+此次新增管理端：`https://twogether.dacongya.cn/admin/`。
+客户端需先升级到 0.1.4，之后新增或替换角色、PNG 动作、帧率和动作名称，只需在管理端上传并发布，无需重新编译客户端。程序功能变更仍需在本机编译签名。
+
+1. ZIP 上传到 `/www/backup/twogether`。在原项目目录备份后解压覆盖，不要删除 `.env` 或 Docker 数据卷：
+
+```bash
+mkdir -p /www/backup/twogether
+cd /www/wwwroot/twogether.dacongya.cn
+tar --exclude='./node_modules' --exclude='*/node_modules' --exclude='*/target' --exclude='./.git' --exclude='./releases' -czf "/www/backup/twogether/code-$(date +%Y%m%d-%H%M%S).tar.gz" .
+unzip -o /www/backup/twogether/TwoGether_0.1.4_baota_*.zip -d /www/wwwroot/twogether.dacongya.cn
+bash deploy/update.sh
+```
+
+2. 宝塔网站运行目录继续使用 `/apps/say`。在 Nginx 当前 `server { ... }` 中添加上传大小设置；在现有 `/api/` 段补充上传超时，保存并重载：
+
+```nginx
+client_max_body_size 520m;
+client_body_timeout 600s;
+
+# 放在已有 location /api/ { ... } 内
+proxy_send_timeout 600s;
+```
+
+已有 `/downloads/` alias 必须指向 `/www/wwwroot/twogether.dacongya.cn/apps/say/downloads/`；`latest.json` 继续配置 `Cache-Control no-store`。不要改回项目根目录的 downloads。
+
+3. 更新脚本首次自动生成管理员账号配置，不覆盖已有值。用宝塔文件管理打开项目根 `.env`，查看 `ADMIN_USERNAME`、`ADMIN_PASSWORD`，登录管理端；`ADMIN_JWT_SECRET` 不需要输入。修改账号或密码后重新执行 `bash deploy/update.sh`。
+
+4. 当前男生、女生及5个动作已作为初始资源导入。角色标识和动作标识仅用小写字母、数字、下划线、短横线，首位为字母；每个启用角色必须有启用且循环播放的 `idle` 动作。新增角色、编辑动作后点击“发布角色资源”。桌面端启动和每10分钟同步，控制面板也有手动同步按钮。
+
+5. 动作上传为 PNG 帧序列 ZIP，文件名按数字顺序播放；最多512帧，ZIP ≤ 256MB，解压后 ≤ 512MB，单帧 ≤ 20MB、宽高 ≤ 2048px，同一动作各帧尺寸一致。管理端可预览、改名、改帧率、改循环、停用或删除。发布前的编辑不会改变在线客户端；下载失败保留原资源，离线使用本地缓存。
+
+6. “安装包与更新”上传本机已签名的安装包、对应 `.sig` 文件、版本号、更新标题和备注，先保存，再“发布更新”。Windows 上传 `.exe`，macOS 上传 `.app.tar.gz` 更新包（Apple Silicon / Intel 分开发布），Linux 上传 `.AppImage.tar.gz`。同版本分平台发布会合并更新清单，其他版本会创建新的清单。服务器校验签名，不接受签名不匹配的文件；不要上传 `.tauri-updater.key` 私钥。更新标题和备注同步到网页和桌面更新确认框，保留自动安装和确认后安装两种模式。
+
+7. “安装说明”保存后立即出现在公开下载区域，不需要重新发程序版本。网页留言从在线桌面端能力中显示对应角色动作。
+
+管理数据保存在 Docker `admin_data` 卷；上传资源和安装包保存在 `apps/say/downloads`。后续备份须同时包含此卷和 downloads。覆盖源码不会覆盖管理数据，资源 ZIP 使用内容哈希命名。不要执行 `docker compose down -v`。
+
+验证命令：
+
+```bash
+curl -fsS https://twogether.dacongya.cn/api/v1/health
+curl -fsS https://twogether.dacongya.cn/api/v1/content/catalog
+curl -fsS https://twogether.dacongya.cn/downloads/latest.json
+curl -I https://twogether.dacongya.cn/admin/
+```
+
+本机重新生成部署包：先 `pnpm install`、`node deploy/prepare-content.cjs`，再使用原有本机私钥执行 `pnpm --filter @twogether/desktop tauri build --bundles nsis`，最后 `powershell -ExecutionPolicy Bypass -File deploy/package-release.ps1`。
+
+---
+
+以下为原有部署配置说明，旧版文件名仅用于说明首次部署流程；本次使用上述 0.1.4 文件名。
 
 正式域名：`https://twogether.dacongya.cn`。
 网页端和桌面端 API：`https://twogether.dacongya.cn/api/v1`。
 桌面更新清单：`https://twogether.dacongya.cn/downloads/latest.json`。
+
+0.1.3 默认播放帧率为 24 FPS，升级保留已保存的帧率；旧客户端若显示 12 FPS，可在控制面板调整为 24。男女角色自动读取全部动作的可见边界并统一显示比例，无需为新分辨率手填尺寸；女生已支持待机和挥手，网页按客户端能力显示动作。
 
 部署包包含完整源码、素材、网页、已构建的 JS 文件、Windows 安装包和更新签名；不含 node_modules、Rust target、Git 历史、缓存、本机 .env、签名私钥。Linux 依赖由 Docker 安装，不要复制本机 Windows 的 node_modules。
 
@@ -18,19 +74,19 @@
 
 宝塔文件管理中创建 `/www/backup/twogether`，把 ZIP 和同名 `.sha256` 文件上传到这里。不要把 ZIP 放到 `apps/say` 公共目录。
 
-进入宝塔终端。把下方 `TwoGether_0.1.1_baota_*.zip` 换成这次上传的完整 ZIP 文件名；同一目录只保留一份本次 ZIP 时可直接使用通配符。
+进入宝塔终端。把下方 `TwoGether_0.1.3_baota_*.zip` 换成这次上传的完整 ZIP 文件名；同一目录只保留一份本次 ZIP 时可直接使用通配符。
 
 ```bash
 mkdir -p /www/backup/twogether /www/wwwroot/twogether.dacongya.cn
 cd /www/backup/twogether
-sha256sum -c TwoGether_0.1.1_baota_*.zip.sha256
+sha256sum -c TwoGether_0.1.3_baota_*.zip.sha256
 
 # 更新旧项目时，在覆盖代码前备份；首次安装可跳过这两行。
 cd /www/wwwroot/twogether.dacongya.cn
 tar --exclude='./node_modules' --exclude='*/node_modules' --exclude='*/target' --exclude='./.git' --exclude='./releases' -czf "/www/backup/twogether/code-$(date +%Y%m%d-%H%M%S).tar.gz" .
 
 # ZIP 内直接是 apps、deploy、docker 等目录，无多套一层项目目录。
-unzip -o /www/backup/twogether/TwoGether_0.1.1_baota_*.zip -d /www/wwwroot/twogether.dacongya.cn
+unzip -o /www/backup/twogether/TwoGether_0.1.3_baota_*.zip -d /www/wwwroot/twogether.dacongya.cn
 cd /www/wwwroot/twogether.dacongya.cn
 bash deploy/update.sh
 ```
@@ -45,7 +101,7 @@ bash deploy/update.sh
 
 ## 三、宝塔 Nginx 配置
 
-网站 → 设置 → 配置文件，在当前 `server { ... }` 内确认下面两段存在。已有 `/api/` 段则更新原段，不要重复添加；保留宝塔 SSL、证书验证及其他配置。完整现有模板见 `deploy/nginx-twogether.dacongya.cn.conf`，无需整份覆盖宝塔配置。
+网站 → 设置 → 配置文件，在当前 `server { ... }` 内确认下面三段存在。已有 `/api/` 段则更新原段，不要重复添加；保留宝塔 SSL、证书验证及其他配置。完整现有模板见 `deploy/nginx-twogether.dacongya.cn.conf`，无需整份覆盖宝塔配置。
 
 ```nginx
 location /api/ {
@@ -62,10 +118,14 @@ location /api/ {
     proxy_read_timeout 3600s;
 }
 
+location ^~ /downloads/ {
+    alias /www/wwwroot/twogether.dacongya.cn/apps/say/downloads/;
+}
+
 location = /downloads/latest.json {
+    alias /www/wwwroot/twogether.dacongya.cn/apps/say/downloads/latest.json;
     default_type application/json;
     add_header Cache-Control "no-store" always;
-    try_files $uri =404;
 }
 ```
 
@@ -75,7 +135,7 @@ location = /downloads/latest.json {
 /www/server/nginx/sbin/nginx -t && /etc/init.d/nginx reload
 ```
 
-本包下载链接为 `/downloads/TwoGether_0.1.1_x64-setup.exe`，文件已放在 `apps/say/downloads/`；无需另建 API 下载接口。网站运行目录必须是 `apps/say`，不可将项目根目录直接暴露为网站根目录。
+本包下载链接为 `/downloads/TwoGether_0.1.3_x64-setup.exe`，文件已放在 `apps/say/downloads/`；无需另建 API 下载接口。网站运行目录必须是 `apps/say`，不可将项目根目录直接暴露为网站根目录。
 
 ## 四、验证和后续更新
 
@@ -84,10 +144,10 @@ cd /www/wwwroot/twogether.dacongya.cn
 docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
 curl -fsS https://twogether.dacongya.cn/api/v1/health
 curl -fsS https://twogether.dacongya.cn/downloads/latest.json
-curl -I https://twogether.dacongya.cn/downloads/TwoGether_0.1.1_x64-setup.exe
+curl -I https://twogether.dacongya.cn/downloads/TwoGether_0.1.3_x64-setup.exe
 ```
 
-健康接口应返回 `status: "ok"`、`database: "up"`；清单应返回 `version: "0.1.1"`；安装包应为 HTTP 200。浏览器强制刷新网页，检查下载版本、留言及动作；在已支持更新器的旧客户端点击“检查更新”。尚未启用更新器的旧安装包需要手动安装一次新版。包内签名使用原有私钥，服务器不需要也不应接收该私钥。
+健康接口应返回 `status: "ok"`、`database: "up"`；清单应返回 `version: "0.1.3"`；安装包应为 HTTP 200。浏览器强制刷新网页，检查下载版本、留言及动作；在已支持更新器的旧客户端点击“检查更新”。尚未启用更新器的旧安装包需要手动安装一次新版。包内签名使用原有私钥，服务器不需要也不应接收该私钥。
 
 后续收到新 ZIP，仍按“先备份代码 → 解压覆盖 → `bash deploy/update.sh`”更新。只改网页文件时保存即生效，无需重建服务；本次完整更新建议执行脚本。
 
@@ -132,4 +192,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File deploy/package-release.ps1
 
 发布下一版本时同步修改桌面 `package.json`、`src-tauri/Cargo.toml`、`tauri.conf.json` 及网页版本号/下载链接，再重新构建。打包脚本从 Tauri 版本号生成 `latest.json`、复制安装包及 `.sig`、生成完整 ZIP 和 SHA256。
 
-macOS 需要在 Mac 上构建并实机验证后再发布。本包只提供 Windows 0.1.1 安装包；未提供 macOS 更新条目。
+macOS 需要在 Mac 上构建并实机验证后再发布。本包只提供 Windows 0.1.3 安装包；未提供 macOS 更新条目。

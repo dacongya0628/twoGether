@@ -22,10 +22,10 @@ This template should help get you started developing with Vue 3 and TypeScript i
 
    ```json
    {
-     "version": "0.1.1",
+     "version": "0.1.3",
      "platforms": {
        "windows-x86_64": {
-         "url": "https://twogether.dacongya.cn/downloads/TwoGether_0.1.1_x64-setup.exe",
+         "url": "https://twogether.dacongya.cn/downloads/TwoGether_0.1.3_x64-setup.exe",
          "signature": "此处填写该 exe.sig 文件的完整内容"
        }
      }
@@ -38,12 +38,28 @@ This template should help get you started developing with Vue 3 and TypeScript i
 
 ## 角色素材
 
-每个角色一个目录，目录内按动作分类；当前仅开放待机动作：
+每个角色一个目录，目录内按动作分类；男生支持待机、挥手、比心，女生支持待机、挥手：
 
 - 男生：`src/assets/characters/male/idle/frame_0001.png`
+- 男生挥手：`src/assets/characters/male/wave/frame_0001.png`
+- 男生比心：`src/assets/characters/male/heart/frame_0001.png`
 - 女生：`src/assets/characters/female/idle/frame_0001.png`
+- 女生挥手：`src/assets/characters/female/wave/frame_0001.png`
 
 PNG 序列帧按文件名中的数字排序。女生选项可选择并保存，尚无女生素材时暂用男生待机帧；将女生待机帧放入对应目录并重新构建后，选择女生即显示女生素材。
+
+默认播放帧率为 24 FPS；升级保留已保存的帧率，可在控制面板调整。程序自动读取角色所有动作的非透明边界，共用固定比例和脚底基线，标准显示高度为 274 像素；超宽素材等比缩小至 280 像素宽。替换不同分辨率或透明留白的 PNG 后重新构建，无需修改尺寸代码。同一动作的序列帧应保持一致的画布和人物位置，保留原动画的自然移动。
+
+## 提醒重复
+
+喝水、休息、活动和每条自定义提醒分别保存间隔及重复日期；不选任何日期时暂停该条提醒。指定时间提醒可选择“仅一次”或“每周重复”，按本机时区、各自选定的日期和时间触发。旧版提醒保留原设置，缺少重复日期时默认每天。
+
+在项目根目录先构建服务端，再运行提醒调度和动作接口回归测试：
+
+```bash
+pnpm --filter @twogether/server build
+node --test tests/reminders.test.cjs tests/inbox-actions.test.cjs
+```
 
 ## 今日统计
 

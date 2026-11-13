@@ -2,7 +2,11 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
 import { getVersion } from "@tauri-apps/api/app";
-import { ACTIONS, type ActionId, type CharacterId } from "../character/animations";
+import { emit } from "@tauri-apps/api/event";
+import { Bell, Check, Copy, Eye, EyeOff, Hand, Heart, Inbox, MessageCircle, PawPrint, Plus, RefreshCw, Send, Settings, Trash2 } from "lucide-vue-next";
+import { CHARACTER_FPS, getActions, getCharacters, type ActionId, type CharacterId } from "../character/animations";
+import { restoreContent, syncContent } from "../character/content";
+import WeekdayPicker from "../components/WeekdayPicker.vue";
 import { ensureInboxCode, loadPetState, savePetState } from "../desktop/storage";
 import {
   emitAction,
@@ -25,9 +29,11 @@ import {
   createReminderId,
   DEFAULT_REMINDERS,
   normalizeReminders,
+  nextScheduledAt,
   REMINDER_WEEKDAYS,
   type ReminderPresetId,
   type ReminderSettings,
+  type ScheduledReminder,
 } from "../desktop/reminders";
 import logoUrl from "../assets/logo/logo.png";
 import donateWechatUrl from "../assets/donate/wx.jpg";
@@ -35,7 +41,7 @@ import donateAlipayUrl from "../assets/donate/zfb.jpg";
 
 const scale = ref(1);
 const characterId = ref<CharacterId>("male");
-const fps = ref(12);
+const fps = ref(CHARACTER_FPS);
 const clickThrough = ref(false);
 const alwaysOnTop = ref(true);
 const autoStart = ref(false);
@@ -49,6 +55,8 @@ const customInterval = ref(60);
 const customWeekdays = ref(REMINDER_WEEKDAYS.map((day) => day.value));
 const scheduledDraft = ref("");
 const scheduledAt = ref("");
+const scheduledRepeat = ref<"once" | "weekly">("once");
+const scheduledWeekdays = ref(REMINDER_WEEKDAYS.map((day) => day.value));
 const scheduledError = ref("");
 const mails = ref<InboxMail[]>([]);
 const statistics = ref<{ downloads: number; installs: number } | null>(null);
@@ -60,7 +68,37 @@ const updateMode = ref<UpdateMode>("confirm");
 const appVersion = ref("");
 const updateStatus = ref("");
 const updateBusy = ref(false);
+const contentStatus = ref("");
+const contentBusy = ref(false);
+let contentTimer: number | undefined;
 let unlistenMail: (() => void) | undefined;
+const activeTab = ref("pet");
+const tabs = [
+  { id: "pet", label: "我的桌宠", icon: PawPrint },
+  { id: "reminders", label: "贴心提醒", icon: Bell },
+  { id: "inbox", label: "留言信箱", icon: Inbox },
+  { id: "settings", label: "偏好设置", icon: Settings },
+];
+const availableActions = computed(() => getActions(characterId.value));
+const unreadCount = computed(() => mails.value.filter((item) => !item.read).length);
+const characterChoices = computed(getCharacters);
+
+/** Refresh published artwork while retaining the current offline resources on failure. */
+async function refreshContent() {
+  if (contentBusy.value) return;
+  contentBusy.value = true;
+  contentStatus.value = "正在同步角色资源…";
+  try {
+    await syncContent();
+    await emit("twogether://content/sync");
+    if (!getCharacters().some((item) => item.id === characterId.value)) {
+      characterId.value = getCharacters()[0].id;
+      await onCharacterChange();
+    }
+    contentStatus.value = "角色资源已同步";
+  } catch { contentStatus.value = "同步失败，继续使用本地资源"; }
+  finally { contentBusy.value = false; }
+}
 
 const sayPageBase = import.meta.env.VITE_SAY_PAGE_URL ?? "https://twogether.dacongya.cn";
 const shareUrl = computed(() => {
@@ -100,8 +138,11 @@ onMounted(async () => {
   void refreshStatistics();
   const state = await loadPetState();
   characterId.value = state.characterId;
+  await restoreContent();
+  void refreshContent();
+  contentTimer = window.setInterval(() => { void refreshContent(); }, 10 * 60_000);
   scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
-  fps.value = state.fps ?? 12;
+  fps.value = state.fps ?? CHARACTER_FPS;
   clickThrough.value = state.clickThrough;
   alwaysOnTop.value = state.alwaysOnTop ?? true;
   ownerName.value = state.ownerName ?? "";
@@ -121,6 +162,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  window.clearInterval(contentTimer);
   unlistenMail?.();
 });
 
@@ -148,7 +190,7 @@ async function onScaleChange() {
 }
 
 async function onFpsChange() {
-  const next = Math.min(30, Math.max(4, Math.round(Number(fps.value) || 12)));
+  const next = Math.min(30, Math.max(4, Math.round(Number(fps.value) || CHARACTER_FPS)));
   fps.value = next;
   await emitFps(next);
   await savePetState({ fps: next });
@@ -239,16 +281,44 @@ async function addScheduledReminder() {
     scheduledError.value = "请输入提醒内容和未来的日期时间";
     return;
   }
+  if (scheduledRepeat.value === "weekly" && !scheduledWeekdays.value.length) {
+    scheduledError.value = "请选择重复日期";
+    return;
+  }
   reminders.value.scheduled.push({
     id: createReminderId(),
     text,
     enabled: true,
     at: new Date(at).toISOString(),
+    repeat: scheduledRepeat.value,
+    weekdays: [...scheduledWeekdays.value],
   });
   scheduledDraft.value = "";
   scheduledAt.value = "";
   scheduledError.value = "";
   await persistReminders();
+}
+
+/** Describe the next occurrence of this reminder without sharing another reminder's dates. */
+function scheduledSummary(item: ScheduledReminder): string {
+  const next = nextScheduledAt(item);
+  if (!item.enabled) return "已暂停";
+  if (next === null) return item.repeat === "weekly" ? "未选择重复日期" : "已过期";
+  return `下次 ${new Date(next).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}`;
+}
+
+/** Save an edited local start date and clock time in the existing UTC storage format. */
+async function onScheduledTimeChange(item: ScheduledReminder, event: Event) {
+  const at = Date.parse((event.target as HTMLInputElement).value);
+  if (!Number.isFinite(at)) return;
+  item.at = new Date(at).toISOString();
+  await persistReminders();
+}
+
+/** Format a stored instant for the local datetime input. */
+function localDateTime(at: string): string {
+  const date = new Date(at);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
 /** Remove a scheduled reminder from local settings. */
@@ -296,1144 +366,329 @@ async function copyShareUrl() {
 
 <template>
   <main class="panel">
-    <div class="bg-blob blob-a" aria-hidden="true" />
-    <div class="bg-blob blob-b" aria-hidden="true" />
-
-    <header class="brand">
-      <img class="logo" :src="logoUrl" alt="TwoGether" />
-      <div class="brand-text">
-        <h1>控制面板</h1>
-        <p>和小家伙待在一起</p>
-        <p class="statistics">下载 {{ statistics?.downloads ?? "—" }} 次 · 安装 {{ statistics?.installs ?? "—" }} 次</p>
+    <aside class="sidebar">
+      <a class="brand" href="#" @click.prevent="activeTab = 'pet'">
+        <img :src="logoUrl" alt="" />
+        <span><strong>TwoGether</strong><small>你的小小陪伴</small></span>
+      </a>
+      <nav aria-label="控制面板分区">
+        <button v-for="tab in tabs" :key="tab.id" type="button" :class="{ selected: activeTab === tab.id }" :aria-current="activeTab === tab.id ? 'page' : undefined" :aria-label="tab.label" :title="tab.label" @click="activeTab = tab.id">
+          <component :is="tab.icon" :size="18" aria-hidden="true" />
+          <span>{{ tab.label }}</span>
+          <em v-if="tab.id === 'inbox' && unreadCount">{{ unreadCount }}</em>
+        </button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="online"><i /> 陪你度过今天</div>
+        <p>下载 {{ statistics?.downloads ?? "—" }} · 安装 {{ statistics?.installs ?? "—" }}</p>
+        <span>v{{ appVersion || "—" }}</span>
       </div>
-    </header>
+    </aside>
 
-    <div class="board">
-      <div class="col">
-        <section class="card">
-          <h2><span class="dot">✦</span> 留言入口</h2>
-          <p class="hint">把链接发给朋友，他们说的话会冒在桌宠头顶～</p>
+    <div class="workspace">
+      <header class="page-header">
+        <div><p>TwoGether / 控制面板</p><h1>{{ tabs.find((tab) => tab.id === activeTab)?.label }}</h1></div>
+        <button type="button" class="icon-button visibility" :title="petVisible ? '隐藏桌宠' : '显示桌宠'" :aria-label="petVisible ? '隐藏桌宠' : '显示桌宠'" @click="togglePetVisible">
+          <Eye v-if="petVisible" :size="19" /><EyeOff v-else :size="19" />
+        </button>
+      </header>
 
-          <label class="field">
-            <span class="label">主人名字</span>
-            <input
-              v-model="ownerName"
-              type="text"
-              maxlength="20"
-              placeholder="例如：小聪"
-              @change="onOwnerNameChange"
-            />
-          </label>
-
-          <div class="code-chip">
-            <span class="label">收件码</span>
-            <strong>{{ inboxCode || "——" }}</strong>
-          </div>
-
-          <div class="share">
-            <input class="share-input" :value="shareUrl" readonly />
-            <button type="button" class="btn soft" @click="copyShareUrl">
-              {{ copied ? "已复制 ✓" : "复制链接" }}
-            </button>
-          </div>
-        </section>
-
-        <section class="card">
-          <h2><span class="dot">✦</span> 角色选择</h2>
+      <div v-show="activeTab === 'pet'" class="page-content">
+        <section class="section">
+          <div class="section-heading"><h2>选择你的伙伴</h2><button type="button" class="icon-button" title="同步角色资源" aria-label="同步角色资源" :disabled="contentBusy" @click="refreshContent"><RefreshCw :size="16" :class="{ spinning: contentBusy }" /></button></div>
+          <p v-if="contentStatus" class="status" role="status">{{ contentStatus }}</p>
           <div class="character-options" role="group" aria-label="角色选择">
-            <label :class="{ selected: characterId === 'male' }">
-              <input v-model="characterId" type="radio" name="character" value="male" @change="onCharacterChange" />
-              男生
-            </label>
-            <label :class="{ selected: characterId === 'female' }">
-              <input v-model="characterId" type="radio" name="character" value="female" @change="onCharacterChange" />
-              女生
+            <label v-for="choice in characterChoices" :key="choice.id" class="character-option" :class="[choice.id, { selected: characterId === choice.id }]">
+              <input v-model="characterId" type="radio" name="character" :value="choice.id" @change="onCharacterChange" />
+              <div class="portrait"><img :src="choice.preview" :alt="choice.label" /></div>
+              <div class="character-caption"><span>{{ choice.label }}</span><Check v-if="characterId === choice.id" :size="16" /></div>
             </label>
           </div>
-          <div class="actions">
-            <button
-              v-for="item in ACTIONS"
-              :key="item.actionId"
-              type="button"
-              class="btn action"
-              @click="triggerAction(item.actionId)"
-            >
-              {{ item.label }}
+        </section>
+        <section class="section">
+          <div class="section-heading"><h2>小小互动</h2></div>
+          <div class="action-list">
+            <button v-for="item in availableActions" :key="item.actionId" type="button" class="action-button" @click="triggerAction(item.actionId)">
+              <Hand v-if="item.actionId === 'wave'" :size="20" />
+              <Heart v-else-if="item.actionId === 'heart'" :size="20" />
+              <PawPrint v-else :size="20" />
+              <span>{{ item.label }}</span>
             </button>
           </div>
-          <p class="hint">也可以点桌宠身边的小圆球选动作哦</p>
         </section>
-
-        <section class="card">
-          <h2><span class="dot">✦</span> 桌面设置</h2>
-
-          <label class="slider-row">
-            <span class="label">角色大小</span>
-            <input
-              v-model.number="scale"
-              type="range"
-              min="0.1"
-              max="1"
-              step="0.05"
-              @change="onScaleChange"
-            />
-            <em>{{ scale.toFixed(2) }}</em>
-          </label>
-
-          <label class="slider-row">
-            <span class="label">动画帧频</span>
-            <input
-              v-model.number="fps"
-              type="range"
-              min="4"
-              max="30"
-              step="1"
-              @change="onFpsChange"
-            />
-            <em>{{ fps }}fps</em>
-          </label>
-
-          <div class="toggle-grid">
-            <label class="toggle-row">
-              <span class="label">鼠标穿透</span>
-              <input
-                v-model="clickThrough"
-                class="toggle"
-                type="checkbox"
-                @change="onClickThroughChange"
-              />
-            </label>
-
-            <label class="toggle-row">
-              <span class="label">窗口置顶</span>
-              <input
-                v-model="alwaysOnTop"
-                class="toggle"
-                type="checkbox"
-                @change="onAlwaysOnTopChange"
-              />
-            </label>
-
-            <label class="toggle-row">
-              <span class="label">开机自启</span>
-              <input
-                v-model="autoStart"
-                class="toggle"
-                type="checkbox"
-                @change="onAutoStartChange"
-              />
-            </label>
-          </div>
-
-          <button type="button" class="btn ghost" @click="togglePetVisible">
-            {{ petVisible ? "先把角色藏起来" : "把角色叫出来" }}
-          </button>
-        </section>
-
-        <section class="card">
-          <h2><span class="dot">✦</span> 版本更新</h2>
-          <p class="hint">当前版本 v{{ appVersion || "—" }}</p>
-          <div class="update-modes">
-            <label :class="{ selected: updateMode === 'confirm' }">
-              <input v-model="updateMode" type="radio" value="confirm" @change="onUpdateModeChange" />
-              确认后安装
-            </label>
-            <label :class="{ selected: updateMode === 'auto' }">
-              <input v-model="updateMode" type="radio" value="auto" @change="onUpdateModeChange" />
-              自动安装
-            </label>
-          </div>
-          <button type="button" class="btn ghost" :disabled="updateBusy" @click="onCheckUpdate">
-            {{ updateBusy ? "检查中…" : "检查更新" }}
-          </button>
-          <p v-if="updateStatus" class="hint" role="status">{{ updateStatus }}</p>
+        <section class="section">
+          <div class="section-heading"><h2>桌面上的模样</h2></div>
+          <label class="slider-row"><span>角色大小</span><input v-model.number="scale" type="range" min="0.1" max="1" step="0.05" @change="onScaleChange" /><output>{{ Math.round(scale * 100) }}%</output></label>
+          <label class="slider-row"><span>动画帧频</span><input v-model.number="fps" type="range" min="4" max="30" step="1" @change="onFpsChange" /><output>{{ fps }} fps</output></label>
+          <label class="setting-row"><span>窗口置顶</span><input v-model="alwaysOnTop" class="toggle" type="checkbox" @change="onAlwaysOnTopChange" /></label>
+          <label class="setting-row"><span>鼠标穿透</span><input v-model="clickThrough" class="toggle" type="checkbox" @change="onClickThroughChange" /></label>
         </section>
       </div>
 
-      <div class="col">
-        <section class="card mail-card">
-          <h2><span class="dot">✦</span> 留言记录</h2>
-          <p class="hint">朋友发来的话都会留在这里，可随时回看</p>
-          <div v-if="mails.length === 0" class="mail-empty">还没有留言哦</div>
-          <ul v-else class="mail-list">
-            <li v-for="item in mails" :key="item.id" :class="{ unread: !item.read }">
-              <div class="mail-meta">
-                <span>{{ formatMailTime(item.at) }}</span>
-                <em v-if="!item.read">未读</em>
+      <div v-show="activeTab === 'reminders'" class="page-content">
+        <section class="section">
+          <div class="section-heading"><h2>提醒方式</h2></div>
+          <div class="notification-options">
+            <label class="setting-row"><span>角色气泡</span><input v-model="reminders.notifyBubble" class="toggle" type="checkbox" @change="persistReminders" /></label>
+            <label class="setting-row"><span>系统通知</span><input v-model="reminders.notifySystem" class="toggle" type="checkbox" @change="persistReminders" /></label>
+          </div>
+        </section>
+        <section class="section">
+          <div class="section-heading"><h2>日常提醒</h2><span class="count">{{ reminders.presets.length + reminders.customs.length }} 条</span></div>
+          <div v-if="!reminders.presets.length && !reminders.customs.length" class="empty-state"><Bell :size="28" /><p>还没有日常提醒</p></div>
+          <article v-for="preset in reminders.presets" :key="preset.id" class="reminder-item" :data-reminder="preset.id">
+            <div class="reminder-top">
+              <input v-model="preset.enabled" class="toggle" type="checkbox" :aria-label="`启用${preset.label}提醒`" @change="persistReminders" />
+              <input v-model="preset.label" class="reminder-name" type="text" maxlength="20" aria-label="提醒名称" @change="persistReminders" />
+              <button type="button" class="icon-button danger" :title="`删除${preset.label}`" :aria-label="`删除${preset.label}`" @click="removePresetReminder(preset.id)"><Trash2 :size="16" /></button>
+            </div>
+            <input v-model="preset.text" class="reminder-text" type="text" maxlength="40" :aria-label="`${preset.label}提醒内容`" @change="persistReminders" />
+            <label class="interval">每 <input v-model.number="preset.intervalMin" type="number" min="1" max="240" :aria-label="`${preset.label}间隔分钟`" @change="persistReminders" /> 分钟</label>
+            <WeekdayPicker v-model="preset.weekdays" :label="`${preset.label} · 重复日期`" @change="persistReminders" />
+            <p v-if="!preset.weekdays.length" class="status">未选择重复日期，已暂停</p>
+          </article>
+          <article v-for="item in reminders.customs" :key="item.id" class="reminder-item" :data-reminder="item.id">
+            <div class="reminder-top">
+              <input v-model="item.enabled" class="toggle" type="checkbox" aria-label="启用自定义提醒" @change="persistReminders" />
+              <input v-model="item.text" class="reminder-name" type="text" maxlength="40" aria-label="自定义提醒内容" @change="persistReminders" />
+              <button type="button" class="icon-button danger" title="删除自定义提醒" aria-label="删除自定义提醒" @click="removeCustomReminder(item.id)"><Trash2 :size="16" /></button>
+            </div>
+            <label class="interval">每 <input v-model.number="item.intervalMin" type="number" min="1" max="240" aria-label="自定义提醒间隔分钟" @change="persistReminders" /> 分钟</label>
+            <WeekdayPicker v-model="item.weekdays" :label="`${item.text} · 重复日期`" @change="persistReminders" />
+            <p v-if="!item.weekdays.length" class="status">未选择重复日期，已暂停</p>
+          </article>
+          <details class="add-reminder">
+            <summary><Plus :size="16" /> 添加日常提醒</summary>
+            <form @submit.prevent="addCustomReminder">
+              <label class="field">提醒内容<input v-model="customDraft" type="text" maxlength="40" required placeholder="例如：该吃药啦" /></label>
+              <label class="interval">每 <input v-model.number="customInterval" type="number" min="1" max="240" aria-label="新增提醒间隔分钟" /> 分钟</label>
+              <WeekdayPicker v-model="customWeekdays" label="新提醒 · 重复日期" />
+              <button type="submit" class="button primary" :disabled="!customDraft.trim() || !customWeekdays.length"><Plus :size="16" /> 添加提醒</button>
+            </form>
+          </details>
+        </section>
+        <section class="section">
+          <div class="section-heading"><h2>指定时间</h2><span class="count">{{ reminders.scheduled.length }} 条</span></div>
+          <article v-for="item in reminders.scheduled" :key="item.id" class="reminder-item" :data-reminder="item.id">
+            <div class="reminder-top">
+              <input v-model="item.enabled" class="toggle" type="checkbox" aria-label="启用指定时间提醒" :disabled="item.repeat === 'once' && Date.parse(item.at) <= Date.now()" @change="persistReminders" />
+              <input v-model="item.text" class="reminder-name" type="text" maxlength="40" aria-label="指定时间提醒内容" @change="persistReminders" />
+              <button type="button" class="icon-button danger" title="删除指定时间提醒" aria-label="删除指定时间提醒" @click="removeScheduledReminder(item.id)"><Trash2 :size="16" /></button>
+            </div>
+            <div class="schedule-fields">
+              <label class="field">开始日期与时间<input type="datetime-local" :value="localDateTime(item.at)" @change="onScheduledTimeChange(item, $event)" /></label>
+              <label class="field">重复<select v-model="item.repeat" @change="persistReminders"><option value="once">仅一次</option><option value="weekly">每周重复</option></select></label>
+            </div>
+            <WeekdayPicker v-if="item.repeat === 'weekly'" v-model="item.weekdays" :label="`${item.text} · 重复日期`" @change="persistReminders" />
+            <p class="status">{{ scheduledSummary(item) }}</p>
+          </article>
+          <details class="add-reminder">
+            <summary><Plus :size="16" /> 添加指定时间提醒</summary>
+            <form @submit.prevent="addScheduledReminder">
+              <label class="field">提醒内容<input v-model="scheduledDraft" type="text" maxlength="40" required placeholder="例如：出门赴约" /></label>
+              <div class="schedule-fields">
+                <label class="field">开始日期与时间<input v-model="scheduledAt" type="datetime-local" required /></label>
+                <label class="field">重复<select v-model="scheduledRepeat"><option value="once">仅一次</option><option value="weekly">每周重复</option></select></label>
               </div>
-              <p>{{ item.text }}</p>
-            </li>
+              <WeekdayPicker v-if="scheduledRepeat === 'weekly'" v-model="scheduledWeekdays" label="新提醒 · 重复日期" />
+              <p v-if="scheduledError" class="status error" role="alert">{{ scheduledError }}</p>
+              <button type="submit" class="button primary" :disabled="!scheduledDraft.trim() || !scheduledAt || (scheduledRepeat === 'weekly' && !scheduledWeekdays.length)"><Plus :size="16" /> 添加提醒</button>
+            </form>
+          </details>
+        </section>
+      </div>
+
+      <div v-show="activeTab === 'inbox'" class="page-content">
+        <section class="section">
+          <div class="section-heading"><h2>我的留言入口</h2><span class="tag mint">{{ inboxCode || "加载中" }}</span></div>
+          <label class="field">主人名字<input v-model="ownerName" type="text" maxlength="20" placeholder="你的名字" @change="onOwnerNameChange" /></label>
+          <div class="share"><input :value="shareUrl" aria-label="留言链接" readonly /><button type="button" class="icon-button" :title="copied ? '已复制' : '复制链接'" :aria-label="copied ? '已复制' : '复制链接'" @click="copyShareUrl"><Check v-if="copied" :size="18" /><Copy v-else :size="18" /></button></div>
+          <p v-if="copied" class="status" role="status">链接已复制</p>
+        </section>
+        <section class="section">
+          <div class="section-heading"><h2>收到的心意 <span class="count">{{ mails.length }}</span></h2><button v-if="mails.length" type="button" class="icon-button danger" title="清空留言记录" aria-label="清空留言记录" @click="onClearMails"><Trash2 :size="17" /></button></div>
+          <div v-if="!mails.length" class="empty-state"><MessageCircle :size="32" /><p>还没有留言，等一份小小的心意</p></div>
+          <ul v-else class="mail-list">
+            <li v-for="item in mails" :key="item.id" :class="{ unread: !item.read }"><div class="mail-meta"><time>{{ formatMailTime(item.at) }}</time><span v-if="!item.read" class="tag">未读</span></div><p>{{ item.text }}</p></li>
           </ul>
-          <button
-            v-if="mails.length > 0"
-            type="button"
-            class="btn ghost"
-            @click="onClearMails"
-          >
-            清空留言记录
-          </button>
         </section>
+      </div>
 
-        <section class="card">
-          <h2><span class="dot">✦</span> 贴心提醒</h2>
-          <p class="hint">到点会提醒你；气泡和系统通知可分开开/关</p>
-
-          <div class="toggle-grid">
-            <label class="toggle-row">
-              <span class="label">角色气泡</span>
-              <input
-                v-model="reminders.notifyBubble"
-                class="toggle"
-                type="checkbox"
-                @change="persistReminders"
-              />
-            </label>
-            <label class="toggle-row">
-              <span class="label">系统通知</span>
-              <input
-                v-model="reminders.notifySystem"
-                class="toggle"
-                type="checkbox"
-                @change="persistReminders"
-              />
-            </label>
-          </div>
-
-          <div
-            v-for="preset in reminders.presets"
-            :key="preset.id"
-            class="remind-row"
-          >
-            <div class="remind-enable">
-              <input
-                v-model="preset.enabled"
-                class="toggle"
-                type="checkbox"
-                :aria-label="`启用${preset.label}提醒`"
-                @change="persistReminders"
-              />
-              <input
-                v-model="preset.label"
-                class="remind-name"
-                type="text"
-                maxlength="20"
-                aria-label="提醒名称"
-                @change="persistReminders"
-              />
-            </div>
-            <div class="remind-interval">
-              每
-              <input
-                v-model.number="preset.intervalMin"
-                type="number"
-                min="1"
-                max="240"
-                :aria-label="`${preset.label}间隔分钟`"
-                @change="persistReminders"
-              />
-              分钟
-              <button type="button" class="linkish" @click="removePresetReminder(preset.id)">
-                删除
-              </button>
-            </div>
-            <input
-              v-model="preset.text"
-              class="remind-text"
-              type="text"
-              maxlength="40"
-              :aria-label="`${preset.label}提醒内容`"
-              @change="persistReminders"
-            />
-          </div>
-
-          <div class="custom-box">
-            <span class="label">自定义提醒</span>
-            <div class="custom-add">
-              <input
-                v-model="customDraft"
-                type="text"
-                maxlength="40"
-                placeholder="提醒文案，例如：该吃药啦"
-              />
-              <input
-                v-model.number="customInterval"
-                class="mins"
-                type="number"
-                min="1"
-                max="240"
-                title="间隔分钟"
-              />
-              <button
-                type="button"
-                class="btn soft"
-                :disabled="!customDraft.trim() || !customWeekdays.length"
-                @click="addCustomReminder"
-              >添加</button>
-            </div>
-            <fieldset class="weekday-options">
-              <legend>重复</legend>
-              <label v-for="day in REMINDER_WEEKDAYS" :key="day.value" :class="{ selected: customWeekdays.includes(day.value) }">
-                <input v-model="customWeekdays" type="checkbox" :value="day.value" />
-                {{ day.label }}
-              </label>
-            </fieldset>
-            <p v-if="!customWeekdays.length" class="hint" role="status">请选择重复日期</p>
-
-            <div
-              v-for="item in reminders.customs"
-              :key="item.id"
-              class="remind-row"
-            >
-              <label class="remind-enable">
-                <input
-                  v-model="item.enabled"
-                  class="toggle"
-                  type="checkbox"
-                  @change="persistReminders"
-                />
-                <span>{{ item.text }}</span>
-              </label>
-              <label class="remind-interval">
-                每
-                <input
-                  v-model.number="item.intervalMin"
-                  type="number"
-                  min="1"
-                  max="240"
-                  @change="persistReminders"
-                />
-                分钟
-                <button type="button" class="linkish" @click="removeCustomReminder(item.id)">
-                  删除
-                </button>
-              </label>
-              <fieldset class="weekday-options">
-                <legend>重复</legend>
-                <label v-for="day in REMINDER_WEEKDAYS" :key="day.value" :class="{ selected: item.weekdays.includes(day.value) }">
-                  <input v-model="item.weekdays" type="checkbox" :value="day.value" @change="persistReminders" />
-                  {{ day.label }}
-                </label>
-              </fieldset>
-              <p v-if="!item.weekdays.length" class="hint" role="status">未选择重复日期，暂停提醒</p>
-            </div>
-          </div>
-
-          <div class="custom-box">
-            <span class="label">指定时间提醒（仅一次）</span>
-            <div class="scheduled-add">
-              <input
-                v-model="scheduledDraft"
-                type="text"
-                maxlength="40"
-                placeholder="提醒内容"
-                aria-label="提醒内容"
-              />
-              <input
-                v-model="scheduledAt"
-                type="datetime-local"
-                aria-label="提醒日期时间"
-              />
-              <button type="button" class="btn soft" @click="addScheduledReminder">添加</button>
-            </div>
-            <p v-if="scheduledError" class="hint" role="alert">{{ scheduledError }}</p>
-            <div v-for="item in reminders.scheduled" :key="item.id" class="remind-row">
-              <label class="remind-enable">
-                <input
-                  v-model="item.enabled"
-                  class="toggle"
-                  type="checkbox"
-                  :disabled="Date.parse(item.at) <= Date.now()"
-                  @change="persistReminders"
-                />
-                <span>{{ item.text }}</span>
-              </label>
-              <span class="remind-interval">
-                {{ new Date(item.at).toLocaleString() }}
-                <span v-if="Date.parse(item.at) <= Date.now()">已过期</span>
-                <button type="button" class="linkish" @click="removeScheduledReminder(item.id)">
-                  删除
-                </button>
-              </span>
-            </div>
-          </div>
+      <div v-show="activeTab === 'settings'" class="page-content">
+        <section class="section">
+          <div class="section-heading"><h2>启动设置</h2></div>
+          <label class="setting-row"><span>开机自启</span><input v-model="autoStart" class="toggle" type="checkbox" @change="onAutoStartChange" /></label>
         </section>
-
-        <section class="card">
-          <h2><span class="dot">✦</span> 意见反馈</h2>
-          <form @submit.prevent="sendFeedback">
-            <label class="field">
-              <span class="label">想告诉我们的事</span>
-              <textarea v-model="feedbackText" maxlength="1000" required placeholder="遇到的问题或建议"></textarea>
-            </label>
-            <button type="submit" class="btn soft" :disabled="feedbackBusy">
-              {{ feedbackBusy ? "发送中…" : "发送反馈" }}
-            </button>
-            <p v-if="feedbackStatus" class="hint" :class="{ 'feedback-error': feedbackError }" role="status">
-              {{ feedbackStatus }}
-            </p>
-          </form>
+        <section class="section">
+          <div class="section-heading"><h2>版本更新</h2><span class="tag mint">v{{ appVersion || "—" }}</span></div>
+          <div class="segmented" role="group" aria-label="更新安装方式">
+            <label :class="{ selected: updateMode === 'confirm' }"><input v-model="updateMode" type="radio" name="updateMode" value="confirm" @change="onUpdateModeChange" />确认后安装</label>
+            <label :class="{ selected: updateMode === 'auto' }"><input v-model="updateMode" type="radio" name="updateMode" value="auto" @change="onUpdateModeChange" />自动安装</label>
+          </div>
+          <button type="button" class="button" :disabled="updateBusy" @click="onCheckUpdate"><RefreshCw :size="16" :class="{ spinning: updateBusy }" />{{ updateBusy ? "正在检查…" : "检查更新" }}</button>
+          <p v-if="updateStatus" class="status" role="status">{{ updateStatus }}</p>
+        </section>
+        <section class="section">
+          <div class="section-heading"><h2>意见反馈</h2></div>
+          <form @submit.prevent="sendFeedback"><label class="field">想告诉我们的事<textarea v-model="feedbackText" maxlength="1000" required placeholder="遇到的问题或建议" /></label><button type="submit" class="button primary" :disabled="feedbackBusy || !feedbackText.trim()"><Send :size="16" />{{ feedbackBusy ? "发送中…" : "发送反馈" }}</button><p v-if="feedbackStatus" class="status" :class="{ error: feedbackError }" role="status">{{ feedbackStatus }}</p></form>
+        </section>
+        <section class="section">
+          <div class="section-heading"><h2>请喝杯奶茶</h2><Heart :size="17" class="support-heart" /></div>
+          <div class="donate-grid"><figure><img :src="donateWechatUrl" alt="微信收款码" /><figcaption>微信支付</figcaption></figure><figure><img :src="donateAlipayUrl" alt="支付宝收款码" /><figcaption>支付宝</figcaption></figure></div>
         </section>
       </div>
     </div>
-
-    <section class="donate-card">
-      <div class="donate-head">
-        <span class="donate-emoji" aria-hidden="true">🧋</span>
-        <div>
-          <h2>请喝杯奶茶</h2>
-          <p>TwoGether 免费开放使用。如果这个小桌宠让你觉得有趣，欢迎随意支持一下～</p>
-        </div>
-      </div>
-      <div class="donate-tips">
-        <span>推荐给朋友</span>
-        <span>扫码请杯奶茶</span>
-      </div>
-      <div class="donate-grid">
-        <figure class="donate-item wx">
-          <div class="donate-qr">
-            <img :src="donateWechatUrl" alt="微信收款码" />
-          </div>
-          <figcaption>微信支付</figcaption>
-        </figure>
-        <figure class="donate-item zfb">
-          <div class="donate-qr">
-            <img :src="donateAlipayUrl" alt="支付宝收款码" />
-          </div>
-          <figcaption>支付宝</figcaption>
-        </figure>
-      </div>
-    </section>
-
-    <footer>
-      <p>单击出动作球 · 拖动移动 · 双击/右键打开本面板</p>
-    </footer>
   </main>
 </template>
 
 <style scoped>
-@import url("https://fonts.googleapis.com/css2?family=Nunito:wght@600;800&family=ZCOOL+KuaiLe&display=swap");
-
 .panel {
-  --sky: #6eb6f0;
-  --sky-deep: #3f92d8;
-  --cream: #fff6e8;
-  --blush: #ffc2d1;
-  --ink: #4a3428;
-  --muted: #8a7366;
-  --card: rgba(255, 255, 255, 0.82);
-  --line: rgba(110, 182, 240, 0.35);
-
-  position: relative;
-  isolation: isolate;
-  overflow-x: hidden;
-  overflow-y: visible;
-  min-height: 100%;
-  height: auto;
-  padding: 14px 14px 28px;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  color: var(--ink);
-  background:
-    radial-gradient(circle at 12% 18%, rgba(255, 194, 209, 0.45), transparent 42%),
-    radial-gradient(circle at 88% 8%, rgba(255, 236, 170, 0.55), transparent 36%),
-    linear-gradient(165deg, #dff1ff 0%, #f7fbff 42%, #fff3e9 100%);
-  font-family: "Nunito", "PingFang SC", "Microsoft YaHei", sans-serif;
-}
-
-.bg-blob {
-  position: absolute;
-  z-index: -1;
-  border-radius: 50%;
-  filter: blur(8px);
-  pointer-events: none;
-}
-
-.blob-a {
-  width: 180px;
-  height: 180px;
-  left: -48px;
-  bottom: 12%;
-  background: rgba(110, 182, 240, 0.22);
-  animation: floaty 7s ease-in-out infinite;
-}
-
-.blob-b {
-  width: 140px;
-  height: 140px;
-  right: -36px;
-  top: 38%;
-  background: rgba(255, 194, 209, 0.28);
-  animation: floaty 8.5s ease-in-out infinite reverse;
-}
-
-@keyframes floaty {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-10px);
-  }
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex: 0 0 auto;
-  margin-bottom: 12px;
-  padding: 8px 12px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.72);
-  border: 2px solid var(--line);
-  box-shadow: 0 8px 18px rgba(90, 140, 190, 0.08);
-}
-
-.board {
-  flex: 0 0 auto;
+  --ink: #3e3a44;
+  --muted: #85818b;
+  --accent: #b94c6d;
+  --line: #eeebee;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  align-items: start;
-}
-
-.col {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-
-.logo {
-  width: 72px;
-  height: auto;
-  flex: 0 0 auto;
-  filter: drop-shadow(0 4px 8px rgba(63, 146, 216, 0.18));
-}
-
-.brand-text h1 {
-  margin: 0;
-  font-family: "ZCOOL KuaiLe", "Nunito", "Microsoft YaHei", sans-serif;
-  font-size: 22px;
-  font-weight: 400;
-  color: var(--sky-deep);
-  line-height: 1.2;
-}
-
-.brand-text p {
-  margin: 4px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-  letter-spacing: 0.03em;
-}
-
-.card {
-  margin: 0;
-  padding: 14px 14px 16px;
-  border-radius: 18px;
-  background: var(--card);
-  border: 2px solid var(--line);
-  box-shadow: 0 10px 24px rgba(90, 140, 190, 0.1);
-  backdrop-filter: blur(8px);
-}
-
-.mail-card {
-  display: flex;
-  flex-direction: column;
-}
-
-h2 {
-  margin: 0 0 8px;
-  font-family: "ZCOOL KuaiLe", "Nunito", "Microsoft YaHei", sans-serif;
-  font-size: 20px;
-  font-weight: 400;
-  color: var(--sky-deep);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.dot {
-  color: #f0c84a;
-  font-size: 14px;
-}
-
-.hint,
-footer p {
-  margin: 8px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.label {
-  display: block;
-  margin-bottom: 6px;
-  font-size: 12px;
-  font-weight: 800;
-  color: var(--muted);
-  letter-spacing: 0.04em;
-}
-
-.field {
-  display: block;
-  margin-top: 12px;
-}
-
-.field input,
-.field textarea,
-.share-input {
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  border: 2px solid #d7ebfa;
-  border-radius: 14px;
-  padding: 11px 14px;
-  font-size: 14px;
+  grid-template-columns: 164px minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
   color: var(--ink);
   background: #fff;
-  outline: none;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.field input:focus,
-.field textarea:focus,
-.share-input:focus {
-  border-color: var(--sky);
-  box-shadow: 0 0 0 3px rgba(110, 182, 240, 0.2);
-}
-
-.field textarea {
-  min-height: 88px;
-  resize: vertical;
-  font: inherit;
-}
-
-.feedback-error {
-  color: #bf4b61;
-}
-
-.code-chip {
-  margin-top: 12px;
-  padding: 12px 14px;
-  border-radius: 16px;
-  background: linear-gradient(135deg, #fff8e8, #eef7ff);
-  border: 2px dashed #f0c84a;
-}
-
-.code-chip strong {
-  display: block;
-  margin-top: 2px;
-  font-size: 22px;
-  letter-spacing: 0.18em;
-  color: var(--sky-deep);
-  font-family: "Nunito", sans-serif;
-}
-
-.share {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  margin-top: 12px;
-  min-width: 0;
-}
-
-.actions {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 4px;
-}
-
-.btn {
-  border: 0;
-  border-radius: 999px;
-  padding: 10px 16px;
-  font-size: 14px;
-  font-weight: 800;
-  cursor: pointer;
-  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
-}
-
-.btn:hover {
-  transform: translateY(-1px);
-}
-
-.btn:active {
-  transform: translateY(0);
-}
-
-.btn.action {
-  background: linear-gradient(180deg, #7fc0f5 0%, var(--sky-deep) 100%);
-  color: #fff;
-  box-shadow: 0 6px 0 #2f74b5;
-}
-
-.btn.action:hover {
-  box-shadow: 0 7px 0 #2f74b5;
-}
-
-.btn.soft {
-  background: linear-gradient(180deg, #ffe08a 0%, #f0c84a 100%);
-  color: #5c4018;
-  box-shadow: 0 5px 0 #d4a82e;
-}
-
-.btn.ghost {
-  width: 100%;
-  margin-top: 8px;
-  background: #fff;
-  color: var(--sky-deep);
-  border: 2px solid #cfe7fb;
-  box-shadow: 0 4px 0 #b7d7ef;
-}
-
-.slider-row {
-  display: grid;
-  grid-template-columns: 72px 1fr 48px;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-
-.slider-row .label {
-  margin: 0;
-}
-
-.slider-row em {
-  font-style: normal;
-  text-align: right;
-  font-size: 12px;
-  font-weight: 800;
-  color: var(--sky-deep);
-}
-
-.slider-row input[type="range"] {
-  width: 100%;
-  accent-color: var(--sky);
-}
-
-.toggle-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px 12px;
-  margin: 4px 0 8px;
-}
-
-.toggle-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 0;
-  padding: 8px 10px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.65);
-  border: 1px solid #d7ebfa;
-}
-
-.toggle-row .label {
-  margin: 0;
-}
-
-.toggle {
-  width: 18px;
-  height: 18px;
-  accent-color: var(--sky);
-}
-
-.character-options,
-.update-modes {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.character-options label,
-.update-modes label {
-  padding: 8px;
-  text-align: center;
-  border: 1px solid #d7ebfa;
-  border-radius: 8px;
-  background: #fff;
-  cursor: pointer;
-}
-
-.character-options label.selected,
-.update-modes label.selected {
-  border-color: var(--sky-deep);
-  color: var(--sky-deep);
-  font-weight: 800;
-}
-
-.character-options label:focus-within,
-.update-modes label:focus-within {
-  outline: 2px solid var(--sky-deep);
-}
-
-.character-options input,
-.update-modes input {
-  position: absolute;
-  opacity: 0;
-}
-
-.donate-card {
-  margin-top: 12px;
-  padding: 16px;
-  border-radius: 20px;
-  background:
-    radial-gradient(circle at 12% 18%, rgba(255, 194, 209, 0.35), transparent 46%),
-    linear-gradient(160deg, #fff8ef 0%, #fff3e4 55%, #eef7ff 100%);
-  border: 2px solid rgba(240, 200, 74, 0.45);
-  box-shadow: 0 10px 24px rgba(196, 150, 90, 0.1);
-}
-
-.donate-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.donate-emoji {
-  flex: 0 0 auto;
-  width: 44px;
-  height: 44px;
-  display: grid;
-  place-items: center;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.85);
-  border: 2px solid rgba(240, 200, 74, 0.55);
-  font-size: 22px;
-  box-shadow: 0 4px 0 rgba(212, 168, 46, 0.25);
-}
-
-.donate-head h2 {
-  margin: 0;
-  font-family: "ZCOOL KuaiLe", "Nunito", "Microsoft YaHei", sans-serif;
-  font-size: 20px;
-  font-weight: 400;
-  color: #c47a2c;
-}
-
-.donate-head p {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.55;
-}
-
-.donate-tips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.donate-tips span {
-  display: inline-flex;
-  align-items: center;
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.78);
-  border: 1px solid rgba(240, 200, 74, 0.4);
-  color: #9a6a32;
-  font-size: 12px;
-  font-weight: 800;
-}
-
-.donate-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin-top: 14px;
-}
-
-.donate-item {
-  margin: 0;
-  padding: 12px 10px 10px;
-  text-align: center;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.95);
-  box-shadow: 0 6px 14px rgba(90, 140, 190, 0.08);
-}
-
-.donate-qr {
-  width: min(100%, 148px);
-  margin: 0 auto;
-  padding: 8px;
-  border-radius: 14px;
-  background: #fff;
-  border: 2px solid #ece3d4;
-}
-
-.donate-item.wx .donate-qr {
-  border-color: rgba(41, 185, 69, 0.35);
-}
-
-.donate-item.zfb .donate-qr {
-  border-color: rgba(22, 119, 255, 0.35);
-}
-
-.donate-qr img {
-  display: block;
-  width: 100%;
-  aspect-ratio: 1 / 1;
-  object-fit: cover;
-  border-radius: 8px;
-}
-
-.donate-item figcaption {
-  margin-top: 10px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 72px;
-  padding: 4px 12px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 800;
-}
-
-.donate-item.wx figcaption {
-  color: #1f8f3a;
-  background: rgba(41, 185, 69, 0.12);
-}
-
-.donate-item.zfb figcaption {
-  color: #1769d4;
-  background: rgba(22, 119, 255, 0.12);
-}
-
-footer {
-  flex: 0 0 auto;
-  margin-top: 16px;
-  padding-bottom: 4px;
-  text-align: center;
-}
-
-.remind-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 10px;
-  padding: 10px 12px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.7);
-  border: 1px solid #d7ebfa;
-}
-
-.remind-enable {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 800;
-}
-
-.remind-interval {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.remind-name,
-.remind-text {
-  min-width: 0;
-  box-sizing: border-box;
-  border: 2px solid #d7ebfa;
-  border-radius: 8px;
-  padding: 6px 8px;
-  font: inherit;
-  color: var(--ink);
-  background: #fff;
-}
-
-.remind-name {
-  width: 132px;
-}
-
-.remind-text {
-  width: 100%;
+  font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
   font-size: 13px;
+  letter-spacing: 0;
 }
-
-.weekday-options {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 4px;
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  border: 0;
-  margin: 8px 0 0;
-  padding: 0;
+button, input, textarea, select { font: inherit; color: inherit; }
+button, label, summary { -webkit-tap-highlight-color: transparent; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: .5; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid #b94c6d; outline-offset: 3px; }
+.sidebar { display: flex; flex-direction: column; min-height: 0; padding: 26px 14px 18px; background: #fff5f7; border-right: 1px solid #f2e7eb; }
+.brand { display: flex; align-items: center; gap: 7px; color: inherit; text-decoration: none; margin-bottom: 34px; }
+.brand img { width: 35px; height: 44px; object-fit: contain; }
+.brand span { display: grid; gap: 6px; }
+.brand strong { font-size: 16px; font-weight: 800; }
+.brand small { font-size: 10px; color: #a47e8c; }
+nav { display: grid; gap: 7px; }
+nav button { display: flex; align-items: center; gap: 10px; min-height: 43px; padding: 10px 12px; border: 0; border-radius: 7px; background: transparent; color: #8b7681; text-align: left; }
+nav button:hover { background: #faeaf0; }
+nav button.selected { background: #f6dfe8; color: #a44465; font-weight: 700; }
+nav em { margin-left: auto; font-size: 10px; font-style: normal; }
+.sidebar-bottom { margin-top: auto; padding: 30px 8px 0; color: #aa949e; font-size: 10px; line-height: 1.7; }
+.sidebar-bottom p { margin: 10px 0 3px; }
+.online { display: flex; gap: 6px; align-items: center; color: #7b8e85; font-size: 11px; }
+.online i { width: 6px; height: 6px; border-radius: 50%; background: #6ba58b; }
+.workspace { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.page-header { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; min-height: 99px; padding: 20px 30px 18px; border-bottom: 1px solid var(--line); }
+.page-header p { font-size: 10px; color: #a09aa4; margin: 0 0 7px; }
+h1 { margin: 0; font-size: 21px; font-weight: 700; line-height: 1.4; }
+.page-content { padding: 0 30px 22px; overflow-y: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: #e9dbe1 transparent; }
+.section { padding: 22px 0; border-bottom: 1px solid var(--line); }
+.section:last-child { border-bottom: 0; }
+.section-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; }
+h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; font-weight: 700; }
+.tag { display: inline-block; padding: 3px 7px; border-radius: 4px; background: #fff0f4; color: #ad5a75; font-size: 10px; font-weight: 500; }
+.tag.mint { background: #edf7f1; color: #59856b; }
+.count { color: #a29ba6; font-size: 11px; font-weight: 400; }
+.character-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.character-option { position: relative; display: grid; border: 1px solid #e9e7ed; border-radius: 8px; overflow: hidden; cursor: pointer; background: #f6f8fb; }
+.character-option.female { background: #fff5f7; }
+.character-option.selected { border-color: #cc7893; box-shadow: 0 0 0 1px #cc7893; }
+.character-option:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+.character-option > input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.portrait { height: 172px; padding: 12px 0 0; display: flex; align-items: flex-end; justify-content: center; }
+.portrait img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: center bottom; }
+.character-caption { display: flex; align-items: center; justify-content: space-between; height: 37px; padding: 0 12px; font-weight: 600; background: rgba(255,255,255,.75); }
+.character-caption svg { color: var(--accent); }
+.action-list { display: flex; gap: 10px; }
+.action-button { display: flex; align-items: center; justify-content: center; gap: 9px; min-width: 0; flex: 1; height: 46px; padding: 0 9px; border: 1px solid #e9e5e9; border-radius: 7px; background: #fff; }
+.action-button:hover { background: #fff5f8; border-color: #dda0b5; }
+.action-button svg { color: #b66b83; }
+.slider-row { display: grid; grid-template-columns: 70px minmax(0, 1fr) 47px; align-items: center; gap: 14px; min-height: 42px; }
+.slider-row input { width: 100%; accent-color: #c57591; }
+.slider-row output { color: #8f7e8c; font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; }
+.toggle { appearance: none; width: 32px; height: 19px; flex: 0 0 32px; margin: 0; border-radius: 12px; border: 1px solid #d8d5dd; background: #e8e5eb; cursor: pointer; transition: background .15s; }
+.toggle::before { content: ""; display: block; width: 13px; height: 13px; margin: 2px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px #0001; transition: transform .15s; }
+.toggle:checked { background: #bd718d; border-color: #bd718d; }
+.toggle:checked::before { transform: translateX(13px); }
+.toggle:disabled { opacity: .45; cursor: default; }
+.icon-button { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 32px; width: 32px; height: 32px; padding: 0; border: 1px solid #e9e5eb; border-radius: 6px; background: #fff; color: #8a7a88; }
+.icon-button:hover { color: var(--accent); background: #fff3f7; }
+.icon-button.danger { border-color: transparent; }
+.notification-options { display: grid; grid-template-columns: 1fr 1fr; gap: 25px; }
+.reminder-item { padding: 16px; margin-top: 12px; border: 1px solid #ebe6eb; border-radius: 8px; background: #fff; }
+.reminder-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.reminder-name { flex: 1; width: 0; min-width: 0; border: 0; border-bottom: 1px solid transparent; background: transparent; padding: 7px 0; font-weight: 600; }
+.reminder-name:hover, .reminder-name:focus { border-bottom-color: #e3d5de; }
+.reminder-text { width: 100%; margin: 8px 0 10px; padding: 9px 10px; border: 1px solid #eee9ee; border-radius: 5px; background: #fcfafc; font-size: 12px; }
+.interval { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; color: #8a808e; font-size: 12px; }
+.interval input { width: 65px; padding: 6px 8px; border: 1px solid #e6dfe7; border-radius: 5px; background: #fff; }
+.add-reminder { margin-top: 16px; }
+.add-reminder summary { display: flex; align-items: center; gap: 6px; width: fit-content; color: var(--accent); cursor: pointer; font-size: 12px; list-style: none; }
+.add-reminder summary::-webkit-details-marker { display: none; }
+.add-reminder[open] summary { margin-bottom: 14px; }
+.add-reminder form { border-left: 2px solid #f0d9e2; padding-left: 16px; }
+.field { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; font-size: 12px; color: #8a808e; min-width: 0; }
+.field input, .field textarea, .field select, .share input { display: block; width: 100%; min-width: 0; padding: 10px 11px; border: 1px solid #e6dfe7; border-radius: 6px; background: #fff; color: var(--ink); }
+.field textarea { min-height: 92px; resize: vertical; line-height: 1.7; }
+.schedule-fields { display: grid; grid-template-columns: minmax(0, 1fr) 118px; align-items: end; gap: 12px; }
+.schedule-fields input { font-size: 11px; }
+.button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; padding: 8px 14px; margin-top: 15px; border: 1px solid #e3dce5; border-radius: 6px; background: #fff; font-size: 12px; }
+.button:hover { border-color: #ca8ba3; }
+.button.primary { border-color: #bb6887; background: #bb6887; color: #fff; }
+.button.primary:hover { background: #a95675; }
+.status { margin: 10px 0 0; color: #91818c; line-height: 1.6; font-size: 11px; overflow-wrap: anywhere; }
+.status.error { color: #b34a62; }
+.segmented { display: grid; grid-template-columns: 1fr 1fr; background: #f6f3f7; padding: 4px; border-radius: 7px; gap: 4px; }
+.segmented label { position: relative; display: grid; place-items: center; min-height: 34px; border-radius: 5px; color: #8e808f; font-size: 12px; cursor: pointer; }
+.segmented label.selected { background: #fff; color: var(--accent); box-shadow: 0 1px 3px #0000000a; }
+.segmented input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.segmented label:focus-within { outline: 2px solid var(--accent); }
+.share { display: flex; gap: 8px; margin-top: 12px; align-items: center; }
+.share input { font-size: 11px; color: #93818e; }
+.empty-state { display: flex; flex-direction: column; align-items: center; padding: 32px 10px; color: #bda5b2; text-align: center; }
+.empty-state p { font-size: 12px; }
+.mail-list { list-style: none; padding: 0; margin: 0; }
+.mail-list li { border-bottom: 1px solid var(--line); padding: 15px 0; }
+.mail-list li.unread { border-left: 2px solid #c988a1; padding-left: 12px; }
+.mail-meta { display: flex; align-items: center; justify-content: space-between; color: #9f91a0; font-size: 11px; }
+.mail-list p { margin: 9px 0 0; line-height: 1.8; overflow-wrap: anywhere; }
+.support-heart { color: #cb829c; }
+.donate-grid { display: flex; justify-content: center; gap: 32px; }
+.donate-grid figure { margin: 0; text-align: center; }
+.donate-grid img { display: block; width: 120px; height: 120px; object-fit: cover; border: 1px solid #eee8ed; border-radius: 6px; }
+.donate-grid figcaption { margin-top: 9px; color: #8f818c; font-size: 11px; }
+.spinning { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (max-width: 660px) {
+  .panel { grid-template-columns: 132px minmax(0, 1fr); }
+  .sidebar { padding: 22px 10px 15px; }
+  .brand { gap: 4px; }
+  .brand img { width: 26px; }
+  .brand strong { font-size: 13px; }
+  .brand small { font-size: 9px; }
+  nav button { padding: 10px 8px; gap: 7px; font-size: 12px; }
+  .page-header { padding-left: 20px; padding-right: 20px; }
+  .page-content { padding-left: 20px; padding-right: 20px; }
 }
-
-.weekday-options legend {
-  margin-bottom: 6px;
-  font-size: 12px;
-  color: var(--muted);
+@media (max-width: 480px) {
+  .panel { grid-template-columns: 58px minmax(0, 1fr); }
+  .sidebar { padding: 20px 6px; }
+  .brand { justify-content: center; margin-bottom: 24px; }
+  .brand img { width: 35px; }
+  .brand > span, nav button > span, .sidebar-bottom { display: none; }
+  nav button { justify-content: center; padding: 11px 0; position: relative; }
+  nav button em { position: absolute; right: 3px; top: 2px; }
+  .page-header { min-height: 83px; padding: 16px; }
+  .page-content { padding: 0 16px 16px; }
+  .portrait { height: 140px; }
+  .character-options { gap: 10px; }
+  .schedule-fields { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .reminder-item { padding: 12px; }
+  .notification-options { gap: 15px; }
+  .slider-row { grid-template-columns: 60px minmax(0,1fr) 42px; gap: 8px; }
+  .donate-grid { gap: 15px; }
+  .donate-grid img { width: 100px; height: 100px; }
 }
-
-.weekday-options label {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 2px;
-  padding: 6px 2px;
-  border: 1px solid #d7ebfa;
-  border-radius: 6px;
-  background: #fff;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.weekday-options label.selected {
-  border-color: var(--sky-deep);
-  color: var(--sky-deep);
-}
-
-.weekday-options input {
-  margin: 0;
-  accent-color: var(--sky-deep);
-}
-
-.remind-interval input[type="number"],
-.custom-add .mins {
-  width: 64px;
-  border: 2px solid #d7ebfa;
-  border-radius: 10px;
-  padding: 6px 8px;
-  font-size: 13px;
-  color: var(--ink);
-  background: #fff;
-}
-
-.custom-box {
-  margin-top: 14px;
-}
-
-.custom-add {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 64px auto;
-  gap: 8px;
-  margin-top: 6px;
-  min-width: 0;
-}
-
-.custom-add input[type="text"] {
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  border: 2px solid #d7ebfa;
-  border-radius: 14px;
-  padding: 10px 12px;
-  font-size: 13px;
-  color: var(--ink);
-  background: #fff;
-}
-
-.scheduled-add {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 6px;
-}
-
-.scheduled-add input {
-  min-width: 0;
-  border: 2px solid #d7ebfa;
-  border-radius: 10px;
-  padding: 8px;
-  color: var(--ink);
-  background: #fff;
-}
-
-.scheduled-add input[type="text"] {
-  flex: 1 1 160px;
-}
-
-.linkish {
-  border: 0;
-  background: transparent;
-  color: #d36b7d;
-  cursor: pointer;
-  font-size: 12px;
-  font-weight: 800;
-  padding: 0 4px;
-}
-
-.mail-empty {
-  margin-top: 10px;
-  padding: 16px;
-  text-align: center;
-  color: var(--muted);
-  font-size: 13px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.65);
-}
-
-.mail-list {
-  list-style: none;
-  margin: 10px 0 0;
-  padding: 0;
-  max-height: 320px;
-  overflow: auto;
-  display: grid;
-  gap: 8px;
-}
-
-.mail-list li {
-  padding: 10px 12px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.78);
-  border: 1px solid #d7ebfa;
-}
-
-.mail-list li.unread {
-  border-color: #f0c84a;
-  background: linear-gradient(135deg, #fff8e8, #eef7ff);
-}
-
-.mail-meta {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 4px;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.mail-meta em {
-  font-style: normal;
-  color: #d36b7d;
-  font-weight: 800;
-}
-
-.mail-list p {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.45;
-  word-break: break-word;
-}
-
-@media (max-width: 700px) {
-  .board {
-    grid-template-columns: 1fr;
-  }
-
-  .toggle-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .actions {
-    grid-template-columns: 1fr 1fr;
-  }
-}
+@media (prefers-reduced-motion: reduce) { *, *::before { transition: none !important; animation: none !important; } }
 </style>

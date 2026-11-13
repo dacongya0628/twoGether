@@ -18,6 +18,7 @@ export interface ReminderPreset {
   enabled: boolean;
   /** Minutes between reminders. */
   intervalMin: number;
+  weekdays: number[];
 }
 
 export interface CustomReminder {
@@ -34,6 +35,8 @@ export interface ScheduledReminder {
   text: string;
   enabled: boolean;
   at: string;
+  repeat: "once" | "weekly";
+  weekdays: number[];
 }
 
 export interface ReminderSettings {
@@ -56,6 +59,7 @@ export const DEFAULT_REMINDERS: ReminderSettings = {
       text: "咕嘟咕嘟～该补水啦，嘴巴干干的可不乖哦",
       enabled: false,
       intervalMin: 45,
+      weekdays: REMINDER_WEEKDAYS.map((day) => day.value),
     },
     {
       id: "rest",
@@ -63,6 +67,7 @@ export const DEFAULT_REMINDERS: ReminderSettings = {
       text: "眼睛眨一眨，脖子扭一扭，休息一小会儿嘛～",
       enabled: false,
       intervalMin: 60,
+      weekdays: REMINDER_WEEKDAYS.map((day) => day.value),
     },
     {
       id: "stretch",
@@ -70,6 +75,7 @@ export const DEFAULT_REMINDERS: ReminderSettings = {
       text: "坐太久啦！起来蹦两下，陪我活动活动好不好",
       enabled: false,
       intervalMin: 90,
+      weekdays: REMINDER_WEEKDAYS.map((day) => day.value),
     },
   ],
   customs: [],
@@ -91,6 +97,7 @@ export function normalizeReminders(input?: Partial<ReminderSettings> | null): Re
       text: saved?.text?.trim().slice(0, 40) || preset.text,
       enabled: saved?.enabled ?? preset.enabled,
       intervalMin: clampInterval(saved?.intervalMin ?? preset.intervalMin),
+      weekdays: normalizeWeekdays(saved?.weekdays),
     };
   });
 
@@ -101,9 +108,7 @@ export function normalizeReminders(input?: Partial<ReminderSettings> | null): Re
       text: item.text.trim().slice(0, 40),
       enabled: Boolean(item.enabled),
       intervalMin: clampInterval(item.intervalMin),
-      weekdays: REMINDER_WEEKDAYS.map((day) => day.value).filter((day) =>
-        !Array.isArray(item.weekdays) || item.weekdays.includes(day),
-      ),
+      weekdays: normalizeWeekdays(item.weekdays),
     }));
 
   const scheduled = (input.scheduled ?? [])
@@ -113,6 +118,8 @@ export function normalizeReminders(input?: Partial<ReminderSettings> | null): Re
       text: item.text.trim().slice(0, 40),
       enabled: Boolean(item.enabled),
       at: item.at,
+      repeat: item.repeat === "weekly" ? "weekly" as const : "once" as const,
+      weekdays: normalizeWeekdays(item.weekdays),
     }));
 
   return {
@@ -122,6 +129,33 @@ export function normalizeReminders(input?: Partial<ReminderSettings> | null): Re
     customs,
     scheduled,
   };
+}
+
+/** Preserve each reminder's own weekdays; old settings default to every day. */
+function normalizeWeekdays(value: unknown): number[] {
+  return REMINDER_WEEKDAYS.map((day) => day.value).filter((day) =>
+    !Array.isArray(value) || value.includes(day),
+  );
+}
+
+/** Find the next selected local weekday at the saved clock time, respecting its start date. */
+export function nextScheduledAt(item: ScheduledReminder, now = Date.now()): number | null {
+  const start = Date.parse(item.at);
+  if (!item.enabled || !Number.isFinite(start)) return null;
+  if (item.repeat !== "weekly") return start > now ? start : null;
+  if (!item.weekdays.length) return null;
+  const clock = new Date(start);
+  const lowerBound = Math.max(start, now + 1);
+  const first = new Date(lowerBound);
+  for (let offset = 0; offset <= 7; offset += 1) {
+    const candidate = new Date(first);
+    candidate.setDate(first.getDate() + offset);
+    candidate.setHours(clock.getHours(), clock.getMinutes(), 0, 0);
+    if (candidate.getTime() >= lowerBound && item.weekdays.includes(candidate.getDay())) {
+      return candidate.getTime();
+    }
+  }
+  return null;
 }
 
 /** Clamp reminder interval to a usable range. */

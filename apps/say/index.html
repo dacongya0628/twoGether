@@ -579,6 +579,8 @@
           <p id="character-status" class="hint" aria-live="polite">正在获取角色</p>
           <div class="action-row" id="action-row">
             <button type="button" class="btn btn-action" data-action="idle" disabled hidden>待机</button>
+            <button type="button" class="btn btn-action" data-action="wave" disabled hidden>挥手</button>
+            <button type="button" class="btn btn-action" data-action="heart" disabled hidden>比心</button>
           </div>
         </section>
 
@@ -598,12 +600,12 @@
               <h2>下载桌面端</h2>
               <p>把小家伙装到电脑上，留言和动作会实时出现在桌宠身边～</p>
             </div>
-            <span class="version-pill">v0.1.1</span>
+            <span class="version-pill">v0.1.4</span>
           </div>
           <div class="download-grid">
             <a
               class="download-btn win"
-              href="/downloads/TwoGether_0.1.1_x64-setup.exe"
+              href="/downloads/TwoGether_0.1.4_x64-setup.exe"
               download
             >
               <strong>Windows</strong>
@@ -672,7 +674,7 @@
       const presence = document.getElementById("presence");
       const presenceText = document.getElementById("presence-text");
       const characterStatus = document.getElementById("character-status");
-      const actionButtons = Array.from(
+      let actionButtons = Array.from(
         document.querySelectorAll("#action-row [data-action]"),
       );
       const downloadButtons = Array.from(document.querySelectorAll("a.download-btn[href]"));
@@ -742,6 +744,38 @@
       downloadButtons.forEach((link) => link.addEventListener("click", startDownload));
       void refreshStatistics();
 
+      /** Read current installers and installation copy from the administrator publication. */
+      async function refreshDownloads() {
+        try {
+          const response = await fetch(apiBase + "/content/download", { cache: "no-store" });
+          if (!response.ok) return;
+          const { data } = await response.json();
+          if (data.latest) {
+            document.querySelector(".version-pill").textContent = "v" + data.latest.version;
+            const grid = document.querySelector(".download-grid");
+            grid.replaceChildren();
+            const labels = { "windows-x86_64": "Windows x64", "darwin-aarch64": "macOS Apple Silicon", "darwin-x86_64": "macOS Intel", "linux-x86_64": "Linux x64" };
+            for (const [platform, item] of Object.entries(data.latest.platforms)) {
+              const url = new URL(item.url, location.origin);
+              if (url.protocol !== "https:" || !labels[platform]) continue;
+              const link = document.createElement("a");
+              link.className = "download-btn " + (platform.startsWith("windows") ? "win" : "mac");
+              link.href = url.href; link.download = "";
+              const name = document.createElement("strong"); name.textContent = labels[platform];
+              const label = document.createElement("span"); label.textContent = "下载安装包";
+              link.append(name, label); link.addEventListener("click", startDownload); grid.append(link);
+            }
+          }
+          const block = document.createElement("div");
+          block.style.cssText = "white-space:pre-wrap;line-height:1.8;font-size:13px;margin-top:18px;overflow-wrap:anywhere";
+          const heading = document.createElement("h3"); heading.textContent = "安装说明";
+          const copy = document.createElement("p"); copy.textContent = data.instructions || "";
+          const notes = document.createElement("p"); notes.textContent = data.latest?.notes || "";
+          block.append(heading, copy, notes); document.querySelector(".download-card").append(block);
+        } catch { /* Keep the bundled download link when the API is unavailable. */ }
+      }
+      void refreshDownloads();
+
       /** Sync input/action disabled state from code / online / busy. */
       function applyControls() {
         const disabled = busy || !codeOk || !petOnline;
@@ -776,13 +810,27 @@
       /** Show the recipient's current character, never the sender's choice. */
       function setCharacter(data) {
         const characterId = data && data.characterId;
-        const known = characterId === "male" || characterId === "female";
+        const known = typeof characterId === "string" && /^[a-z][a-z0-9_-]{0,39}$/.test(characterId);
         actionIds = data && data.online && known && Array.isArray(data.actionIds)
           ? data.actionIds
           : [];
         characterStatus.textContent = known && data.online
-          ? (characterId === "female" ? "女生角色" : "男生角色")
+          ? (data.characterName || (characterId === "female" ? "女生角色" : characterId === "male" ? "男生角色" : characterId))
           : data && data.online ? "角色信息暂不可用" : "桌宠离线";
+        const row = document.getElementById("action-row");
+        const names = { idle: "待机", wave: "挥手", heart: "比心" };
+        const actions = Array.isArray(data?.actions) ? data.actions : actionIds.map((id) => ({ id, name: names[id] || id }));
+        const key = JSON.stringify(actions);
+        if (row.dataset.actions !== key) {
+          row.dataset.actions = key; row.replaceChildren();
+          for (const item of actions) {
+            if (!actionIds.includes(item.id)) continue;
+            const button = document.createElement("button");
+            button.type = "button"; button.className = "btn btn-action"; button.dataset.action = item.id; button.textContent = item.name;
+            button.addEventListener("click", sendAction); row.append(button);
+          }
+          actionButtons = Array.from(row.querySelectorAll("button"));
+        }
       }
 
       /** Poll current character and actions using the unchanged share code. */
@@ -893,8 +941,9 @@
         }
       });
 
-      actionButtons.forEach((btn) => {
-        btn.addEventListener("click", async () => {
+      /** Send actions supplied by the recipient's published character capabilities. */
+      async function sendAction(event) {
+          const btn = event.currentTarget;
           if (!petOnline) return;
           const actionId = btn.getAttribute("data-action");
           if (!actionId || !actionIds.includes(actionId)) return;
@@ -916,15 +965,15 @@
                   "动作发送失败（" + response.status + "）",
               );
             }
-            setStatus("桌宠已切回待机～", "ok");
+            setStatus(actionId === "idle" ? "桌宠已切回待机～" : "动作已送达～", "ok");
           } catch (error) {
             setStatus(error.message || "动作发送失败", "err");
             refreshPresence();
           } finally {
             setBusy(false);
           }
-        });
-      });
+      }
+      actionButtons.forEach((btn) => btn.addEventListener("click", sendAction));
     </script>
   </body>
 </html>

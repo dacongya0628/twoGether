@@ -1,7 +1,7 @@
 {
   "name": "@twogether/desktop",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.4",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -20,6 +20,8 @@
     "@tauri-apps/plugin-store": "^2.5.0",
     "@tauri-apps/plugin-updater": "^2",
     "@twogether/shared": "workspace:^",
+    "fflate": "^0.8.3",
+    "lucide-vue-next": "^1.0.0",
     "pinia": "^4.1.0",
     "vue": "^3.5.13"
   },

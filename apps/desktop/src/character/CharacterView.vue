@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   getAction,
+  getActions,
+  contentRevision,
   resolveDisplaySize,
   type ActionId,
   type CharacterId,
@@ -11,17 +13,21 @@ const props = defineProps<{
   action: ActionId;
   character: CharacterId;
   fps: number;
+  playback: number;
 }>();
 
 const emit = defineEmits<{
   dragStart: [event: PointerEvent];
   openPanel: [];
+  resize: [size: { width: number; height: number }];
+  finished: [];
 }>();
 
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 const stageWidth = ref(200);
 const stageHeight = ref(274);
 const imageCache = new Map<string, HTMLImageElement>();
+const displayCache = new Map<CharacterId, Promise<ReturnType<typeof resolveDisplaySize>>>();
 
 let frameIndex = 0;
 let rafId = 0;
@@ -32,6 +38,8 @@ let playingFrames: string[] = getAction(props.action, props.character).frames;
 let frameDurationMs = 1000 / Math.max(1, props.fps);
 let drawW = 200;
 let drawH = 274;
+let sourceRect = { x: -200 / 548, y: 0, width: 400 / 548, height: 1 };
+let drawScale = 274;
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   const cached = imageCache.get(src);
@@ -49,17 +57,26 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
-async function preload(frames: string[]) {
-  await Promise.all(frames.map((src) => loadImage(src)));
+/** Cache one shared boundary for every action of a character to prevent resizing during playback. */
+function loadCharacterSize(characterId: CharacterId) {
+  let pending = displayCache.get(characterId);
+  if (!pending) {
+    const frames = getActions(characterId).flatMap((item) => item.frames);
+    pending = Promise.all(frames.map((src) => loadImage(src))).then(resolveDisplaySize);
+    displayCache.set(characterId, pending);
+  }
+  return pending;
 }
 
-/** Apply canvas size from first frame's natural pixels. */
-function applySourceSize(img: HTMLImageElement) {
-  const size = resolveDisplaySize(img.naturalWidth, img.naturalHeight);
+/** Normalize the character's visible bounds while keeping one crop for the entire animation. */
+function applySourceSize(size: ReturnType<typeof resolveDisplaySize>) {
   drawW = size.width;
   drawH = size.height;
+  sourceRect = size.source;
+  drawScale = size.scale;
   stageWidth.value = size.width;
   stageHeight.value = size.height;
+  emit("resize", { width: size.width, height: size.height });
 
   const canvas = canvasRef.value;
   if (canvas) {
@@ -68,7 +85,7 @@ function applySourceSize(img: HTMLImageElement) {
   }
 }
 
-/** Same-size frames: always draw full-bleed at fixed integer rect. */
+/** Preserve aspect ratio and align every frame to the same bottom center. */
 function drawFrame(src: string) {
   const canvas = canvasRef.value;
   if (!canvas) return;
@@ -86,7 +103,11 @@ function drawFrame(src: string) {
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
   ctx.clearRect(0, 0, drawW, drawH);
-  ctx.drawImage(img, 0, 0, drawW, drawH);
+  const padding = (drawW - sourceRect.width * drawScale) / 2;
+  const width = img.naturalWidth / img.naturalHeight * drawScale;
+  const x = padding - (img.naturalWidth / (2 * img.naturalHeight) + sourceRect.x) * drawScale;
+  const y = drawH - (sourceRect.y + sourceRect.height) * drawScale;
+  ctx.drawImage(img, x, y, width, drawScale);
 }
 
 function stopLoop() {
@@ -114,6 +135,7 @@ function tick(ts: number) {
       drawFrame(playingFrames[frameIndex]);
     } else {
       stopLoop();
+      emit("finished");
       return;
     }
   }
@@ -128,40 +150,45 @@ async function play(actionId: ActionId) {
   const config = getAction(actionId, props.character);
   playingLoop = config.loop;
   playingFrames = config.frames;
-  frameDurationMs = 1000 / Math.max(1, props.fps);
+  frameDurationMs = 1000 / Math.max(1, config.fps * props.fps / 24);
   frameIndex = 0;
   lastTs = 0;
 
   if (!playingFrames.length) return;
 
-  await preload(playingFrames);
+  const size = await loadCharacterSize(props.character);
   if (request !== playRequest) return;
 
-  const first = imageCache.get(playingFrames[0]);
-  if (first) applySourceSize(first);
+  applySourceSize(size);
+  await nextTick();
+  if (request !== playRequest) return;
 
   drawFrame(playingFrames[0]);
-  if (playingFrames.length > 1) {
+  if (playingFrames.length > 1 || !playingLoop) {
     rafId = requestAnimationFrame(tick);
   }
 }
 
 watch(
-  () => [props.action, props.character] as const,
-  ([actionId]) => {
-    void play(actionId);
+  () => [props.action, props.character, props.playback, contentRevision.value] as const,
+  ([actionId, , , revision], previous) => {
+    if (previous && revision !== previous[3]) {
+      displayCache.clear();
+      imageCache.clear();
+    }
+    void play(actionId).catch(() => { stopLoop(); });
   },
 );
 
 watch(
   () => props.fps,
   (fps) => {
-    frameDurationMs = 1000 / Math.max(1, fps);
+    frameDurationMs = 1000 / Math.max(1, getAction(props.action, props.character).fps * fps / 24);
   },
 );
 
 onMounted(() => {
-  void play(props.action);
+  void play(props.action).catch(() => { stopLoop(); });
 });
 
 onUnmounted(() => {

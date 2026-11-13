@@ -1,5 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+node (Join-Path $PSScriptRoot 'prepare-content.cjs')
+if ($LASTEXITCODE -ne 0) { throw 'Failed to prepare published character resources.' }
 $config = Get-Content -LiteralPath (Join-Path $projectRoot 'apps/desktop/src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json
 $version = $config.version
 $installerName = "TwoGether_${version}_x64-setup.exe"
@@ -15,7 +17,7 @@ Copy-Item -LiteralPath $installerPath -Destination $downloads -Force
 Copy-Item -LiteralPath "$installerPath.sig" -Destination $downloads -Force
 $manifest = [ordered]@{
     version = $version
-    notes = 'Today companion time, keyboard counts, character selection and editable reminders.'
+    notes = 'Administrator character and action publishing, offline resource cache, signed installer publishing and editable installation instructions.'
     pub_date = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
     platforms = @{
         'windows-x86_64' = @{
@@ -30,9 +32,10 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 $releaseDir = Join-Path $projectRoot 'releases'
 New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
 $archivePath = Join-Path $releaseDir "TwoGether_${version}_baota_$(Get-Date -Format 'yyyyMMdd-HHmmss').zip"
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [System.IO.Compression.ZipFile]::Open($archivePath, [System.IO.Compression.ZipArchiveMode]::Create)
-$excludedDirs = @('node_modules', '.git', 'target', 'gen', 'releases', '.pnpm-store', '.cache', '.turbo', '.idea', '.vscode', 'logs', 'coverage', 'tmp', 'temp', 'WixTools')
+$excludedDirs = @('node_modules', '.git', 'target', 'gen', 'releases', 'admin-data', '.pnpm-store', '.cache', '.turbo', '.idea', '.vscode', 'logs', 'coverage', 'tmp', 'temp', 'WixTools')
 $script:entryCount = 0
 
 # Walk only useful project files; never descend into dependencies or build caches.

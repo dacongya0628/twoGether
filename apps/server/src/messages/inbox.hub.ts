@@ -1,21 +1,25 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
 import type { Response } from "express";
-import type { CharacterGender } from "@twogether/shared";
+import { ContentService } from "../admin/content.service";
 
 /** In-memory SSE fan-out; payloads are not stored. */
 @Injectable()
 export class InboxHub {
-  private readonly clients = new Map<string, Map<Response, CharacterGender>>();
+  private readonly clients = new Map<string, Map<Response, { characterId: string; actionIds: string[] }>>();
+
+  constructor(@Optional() private readonly content?: ContentService) {}
 
   /** Register an SSE client for a short code. */
-  subscribe(code: string, res: Response, characterId: CharacterGender = "male"): void {
+  subscribe(code: string, res: Response, characterId: string = "male", actionIds = ["idle"]): void {
     const key = code.toUpperCase();
     let set = this.clients.get(key);
     if (!set) {
       set = new Map();
       this.clients.set(key, set);
     }
-    set.set(res, characterId);
+    const character = this.content?.catalog().characters.find((item) => item.id === characterId);
+    const supported = character?.actions.map((item) => item.id) ?? (characterId === "male" ? ["idle", "wave", "heart"] : characterId === "female" ? ["idle", "wave"] : []);
+    set.set(res, { characterId, actionIds: supported.filter((id) => actionIds.includes(id)) });
   }
 
   /** Remove an SSE client when the connection closes. */
@@ -30,11 +34,16 @@ export class InboxHub {
   /** Report the latest connected pet's selected character and supported actions. */
   status(code: string) {
     const set = this.clients.get(code.toUpperCase());
-    const characterId = set ? [...set.values()].pop() ?? null : null;
+    const client = set ? [...set.values()].pop() : undefined;
+    const characterId = client?.characterId ?? null;
+    const character = this.content?.catalog().characters.find((item) => item.id === characterId);
+    const names: Record<string, string> = { idle: "待机", wave: "挥手", heart: "比心" };
     return {
       online: characterId !== null,
       characterId,
-      actionIds: characterId === null ? [] : ["idle"],
+      characterName: character?.name ?? (characterId === "female" ? "女生" : characterId === "male" ? "男生" : characterId),
+      actionIds: client?.actionIds ?? [],
+      actions: (client?.actionIds ?? []).map((id) => ({ id, name: character?.actions.find((item) => item.id === id)?.name ?? names[id] ?? id })),
     };
   }
 
@@ -45,7 +54,8 @@ export class InboxHub {
 
     const payload = `data: ${JSON.stringify(data)}\n\n`;
     let delivered = 0;
-    for (const res of [...set.keys()]) {
+    for (const [res, client] of [...set.entries()]) {
+      if (data.type === "action" && !client.actionIds.includes(String(data.actionId))) continue;
       try {
         res.write(payload);
         delivered += 1;

@@ -1,0 +1,75 @@
+import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Put, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
+import { diskStorage } from "multer";
+import { mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { AdminGuard } from "./admin-auth";
+import { ContentService } from "./content.service";
+
+const uploads = join(tmpdir(), "twogether-uploads");
+mkdirSync(uploads, { recursive: true });
+const storage = diskStorage({ destination: uploads, filename: (_req, _file, callback) => callback(null, randomUUID()) });
+
+@Controller("admin")
+@UseGuards(AdminGuard)
+export class AdminController {
+  constructor(private readonly content: ContentService) {}
+
+  /** Load editable content and release history. */
+  @Get("state") state() { return { data: this.content.snapshot() }; }
+
+  /** Save one character's metadata. */
+  @Put("characters/:id") character(@Param("id") id: string, @Body() body: Record<string, unknown>) { return { data: this.content.putCharacter(id, body) }; }
+
+  /** Remove a character from the editable list. */
+  @Delete("characters/:id") deleteCharacter(@Param("id") id: string) { this.content.deleteCharacter(id); return { data: { ok: true } }; }
+
+  /** Upload or replace one action's frame archive. */
+  @Post("characters/:id/actions/:action/upload")
+  @UseInterceptors(FileInterceptor("file", { storage, limits: { fileSize: 256 * 1024 * 1024, fields: 8, fieldSize: 16_384, files: 1 } }))
+  uploadAction(@Param("id") id: string, @Param("action") action: string, @Body() body: Record<string, unknown>, @UploadedFile() file?: Express.Multer.File) {
+    if (!file) throw new BadRequestException("请选择 PNG 帧序列 ZIP");
+    try { return { data: this.content.uploadAction(id, action, body, file.path) }; }
+    finally { rmSync(file.path, { force: true }); }
+  }
+
+  /** Save an existing action's playback settings. */
+  @Put("characters/:id/actions/:action") action(@Param("id") id: string, @Param("action") action: string, @Body() body: Record<string, unknown>) { return { data: this.content.putAction(id, action, body) }; }
+
+  /** Remove an action from the editable list. */
+  @Delete("characters/:id/actions/:action") deleteAction(@Param("id") id: string, @Param("action") action: string) { this.content.deleteAction(id, action); return { data: { ok: true } }; }
+
+  /** Publish the edited character catalog. */
+  @Post("publish") publish() { return { data: this.content.publish() }; }
+
+  /** Upload an installer together with its matching updater signature. */
+  @Post("releases")
+  @UseInterceptors(FileInterceptor("file", { storage, limits: { fileSize: 512 * 1024 * 1024, fields: 8, fieldSize: 16_384, files: 1 } }))
+  uploadRelease(@Body() body: Record<string, unknown>, @UploadedFile() file?: Express.Multer.File) {
+    if (!file) throw new BadRequestException("请选择安装包");
+    try { return { data: this.content.uploadRelease(body, file.path, file.originalname) }; }
+    finally { rmSync(file.path, { force: true }); }
+  }
+
+  /** Save update titles and release notes. */
+  @Put("releases/:id") release(@Param("id") id: string, @Body() body: Record<string, unknown>) { return { data: this.content.putRelease(id, body) }; }
+
+  /** Make an uploaded release available to automatic update checks. */
+  @Post("releases/:id/publish") publishRelease(@Param("id") id: string) { return { data: this.content.publishRelease(id) }; }
+
+  /** Save public installation instructions. */
+  @Put("instructions") instructions(@Body() body: Record<string, unknown>) { return { data: this.content.putInstructions(body) }; }
+}
+
+@Controller("content")
+export class PublicContentController {
+  constructor(private readonly content: ContentService) {}
+
+  /** Return the published resource catalog for desktop synchronization. */
+  @Get("catalog") catalog() { return { data: this.content.catalog() }; }
+
+  /** Return public installer links, notes and installation instructions. */
+  @Get("download") download() { return { data: this.content.downloadInfo() }; }
+}

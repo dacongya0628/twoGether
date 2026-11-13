@@ -56,3 +56,6 @@ releases/
 apps/say/downloads/
 tmp/
 temp/
+admin-data/
+deploy/content-seed/
+apps/say/admin/fflate.js

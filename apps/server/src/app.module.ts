@@ -12,6 +12,7 @@ import { UploadsModule } from "./uploads/uploads.module";
 import { WebsocketModule } from "./websocket/websocket.module";
 import { StatisticsModule } from "./statistics/statistics.module";
 import { FeedbackController } from "./feedback/feedback.controller";
+import { AdminModule } from "./admin/admin.module";
 
 @Module({
   imports: [
@@ -30,6 +31,7 @@ import { FeedbackController } from "./feedback/feedback.controller";
     UploadsModule,
     WebsocketModule,
     StatisticsModule,
+    AdminModule,
   ],
   controllers: [FeedbackController],
 })

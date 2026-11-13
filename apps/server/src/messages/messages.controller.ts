@@ -34,11 +34,12 @@ export class MessagesController {
   stream(
     @Param("code") code: string,
     @Query("characterId") characterId: string = "male",
+    @Query("actionIds") actionIds: string = "idle",
     @Req() req: Request,
     @Res() res: Response,
   ) {
     this.assertCode(code);
-    if (characterId !== "male" && characterId !== "female") {
+    if (typeof characterId !== "string" || !/^[a-z][a-z0-9_-]{0,39}$/.test(characterId) || typeof actionIds !== "string" || actionIds.length > 1230 || !actionIds.split(",").every((id) => /^[a-z][a-z0-9_-]{0,39}$/.test(id))) {
       throw new BadRequestException({
         code: "INVALID_CHARACTER",
         message: "Invalid character",
@@ -51,7 +52,7 @@ export class MessagesController {
     res.flushHeaders();
     res.write(": connected\n\n");
 
-    this.hub.subscribe(code, res, characterId);
+    this.hub.subscribe(code, res, characterId, actionIds.split(","));
     const onClose = () => {
       this.hub.unsubscribe(code, res);
       req.off("close", onClose);
@@ -88,6 +89,10 @@ export class MessagesController {
   @HttpCode(200)
   sendAction(@Param("code") code: string, @Body() dto: SendInboxActionDto) {
     this.assertCode(code);
+    const status = this.hub.status(code);
+    if (status.online && !status.actionIds.includes(dto.actionId)) {
+      throw new BadRequestException({ code: "UNSUPPORTED_ACTION", message: "Character does not support this action" });
+    }
     const delivered = this.hub.publish(code, {
       type: "action",
       actionId: dto.actionId,

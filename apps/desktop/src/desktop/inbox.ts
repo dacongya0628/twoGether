@@ -1,8 +1,7 @@
 import { apiBaseUrl } from "../api/client";
-import { ACTIONS, type ActionId, type CharacterId } from "../character/animations";
+import { getActions, type ActionId, type CharacterId } from "../character/animations";
 
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const ACTION_IDS = new Set<ActionId>(ACTIONS.map((item) => item.actionId));
 
 /** Create a 6-char inbox short code. */
 export function createInboxCode(): string {
@@ -21,7 +20,9 @@ export interface InboxHandlers {
 
 /** Open SSE to receive say-messages / remote actions. Returns a close function. */
 export function subscribeInbox(code: string, handlers: InboxHandlers, characterId: CharacterId): () => void {
-  const url = `${apiBaseUrl()}/inbox/${encodeURIComponent(code)}/stream?characterId=${encodeURIComponent(characterId)}`;
+  const actionIds = getActions(characterId).map((item) => item.actionId);
+  const params = new URLSearchParams({ characterId, actionIds: actionIds.join(",") });
+  const url = `${apiBaseUrl()}/inbox/${encodeURIComponent(code)}/stream?${params}`;
   const source = new EventSource(url);
 
   source.onopen = () => handlers.onConnected?.();
@@ -35,7 +36,7 @@ export function subscribeInbox(code: string, handlers: InboxHandlers, characterI
 
       if (data.type === "action" || data.actionId) {
         const actionId = data.actionId as ActionId | undefined;
-        if (actionId && ACTION_IDS.has(actionId)) handlers.onAction(actionId);
+        if (actionId && actionIds.includes(actionId)) handlers.onAction(actionId);
         return;
       }
 

@@ -24,6 +24,10 @@ if [[ ! -f .env ]]; then
     'SMTP_AUTH_CODE=' > .env
   printf 'Created .env with new credentials. SMTP_AUTH_CODE can be configured later.\n'
 fi
+# Add management credentials once, preserving existing account and database secrets.
+if ! grep -q '^ADMIN_USERNAME=' .env; then printf '\nADMIN_USERNAME=admin\n' >> .env; fi
+if ! grep -q '^ADMIN_PASSWORD=' .env; then printf 'ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 16)" >> .env; fi
+if ! grep -q '^ADMIN_JWT_SECRET=' .env; then printf 'ADMIN_JWT_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env; fi
 "${compose[@]}" config --quiet
 
 backup_dir="${BACKUP_ROOT:-/www/backup/twogether}/$(date +%Y%m%d-%H%M%S)-$$"
@@ -40,3 +44,4 @@ test -s "$backup_dir/database.sql"
 "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 server
 curl --fail --silent --show-error http://127.0.0.1:9424/api/v1/health
 printf '\nDeployment complete. Database and .env backup: %s\n' "$backup_dir"
+printf 'Administrator: https://twogether.dacongya.cn/admin/ (credentials in project .env)\n'

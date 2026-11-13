@@ -1,0 +1,44 @@
+export interface ContentAction {
+  id: string;
+  name: string;
+  fps: number;
+  loop: boolean;
+  enabled: boolean;
+  sha256: string;
+  url: string;
+  preview: string;
+  frameCount: number;
+}
+
+export interface ContentCharacter {
+  id: string;
+  name: string;
+  gender: "male" | "female";
+  enabled: boolean;
+  actions: ContentAction[];
+}
+
+export interface ContentCatalog {
+  revision: string;
+  characters: ContentCharacter[];
+}
+
+export interface Release {
+  id: string;
+  version: string;
+  platform: string;
+  title: string;
+  notes: string;
+  url: string;
+  signature: string;
+  createdAt: string;
+  publishedAt?: string;
+}
+
+export interface AdminState {
+  characters: ContentCharacter[];
+  catalog: ContentCatalog;
+  releases: Release[];
+  instructions: string;
+  latest: { version: string; notes: string; title?: string; pub_date: string; platforms: Record<string, { url: string; signature: string }> } | null;
+}

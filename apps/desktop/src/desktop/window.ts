@@ -22,12 +22,12 @@ export async function setPetHitRegions(regions: Array<{
 }
 
 /** Resize around the pet's bottom center when its display scale changes. */
-export async function setPetWindowScale(scale: number): Promise<void> {
+export async function setPetWindowScale(scale: number, baseHeight = 380): Promise<void> {
   const win = getCurrentWindow();
   const factor = await win.scaleFactor();
   const [position, size] = await Promise.all([win.outerPosition(), win.outerSize()]);
   const width = Math.ceil(320 * scale);
-  const height = Math.ceil(380 * scale);
+  const height = Math.ceil(baseHeight * scale);
   await win.setSize(new LogicalSize(width, height));
   await win.setPosition(new LogicalPosition(
     (position.x + (size.width - width * factor) / 2) / factor,

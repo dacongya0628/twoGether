@@ -1,0 +1,92 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { createRequire } = require('node:module');
+const desktop = path.resolve(__dirname, '../apps/desktop');
+const ts = createRequire(path.join(desktop, 'package.json'))('typescript');
+
+// Execute the real layout and storage code with small synthetic alpha masks.
+function fixture(saved) {
+  const values = new Map(saved ? [['pet', saved]] : []);
+  class LazyStore {
+    async get(key) { return values.get(key); }
+    async set(key, value) { values.set(key, value); }
+    async save() {}
+  }
+  const document = { createElement() {
+    let current;
+    return { getContext() { return {
+      drawImage(img) { current = img; },
+      getImageData() { return { data: current.pixels }; },
+    }; } };
+  } };
+  const modules = new Map();
+  function load(name) {
+    if (name === 'character/vue') return createRequire(path.join(desktop, 'package.json'))('vue');
+    if (name === '@tauri-apps/plugin-store') return { LazyStore };
+    if (modules.has(name)) return modules.get(name);
+    const source = fs.readFileSync(path.join(desktop, 'src', name + '.ts'), 'utf8').replaceAll('import.meta.glob', 'glob');
+    const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+    const exports = {};
+    vm.runInNewContext(code, { exports, require: value => load(path.posix.normalize(path.posix.join(path.posix.dirname(name), value))), document, glob: () => ({}), structuredClone });
+    modules.set(name, exports);
+    return exports;
+  }
+  // Resolve the package import without interpreting it as a relative module.
+  const storageSource = fs.readFileSync(path.join(desktop, 'src/desktop/storage.ts'), 'utf8');
+  const storageCode = ts.transpileModule(storageSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  const storage = {};
+  vm.runInNewContext(storageCode, { exports: storage, require: name => name === '@tauri-apps/plugin-store' ? { LazyStore } : load(path.posix.normalize('desktop/' + name)), structuredClone });
+  return { ...load('character/animations'), ...storage };
+}
+
+// Fill a visible rectangle inside a larger transparent canvas.
+function image(width, height, x, y, visibleWidth, visibleHeight) {
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  for (let row = y; row < y + visibleHeight; row++) {
+    for (let col = x; col < x + visibleWidth; col++) pixels[(row * width + col) * 4 + 3] = 255;
+  }
+  return { naturalWidth: width, naturalHeight: height, pixels };
+}
+
+test('different resolutions and transparent margins automatically share a visible height and baseline', () => {
+  const f = fixture();
+  for (const img of [image(20, 40, 5, 0, 10, 40), image(72, 128, 6, 21, 60, 93), image(144, 256, 12, 42, 120, 186)]) {
+    const size = f.resolveDisplaySize([img]);
+    assert.equal(size.height, 274);
+    assert(Math.abs(size.source.height * size.scale - 274) < 1e-9);
+    assert(size.width <= 280);
+  }
+  const a = f.resolveDisplaySize([image(72, 128, 6, 21, 60, 93)]);
+  const b = f.resolveDisplaySize([image(144, 256, 12, 42, 120, 186)]);
+  assert.equal(JSON.stringify(a), JSON.stringify(b));
+});
+
+test('all action frames share a stable envelope including raised hands', () => {
+  const f = fixture();
+  const size = f.resolveDisplaySize([image(40, 60, 10, 10, 20, 50), image(40, 60, 2, 0, 36, 60)]);
+  assert.equal(size.source.y, 0);
+  assert.equal(size.source.height, 1);
+  assert.equal(size.width, 165);
+  assert.equal(size.scale, 274);
+});
+
+test('wide and fully transparent artwork produces finite sizes inside the desktop window', () => {
+  const f = fixture();
+  const wide = f.resolveDisplaySize([image(100, 20, 0, 0, 100, 20)]);
+  assert.equal(wide.width, 280);
+  assert.equal(wide.source.height * wide.scale, 56);
+  const blank = f.resolveDisplaySize([image(20, 40, 0, 0, 0, 0)]);
+  assert(Number.isFinite(blank.scale));
+  assert.equal(blank.height, 274);
+});
+
+test('new and invalid FPS settings use 24 while saved preferences survive upgrades', async () => {
+  assert.equal(fixture().CHARACTER_FPS, 24);
+  assert.equal((await fixture().loadPetState()).fps, 24);
+  assert.equal((await fixture({ fps: 12 }).loadPetState()).fps, 12);
+  assert.equal((await fixture({ fps: 18 }).loadPetState()).fps, 18);
+  assert.equal((await fixture({ fps: 'bad' }).loadPetState()).fps, 24);
+});

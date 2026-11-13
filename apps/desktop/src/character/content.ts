@@ -1,0 +1,159 @@
+import { unzip } from "fflate";
+import { apiBaseUrl } from "../api/client";
+import { applyCharacterCatalog, contentRevision, type AnimationConfig } from "./animations";
+
+interface RemoteAction {
+  id: string;
+  name: string;
+  fps: number;
+  loop: boolean;
+  sha256: string;
+  url: string;
+  frameCount: number;
+}
+interface Catalog {
+  revision: string;
+  characters: { id: string; name: string; actions: RemoteAction[] }[];
+}
+
+const ID = /^[a-z][a-z0-9_-]{0,39}$/;
+const activeUrls: string[] = [];
+let pending: Promise<void> | undefined;
+let database: Promise<IDBDatabase> | undefined;
+
+/** Open persistent resource storage shared by the panel and pet windows. */
+function db(): Promise<IDBDatabase> {
+  return database ??= new Promise((resolve, reject) => {
+    const request = indexedDB.open("twogether-content", 1);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore("packs");
+      request.result.createObjectStore("settings");
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+/** Read one cached archive or the last complete resource catalog. */
+async function read<T>(store: string, key: string): Promise<T | undefined> {
+  const database = await db();
+  return new Promise((resolve, reject) => {
+    const request = database.transaction(store).objectStore(store).get(key);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+/** Wait for durable IndexedDB commits before switching the active catalog. */
+async function write(store: string, key: string, value: unknown): Promise<void> {
+  const database = await db();
+  return new Promise((resolve, reject) => {
+    const tx = database.transaction(store, "readwrite");
+    tx.objectStore(store).put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = tx.onabort = () => reject(tx.error);
+  });
+}
+
+/** Constrain remotely supplied identifiers, archive URLs and resource counts. */
+function validate(value: Catalog): Catalog {
+  if (!value || typeof value.revision !== "string" || !Array.isArray(value.characters) || !value.characters.length || value.characters.length > 40) throw new Error("无效的角色目录");
+  const ids = new Set<string>();
+  for (const character of value.characters) {
+    if (!ID.test(character.id) || ids.has(character.id) || typeof character.name !== "string" || !Array.isArray(character.actions) || !character.actions.length || character.actions.length > 30) throw new Error("无效的角色");
+    ids.add(character.id);
+    const actions = new Set<string>();
+    for (const action of character.actions) {
+      if (!ID.test(action.id) || actions.has(action.id) || typeof action.name !== "string" || !/^[a-f0-9]{64}$/.test(action.sha256) || action.url !== `/downloads/content/${action.sha256}.zip` || !Number.isInteger(action.frameCount) || action.frameCount < 1 || action.frameCount > 512 || !Number.isInteger(action.fps) || action.fps < 4 || action.fps > 30 || typeof action.loop !== "boolean") throw new Error("无效的动作");
+      actions.add(action.id);
+    }
+    if (!character.actions.some((item) => item.id === "idle" && item.loop)) throw new Error("角色缺少待机动作");
+  }
+  return value;
+}
+
+/** Expand frame archives off the UI thread and reject oversized entries first. */
+function expand(bytes: Uint8Array): Promise<Record<string, Uint8Array>> {
+  return new Promise((resolve, reject) => {
+    let size = 0, count = 0;
+    unzip(bytes, { filter: (entry) => {
+      size += entry.originalSize;
+      return /^frame_\d{4}\.png$/.test(entry.name) && ++count <= 512 && entry.originalSize <= 20 * 1024 * 1024 && size <= 512 * 1024 * 1024;
+    } }, (error, files) => error ? reject(error) : resolve(files));
+  });
+}
+
+/** Fetch immutable archives only from the configured API origin. */
+async function fetchPack(action: RemoteAction): Promise<ArrayBuffer> {
+  const cached = await read<ArrayBuffer>("packs", action.sha256);
+  if (cached) return cached;
+  const url = new URL(action.url, apiBaseUrl());
+  const response = await fetch(url, { signal: AbortSignal.timeout(120_000) });
+  if (!response.ok || Number(response.headers.get("content-length")) > 270 * 1024 * 1024) throw new Error("资源下载失败或超出大小限制");
+  const bytes = await response.arrayBuffer();
+  if (bytes.byteLength > 270 * 1024 * 1024) throw new Error("资源包过大");
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  if (hash !== action.sha256) throw new Error("资源完整性校验失败");
+  await write("packs", action.sha256, bytes);
+  return bytes;
+}
+
+/** Load a full catalog before replacing working resources, retaining the old catalog on failure. */
+async function activate(catalog: Catalog, online: boolean) {
+  validate(catalog);
+  if (catalog.revision === contentRevision.value) return;
+  const urls: string[] = [];
+  try {
+    const characters: { id: string; name: string; actions: AnimationConfig[] }[] = [];
+    for (const character of catalog.characters) {
+      const actions: AnimationConfig[] = [];
+      for (const action of character.actions) {
+        const bytes = online ? await fetchPack(action) : await read<ArrayBuffer>("packs", action.sha256);
+        if (!bytes) throw new Error("本地资源不完整");
+        const files = await expand(new Uint8Array(bytes));
+        const names = Object.keys(files).sort();
+        if (names.length !== action.frameCount) throw new Error("资源帧数不一致");
+        const frames = names.map((name) => {
+          const url = URL.createObjectURL(new Blob([files[name] as BlobPart], { type: "image/png" }));
+          urls.push(url);
+          return url;
+        });
+        // Decode every frame before committing so broken artwork cannot replace working content.
+        for (const frame of frames) {
+          const image = new Image();
+          image.src = frame;
+          await image.decode();
+          if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth > 2048 || image.naturalHeight > 2048) throw new Error("图片尺寸不正确");
+        }
+        actions.push({ actionId: action.id, label: action.name, fps: action.fps, loop: action.loop, durationMs: 0, frames });
+      }
+      characters.push({ id: character.id, name: character.name, actions });
+    }
+    if (online) await write("settings", "catalog", catalog);
+    const previous = activeUrls.splice(0, activeUrls.length, ...urls);
+    applyCharacterCatalog(catalog.revision, characters);
+    previous.forEach((url) => URL.revokeObjectURL(url));
+  } catch (error) {
+    urls.forEach((url) => URL.revokeObjectURL(url));
+    throw error;
+  }
+}
+
+/** Restore offline resources immediately; synchronization failures leave them available. */
+export async function restoreContent(): Promise<void> {
+  try {
+    const catalog = await read<Catalog>("settings", "catalog");
+    if (catalog) await activate(catalog, false);
+  } catch { /* Bundled artwork remains the final offline fallback. */ }
+}
+
+/** Deduplicate checks in each window and fetch new artwork only for changed revisions. */
+export function syncContent(): Promise<void> {
+  return pending ??= (async () => {
+    const response = await fetch(`${apiBaseUrl()}/content/catalog`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+    if (!response.ok) throw new Error("无法获取角色目录");
+    const json = await response.json();
+    await activate(validate(json.data), true);
+  })().finally(() => { pending = undefined; });
+}
