@@ -67,7 +67,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQwNzhDRjM4RkFCNDIzRTQKUldUa0k3VDZPTTk0MExLRXl0dmhIYVBjME5LRjNDbjduaGt0M2VMdklJUnRUYm5vaGhTcVVSRUoK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDcxOEFFOEU3RUIwMjFGMEUKUldRT0h3THI1K2lLY1NJb241RlcyZWRjdlp3L0UwcGRqUHp6OFgrSFV0WERuSm1idkhudmRVdnkK",
       "endpoints": [
         "https://twogether.dacongya.cn/api/v1/content/update"
       ],

@@ -2,16 +2,18 @@
 
 本流程用于这一次彻底重新开始：清空当前项目的 Docker 数据库和管理数据，生成新的服务器账号与配置，发布使用新签名密钥的 `0.0.1`。旧客户端需要手动卸载并安装新版。
 
+服务器由你自行部署，无需提供 SSH 地址或账号。先在本机生成下方安装包与服务器 ZIP，再自行上传并在宝塔终端执行部署命令。
+
 仅首次重新部署执行清空命令。以后更新使用 [服务器日常更新流程](SERVER_UPDATE.md)，不要再次清空数据。
 
 ## 1. Windows 打包 0.0.1
 
-已完成的配置：桌面版本为 `0.0.1`；新私钥位于 `apps/desktop/.tauri-updater.key`，密码为空；桌面和服务器公钥已同步。私钥不放到服务器，不随 ZIP 打包；请单独妥善保存，Mac 打包也必须使用这一把新私钥。
+已完成的配置（2026-11-13）：桌面版本为 `0.0.1`；新私钥位于 `apps/desktop/.tauri-updater.key`，密码为空；桌面和服务器公钥已同步。私钥不放到服务器，不随 ZIP 打包；请单独妥善保存，Mac 打包和 GitHub Actions 签名 Secret 也必须使用这一把新私钥。后续打包沿用该密钥，不要重新生成。
 
 在本机项目根目录打开 PowerShell，执行：
 
 ```powershell
-cd 'F:\徐道聪的个人文件\gitee\twoGether'
+cd 'D:\A徐道聪个人空间\自己的项目\gitee\twoGether'
 Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue
 Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
 .\build-desktop.cmd --current-version
@@ -22,7 +24,7 @@ Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
 本次的两个上传文件：
 
 ```text
-F:\徐道聪的个人文件\gitee\twoGether-releases\desktop\0.0.1\windows-x64\
+D:\A徐道聪个人空间\自己的项目\gitee\twoGether-releases\desktop\0.0.1\windows-x64\
   TwoGether_0.0.1_x64-setup.exe
   TwoGether_0.0.1_x64-setup.exe.sig
 ```
