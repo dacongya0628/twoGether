@@ -1,13 +1,8 @@
-# Tauri + Vue + TypeScript
-
-This template should help get you started developing with Vue 3 and TypeScript in Vite. The template uses Vue 3 `<script setup>` SFCs, check out the [script setup docs](https://v3.vuejs.org/api/sfc-script-setup.html#sfc-script-setup) to learn more.
-
-## Recommended IDE Setup
-
-- [VS Code](https://code.visualstudio.com/) + [Vue - Official](https://marketplace.visualstudio.com/items?itemName=Vue.volar) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
 # 桌面端更新发布
 
 更新清单固定为 `https://twogether.dacongya.cn/downloads/latest.json`，对应服务器站点根目录 `apps/say/downloads/latest.json`。首次启用更新器的安装包需要用户手动安装；之后才能从应用内更新。
+
+日常发布可在管理端上传签名安装包、填写更新备注并发布，网页下载区随发布结果同步。以下为手动维护更新清单的步骤。
 
 1. 妥善备份本机 `apps/desktop/.tauri-updater.key`。私钥不能提交、上传到网站或随安装包分发；丢失后旧客户端将无法验证新更新。
 2. 发布新版本时同步修改 `apps/desktop/src-tauri/tauri.conf.json` 与 `apps/desktop/package.json` 的版本号，并使用同一私钥构建：
@@ -32,13 +27,13 @@ This template should help get you started developing with Vue 3 and TypeScript i
    }
    ```
 
-5. 确认安装包和清单可通过 HTTPS 访问，再用上一版已安装的客户端测试更新。下载页的版本号和链接需另行同步；尚未发布 macOS 更新包时不要添加 `darwin-*` 项。
+5. 确认安装包和清单可通过 HTTPS 访问，再用上一版已安装的客户端测试更新；尚未发布 macOS 更新包时不要添加 `darwin-*` 项。
 
 控制面板可选择“确认后安装”或“自动安装”，应用启动时检查一次，也可手动检查。自动安装会下载、显示安装进度并重启应用。
 
 ## 角色素材
 
-每个角色一个目录，目录内按动作分类；男生支持待机、挥手、比心，女生支持待机、挥手：
+以下原始素材保留供部署初始化和测试使用，不再作为桌面端内置动画打包；每个角色一个目录，目录内按动作分类：
 
 - 男生：`src/assets/characters/male/idle/frame_0001.png`
 - 男生挥手：`src/assets/characters/male/wave/frame_0001.png`
@@ -46,9 +41,9 @@ This template should help get you started developing with Vue 3 and TypeScript i
 - 女生：`src/assets/characters/female/idle/frame_0001.png`
 - 女生挥手：`src/assets/characters/female/wave/frame_0001.png`
 
-PNG 序列帧按文件名中的数字排序。女生选项可选择并保存，尚无女生素材时暂用男生待机帧；将女生待机帧放入对应目录并重新构建后，选择女生即显示女生素材。
+后续角色与动作在管理端上传、发布。动作 ZIP 和预览图保存在服务端 `apps/say/downloads/content/`；桌面端同步后缓存到 IndexedDB，离线时使用上次完整缓存，无角色时显示空状态。新增或替换动作无需重新编译客户端。
 
-默认播放帧率为 24 FPS；升级保留已保存的帧率，可在控制面板调整。程序自动读取角色所有动作的非透明边界，共用固定比例和脚底基线，标准显示高度为 274 像素；超宽素材等比缩小至 280 像素宽。替换不同分辨率或透明留白的 PNG 后重新构建，无需修改尺寸代码。同一动作的序列帧应保持一致的画布和人物位置，保留原动画的自然移动。
+默认播放帧率为 24 FPS；升级保留已保存的帧率，可在控制面板调整。程序自动读取角色所有动作的非透明边界，共用固定比例和脚底基线，标准显示高度为 274 像素；超宽素材等比缩小至 280 像素宽。替换不同分辨率或透明留白的 PNG 后在管理端重新上传并发布，无需修改尺寸代码。同一动作的序列帧应保持一致的画布和人物位置，保留原动画的自然移动。
 
 ## 提醒重复
 

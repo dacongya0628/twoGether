@@ -1,33 +1,5 @@
 import { shallowRef } from "vue";
 
-/** Sort and unwrap eager glob imports into frame URLs. */
-function toSortedFrames(modules: Record<string, string>): string[] {
-  return Object.keys(modules)
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-    .map((key) => modules[key]);
-}
-
-const IDLE_FRAMES = toSortedFrames(
-  import.meta.glob("../assets/characters/male/idle/*.png", {
-    eager: true,
-    import: "default",
-  }) as Record<string, string>,
-);
-
-const WAVE_FRAMES = toSortedFrames(
-  import.meta.glob("../assets/characters/male/wave/*.png", {
-    eager: true,
-    import: "default",
-  }) as Record<string, string>,
-);
-
-const HEART_FRAMES = toSortedFrames(
-  import.meta.glob("../assets/characters/male/heart/*.png", {
-    eager: true,
-    import: "default",
-  }) as Record<string, string>,
-);
-
 /** Default playback rate; saved user settings take precedence. */
 export const CHARACTER_FPS = 24;
 
@@ -60,33 +32,6 @@ export interface AnimationConfig {
   loop: boolean;
 }
 
-export const ACTIONS: AnimationConfig[] = [
-  {
-    actionId: "idle",
-    label: "待机",
-    frames: IDLE_FRAMES,
-    fps: CHARACTER_FPS,
-    durationMs: 0,
-    loop: true,
-  },
-  {
-    actionId: "wave",
-    label: "挥手",
-    frames: WAVE_FRAMES,
-    fps: CHARACTER_FPS,
-    durationMs: 0,
-    loop: false,
-  },
-  {
-    actionId: "heart",
-    label: "比心",
-    frames: HEART_FRAMES,
-    fps: CHARACTER_FPS,
-    durationMs: 0,
-    loop: false,
-  },
-];
-
 /** Expose published actions, including an empty list after all characters are removed. */
 export function getActions(characterId: CharacterId): AnimationConfig[] {
   const character = remoteCharacters.value?.find((item) => item.id === characterId) ?? remoteCharacters.value?.[0];
@@ -102,7 +47,9 @@ export function getDefaultAction(characterId: CharacterId): ActionId {
 /** Fall back to the selected character's default when an unsupported action arrives. */
 export function getAction(actionId: ActionId, characterId: CharacterId = "male"): AnimationConfig {
   const actions = getActions(characterId);
-  return actions.find((item) => item.actionId === actionId) ?? actions.find((item) => item.actionId === getDefaultAction(characterId)) ?? actions[0] ?? { ...ACTIONS[0], frames: [] };
+  return actions.find((item) => item.actionId === actionId) ?? actions.find((item) => item.actionId === getDefaultAction(characterId)) ?? actions[0] ?? {
+    actionId: "idle", label: "待机", frames: [], fps: CHARACTER_FPS, durationMs: 0, loop: true,
+  };
 }
 
 /** Measure all actions once in coordinates relative to image height, independent of PNG resolution. */

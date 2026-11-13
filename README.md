@@ -24,7 +24,7 @@ pnpm docker:up
 pnpm dev:desktop
 ```
 
-首次启动桌宠前先执行 `pnpm install`，并安装 Rust、Visual Studio C++ Build Tools 和 WebView2。
+首次启动桌宠前先执行 `pnpm install` 和 `pnpm --filter @twogether/shared build`，并安装 Rust、Visual Studio C++ Build Tools 和 WebView2。
 
 网页：`http://127.0.0.1:5926/`；管理端：`http://127.0.0.1:5926/admin/`；健康检查：`http://127.0.0.1:9424/api/v1/health`。
 开发环境初始管理员为 `admin` / `TwoGether-local-2026`；首次登录使用 `.env` 中的 `ADMIN_USERNAME`、`ADMIN_PASSWORD`（未配置时使用开发默认值）。登录后可在“账号设置”直接修改账号和密码，需验证当前密码，保存后重新登录。保存的账号优先于环境变量，保存在管理数据卷，重启和更新部署后继续生效。
@@ -82,7 +82,7 @@ pnpm docker:up
 健康检查：
 
 ```bash
-curl http://127.0.0.1:3000/api/v1/health
+curl http://127.0.0.1:9424/api/v1/health
 ```
 
 常用命令：
@@ -103,29 +103,29 @@ pnpm docker:down
 
 ```bash
 # 1) 注册用户 A
-curl -s -X POST http://127.0.0.1:3000/api/v1/auth/register ^
+curl -s -X POST http://127.0.0.1:9424/api/v1/auth/register ^
   -H "Content-Type: application/json" ^
   -d "{\"username\":\"alice\",\"password\":\"secret12\",\"nickname\":\"Alice\"}"
 
 # 2) 注册用户 B（同样方式，username=bob）
 # 3) 用返回的 accessToken 创建角色
-curl -s -X POST http://127.0.0.1:3000/api/v1/characters ^
+curl -s -X POST http://127.0.0.1:9424/api/v1/characters ^
   -H "Authorization: Bearer <ACCESS_TOKEN>" ^
   -H "Content-Type: application/json" ^
   -d "{\"appearance\":{\"gender\":\"female\",\"hairstyleId\":\"h1\",\"hairColorId\":\"c1\",\"outfitId\":\"o1\",\"resourceVersion\":\"v1\"}}"
 
 # 4) A 生成邀请码
-curl -s -X POST http://127.0.0.1:3000/api/v1/bindings/invitations ^
+curl -s -X POST http://127.0.0.1:9424/api/v1/bindings/invitations ^
   -H "Authorization: Bearer <A_ACCESS_TOKEN>"
 
 # 5) B 接受邀请码
-curl -s -X POST http://127.0.0.1:3000/api/v1/bindings/accept ^
+curl -s -X POST http://127.0.0.1:9424/api/v1/bindings/accept ^
   -H "Authorization: Bearer <B_ACCESS_TOKEN>" ^
   -H "Content-Type: application/json" ^
   -d "{\"code\":\"<INVITE_CODE>\"}"
 
 # 6) 双方查询搭档角色
-curl -s http://127.0.0.1:3000/api/v1/characters/partner ^
+curl -s http://127.0.0.1:9424/api/v1/characters/partner ^
   -H "Authorization: Bearer <ACCESS_TOKEN>"
 ```
 
@@ -1156,7 +1156,7 @@ README.md
 
 ```dotenv
 NODE_ENV=development
-PORT=3000
+PORT=9424
 
 DATABASE_URL=
 
@@ -1435,16 +1435,6 @@ README 必须明确给出：
 10. 不得把占位动画、假数据或未完成接口描述为已完成。
 11. 每阶段交付时列出完成内容、修改文件、运行命令、测试结果和已知问题。
 12. 未经确认，不擅自扩大当前阶段范围。
-
-### 当前启动任务
-
-**只执行阶段一：Windows 单机桌面原型。**
-
-先完成透明悬浮窗口、角色显示、基础动画、拖动、鼠标穿透、控制面板和位置记忆。
-
-同时建立项目的 Docker 化基础规划，但不要为了“所有东西都进 Docker”而将 Tauri 桌面窗口强行容器化。
-
-阶段一验收通过后，再进入 Docker 基础设施与服务端骨架阶段。
 
 ---
 

@@ -35,7 +35,7 @@ $archivePath = Join-Path $releaseDir "TwoGether_${version}_baota_$(Get-Date -For
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [System.IO.Compression.ZipFile]::Open($archivePath, [System.IO.Compression.ZipArchiveMode]::Create)
-$excludedDirs = @('node_modules', '.git', 'target', 'gen', 'releases', 'admin-data', '.pnpm-store', '.cache', '.turbo', '.idea', '.vscode', 'logs', 'coverage', 'tmp', 'temp', 'WixTools')
+$excludedDirs = @('node_modules', '.git', 'dist', 'dist-ssr', 'target', 'gen', 'releases', 'admin-data', '.pnpm-store', '.cache', '.turbo', '.idea', '.vscode', 'logs', 'coverage', 'tmp', 'temp', 'WixTools')
 $script:entryCount = 0
 
 # Walk only useful project files; never descend into dependencies or build caches.

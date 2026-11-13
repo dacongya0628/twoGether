@@ -7,9 +7,6 @@ import { UsersModule } from "./users/users.module";
 import { CharactersModule } from "./characters/characters.module";
 import { BindingsModule } from "./bindings/bindings.module";
 import { MessagesModule } from "./messages/messages.module";
-import { InteractionsModule } from "./interactions/interactions.module";
-import { UploadsModule } from "./uploads/uploads.module";
-import { WebsocketModule } from "./websocket/websocket.module";
 import { StatisticsModule } from "./statistics/statistics.module";
 import { FeedbackController } from "./feedback/feedback.controller";
 import { AdminModule } from "./admin/admin.module";
@@ -27,9 +24,6 @@ import { AdminModule } from "./admin/admin.module";
     CharactersModule,
     BindingsModule,
     MessagesModule,
-    InteractionsModule,
-    UploadsModule,
-    WebsocketModule,
     StatisticsModule,
     AdminModule,
   ],

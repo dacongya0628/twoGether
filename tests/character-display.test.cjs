@@ -27,10 +27,10 @@ function fixture(saved) {
     if (name === 'character/vue') return createRequire(path.join(desktop, 'package.json'))('vue');
     if (name === '@tauri-apps/plugin-store') return { LazyStore };
     if (modules.has(name)) return modules.get(name);
-    const source = fs.readFileSync(path.join(desktop, 'src', name + '.ts'), 'utf8').replaceAll('import.meta.glob', 'glob');
+    const source = fs.readFileSync(path.join(desktop, 'src', name + '.ts'), 'utf8');
     const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
     const exports = {};
-    vm.runInNewContext(code, { exports, require: value => load(path.posix.normalize(path.posix.join(path.posix.dirname(name), value))), document, glob: () => ({}), structuredClone });
+    vm.runInNewContext(code, { exports, require: value => load(path.posix.normalize(path.posix.join(path.posix.dirname(name), value))), document, structuredClone });
     modules.set(name, exports);
     return exports;
   }
