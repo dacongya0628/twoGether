@@ -102,6 +102,11 @@ test("administrator publication, dynamic capabilities and installer signatures",
     assert.equal(restored.catalog().characters[0].id, "panda");
     assert.equal(restored.downloadInfo().instructions, "测试安装说明");
     await call("admin/characters/panda/actions/idle", "DELETE");
+    const fallbackPublication = await call("admin/publish", "POST");
+    assert.equal(fallbackPublication.status, 201);
+    assert.equal(fallbackPublication.data.characters[0].defaultActionId, "dance");
+    assert.equal(fallbackPublication.data.characters[0].actions[0].loop, true);
+    await call("admin/characters/panda/actions/dance", "DELETE");
     assert.equal((await call("admin/publish", "POST")).status, 400);
     assert(restored.catalog().characters[0].actions.some((action) => action.id === "idle"));
     // One universal Mac release exposes one DMG and the same signed update to both architectures.
