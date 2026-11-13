@@ -13,7 +13,7 @@ interface RemoteAction {
 }
 interface Catalog {
   revision: string;
-  characters: { id: string; name: string; actions: RemoteAction[] }[];
+  characters: { id: string; name: string; defaultActionId?: string; actions: RemoteAction[] }[];
 }
 
 const ID = /^[a-z][a-z0-9_-]{0,39}$/;
@@ -57,7 +57,7 @@ async function write(store: string, key: string, value: unknown): Promise<void> 
 
 /** Constrain remotely supplied identifiers, archive URLs and resource counts. */
 function validate(value: Catalog): Catalog {
-  if (!value || typeof value.revision !== "string" || !Array.isArray(value.characters) || !value.characters.length || value.characters.length > 40) throw new Error("无效的角色目录");
+  if (!value || typeof value.revision !== "string" || !Array.isArray(value.characters) || value.characters.length > 40) throw new Error("无效的角色目录");
   const ids = new Set<string>();
   for (const character of value.characters) {
     if (!ID.test(character.id) || ids.has(character.id) || typeof character.name !== "string" || !Array.isArray(character.actions) || !character.actions.length || character.actions.length > 30) throw new Error("无效的角色");
@@ -67,7 +67,8 @@ function validate(value: Catalog): Catalog {
       if (!ID.test(action.id) || actions.has(action.id) || typeof action.name !== "string" || !/^[a-f0-9]{64}$/.test(action.sha256) || action.url !== `/downloads/content/${action.sha256}.zip` || !Number.isInteger(action.frameCount) || action.frameCount < 1 || action.frameCount > 512 || !Number.isInteger(action.fps) || action.fps < 4 || action.fps > 30 || typeof action.loop !== "boolean") throw new Error("无效的动作");
       actions.add(action.id);
     }
-    if (!character.actions.some((item) => item.id === "idle" && item.loop)) throw new Error("角色缺少待机动作");
+    if (character.defaultActionId !== undefined && !ID.test(character.defaultActionId)) throw new Error("无效的默认动作");
+    if (!character.actions.some((item) => item.id === (character.defaultActionId ?? "idle") && item.loop)) throw new Error("角色缺少循环播放的默认动作");
   }
   return value;
 }
@@ -83,11 +84,11 @@ function expand(bytes: Uint8Array): Promise<Record<string, Uint8Array>> {
   });
 }
 
-/** Fetch immutable archives only from the configured API origin. */
+/** Fetch immutable archives from the configured public website serving downloads. */
 async function fetchPack(action: RemoteAction): Promise<ArrayBuffer> {
   const cached = await read<ArrayBuffer>("packs", action.sha256);
   if (cached) return cached;
-  const url = new URL(action.url, apiBaseUrl());
+  const url = new URL(action.url, import.meta.env.VITE_SAY_PAGE_URL ?? apiBaseUrl());
   const response = await fetch(url, { signal: AbortSignal.timeout(120_000) });
   if (!response.ok || Number(response.headers.get("content-length")) > 270 * 1024 * 1024) throw new Error("资源下载失败或超出大小限制");
   const bytes = await response.arrayBuffer();
@@ -105,7 +106,7 @@ async function activate(catalog: Catalog, online: boolean) {
   if (catalog.revision === contentRevision.value) return;
   const urls: string[] = [];
   try {
-    const characters: { id: string; name: string; actions: AnimationConfig[] }[] = [];
+    const characters: { id: string; name: string; defaultActionId?: string; actions: AnimationConfig[] }[] = [];
     for (const character of catalog.characters) {
       const actions: AnimationConfig[] = [];
       for (const action of character.actions) {
@@ -128,7 +129,7 @@ async function activate(catalog: Catalog, online: boolean) {
         }
         actions.push({ actionId: action.id, label: action.name, fps: action.fps, loop: action.loop, durationMs: 0, frames });
       }
-      characters.push({ id: character.id, name: character.name, actions });
+      characters.push({ id: character.id, name: character.name, defaultActionId: character.defaultActionId ?? "idle", actions });
     }
     if (online) await write("settings", "catalog", catalog);
     const previous = activeUrls.splice(0, activeUrls.length, ...urls);
@@ -145,7 +146,7 @@ export async function restoreContent(): Promise<void> {
   try {
     const catalog = await read<Catalog>("settings", "catalog");
     if (catalog) await activate(catalog, false);
-  } catch { /* Bundled artwork remains the final offline fallback. */ }
+  } catch { /* Leave the character list empty when no complete published cache is available. */ }
 }
 
 /** Deduplicate checks in each window and fetch new artwork only for changed revisions. */

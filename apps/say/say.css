@@ -1,0 +1,99 @@
+:root {
+  --ink: #413e49;
+  --muted: #85818c;
+  --accent: #b94c6d;
+  --line: #eee7ed;
+  --danger: #b74962;
+  --ok: #468564;
+  font-family: "Nunito", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  background: #fcfafc;
+  font-size: 14px;
+  letter-spacing: 0;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; padding: 0 36px; }
+button, input, textarea { font: inherit; color: inherit; }
+button, a { -webkit-tap-highlight-color: transparent; }
+.shell { width: min(100%, 1120px); margin: 0 auto; }
+.brand { display: flex; align-items: center; gap: 13px; min-height: 116px; border-bottom: 1px solid var(--line); }
+.logo { width: 55px; height: 70px; object-fit: contain; }
+.brand-text strong { font-size: 24px; font-weight: 800; }
+.brand-text p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+.presence { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+.presence-dot { width: 7px; height: 7px; border-radius: 50%; background: #a4a0aa; }
+.presence.online { color: var(--ok); }
+.presence.online .presence-dot { background: var(--ok); }
+.page-layout { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); column-gap: 64px; padding-top: 40px; align-items: start; }
+.message-area { min-width: 0; }
+.eyebrow { color: var(--accent); font-size: 12px; margin: 0 0 12px; }
+h1 { font-family: "ZCOOL KuaiLe", "Microsoft YaHei", sans-serif; font-size: 30px; font-weight: 400; margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.lead { margin: 8px 0 0; color: var(--muted); line-height: 1.7; }
+.section { margin-top: 30px; }
+.section-title { font-size: 16px; margin: 0 0 10px; font-weight: 800; }
+.hint { color: var(--muted); font-size: 12px; line-height: 1.7; margin: 0 0 14px; }
+.field-label { display: block; color: #79727e; margin-bottom: 8px; font-size: 12px; }
+textarea { display: block; width: 100%; min-height: 126px; resize: vertical; border: 1px solid #e4dbe3; border-radius: 8px; background: #fff; outline: none; padding: 15px; line-height: 1.8; }
+textarea::placeholder { color: #aba1ac; }
+textarea:focus { border-color: #cb89a0; box-shadow: 0 0 0 3px #f8eaf0; }
+textarea:disabled { background: #f4f1f5; cursor: not-allowed; }
+.btn { border: 1px solid transparent; border-radius: 6px; min-height: 42px; padding: 10px 21px; font-weight: 700; cursor: pointer; transition: background .15s; }
+.btn:disabled, .download-btn:disabled { opacity: .55; cursor: not-allowed; }
+.btn-primary { margin-top: 13px; color: #fff; background: #bb6887; min-width: 144px; }
+.btn-primary:hover:not(:disabled) { background: #a95675; }
+.btn-secondary { margin-top: 13px; color: #786373; border-color: #e3dbe2; background: #fff; }
+.btn-secondary:hover:not(:disabled) { background: #fff2f6; }
+.action-row { display: flex; gap: 9px; flex-wrap: wrap; }
+.btn-action { color: #487797; background: #edf5fc; border-color: #d8e7f3; min-width: 80px; }
+.btn-action:hover:not(:disabled) { background: #dfedf8; }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.status { min-height: 20px; font-size: 12px; line-height: 1.7; margin: 17px 0 0; color: var(--muted); overflow-wrap: anywhere; }
+.status.ok { color: var(--ok); }
+.status.err { color: var(--danger); }
+.download-card { min-width: 0; padding: 26px; background: #fff3f6; border-top: 3px solid #d6a1b6; }
+.download-head { display: flex; align-items: flex-start; gap: 12px; justify-content: space-between; }
+.download-head h2, .donate-head h2 { margin: 0; font-size: 18px; }
+.download-head p, .donate-head p { color: var(--muted); font-size: 12px; line-height: 1.8; margin: 8px 0 0; }
+.version-pill { font-size: 11px; color: var(--accent); background: #f6e1ea; padding: 4px 7px; border-radius: 4px; flex-shrink: 0; }
+.download-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 22px; }
+.download-btn { display: flex; flex-direction: column; gap: 4px; width: 100%; min-width: 0; border: 1px solid #e9dbe4; border-radius: 6px; background: #fff; padding: 13px 16px; text-align: left; text-decoration: none; color: var(--ink); overflow-wrap: anywhere; }
+a.download-btn:hover { border-color: #c7869f; background: #fffbfd; }
+.download-btn strong { font-size: 14px; }
+.download-btn span { color: var(--muted); font-size: 11px; }
+.download-stats { display: flex; flex-wrap: wrap; gap: 5px 20px; font-size: 11px; color: #96838f; margin: 17px 0 0; }
+.download-copy { border-top: 1px solid #ecdde5; padding-top: 17px; margin-top: 20px; font-size: 12px; line-height: 1.8; overflow-wrap: anywhere; }
+.download-copy h3 { font-size: 12px; margin: 0 0 7px; }
+.download-copy p { margin: 0; white-space: pre-wrap; color: #8b7785; }
+.feedback-area { grid-column: 1; grid-row: 2; border-top: 1px solid var(--line); padding-top: 26px; margin-top: 34px; }
+#feedback-text { min-height: 100px; }
+.donate-card { grid-column: 2; grid-row: 2; border-top: 1px solid var(--line); margin-top: 34px; padding-top: 26px; min-width: 0; }
+.donate-head h2 { font-size: 16px; }
+.donate-grid { display: flex; gap: 28px; margin-top: 18px; }
+.donate-item { margin: 0; flex: 0 1 116px; min-width: 0; text-align: center; }
+.donate-qr { background: #fff; padding: 6px; border: 1px solid var(--line); border-radius: 6px; }
+.donate-qr img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; }
+.donate-item figcaption { margin-top: 8px; font-size: 11px; color: var(--muted); }
+.foot { border-top: 1px solid var(--line); padding: 22px 0; margin: 30px 0 0; font-size: 11px; text-align: center; color: #a294a0; }
+@media (max-width: 960px) {
+  body { padding: 0 26px; }
+  .page-layout { column-gap: 30px; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
+  .download-card { padding: 20px; }
+  .download-head { flex-wrap: wrap; }
+}
+@media (max-width: 700px) {
+  body { padding: 0 20px; }
+  .brand { min-height: 94px; }
+  .logo { width: 42px; height: 56px; }
+  .brand-text strong { font-size: 21px; }
+  .page-layout { grid-template-columns: minmax(0, 1fr); padding-top: 28px; }
+  h1 { font-size: 26px; }
+  .download-card { margin-top: 28px; }
+  .download-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .feedback-area, .donate-card { grid-column: auto; grid-row: auto; margin-top: 28px; }
+  .feedback-area { order: 2; }
+  .donate-card { order: 3; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn { transition: none; }
+}

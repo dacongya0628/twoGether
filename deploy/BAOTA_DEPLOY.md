@@ -18,7 +18,7 @@ bash deploy/update.sh
 2. 宝塔网站运行目录继续使用 `/apps/say`。在 Nginx 当前 `server { ... }` 中添加上传大小设置；在现有 `/api/` 段补充上传超时，保存并重载：
 
 ```nginx
-client_max_body_size 520m;
+client_max_body_size 1040m;
 client_body_timeout 600s;
 
 # 放在已有 location /api/ { ... } 内
@@ -26,14 +26,15 @@ proxy_send_timeout 600s;
 ```
 
 已有 `/downloads/` alias 必须指向 `/www/wwwroot/twogether.dacongya.cn/apps/say/downloads/`；`latest.json` 继续配置 `Cache-Control no-store`。不要改回项目根目录的 downloads。
+角色资源同步需要在下方 `/downloads/` 段添加跨域响应头 `add_header Access-Control-Allow-Origin "*" always;`，保存并重载 Nginx。
 
-3. 更新脚本首次自动生成管理员账号配置，不覆盖已有值。用宝塔文件管理打开项目根 `.env`，查看 `ADMIN_USERNAME`、`ADMIN_PASSWORD`，登录管理端；`ADMIN_JWT_SECRET` 不需要输入。修改账号或密码后重新执行 `bash deploy/update.sh`。
+3. 更新脚本首次自动生成管理员账号配置，不覆盖已有值。首次用宝塔文件管理打开项目根 `.env`，查看 `ADMIN_USERNAME`、`ADMIN_PASSWORD`，登录管理端；`ADMIN_JWT_SECRET` 不需要输入。之后可在“账号设置”直接修改账号和密码，验证当前密码后保存并重新登录，无需重新部署。保存的账号优先于 `.env`，保存在 Docker 管理数据卷的 `account.json` 中（仅保存密码摘要），重启和后续更新继续生效。
 
 4. 当前男生、女生及5个动作已作为初始资源导入。角色标识和动作标识仅用小写字母、数字、下划线、短横线，首位为字母；每个启用角色必须有启用且循环播放的 `idle` 动作。新增角色、编辑动作后点击“发布角色资源”。桌面端启动和每10分钟同步，控制面板也有手动同步按钮。
 
 5. 动作上传为 PNG 帧序列 ZIP，文件名按数字顺序播放；最多512帧，ZIP ≤ 256MB，解压后 ≤ 512MB，单帧 ≤ 20MB、宽高 ≤ 2048px，同一动作各帧尺寸一致。管理端可预览、改名、改帧率、改循环、停用或删除。发布前的编辑不会改变在线客户端；下载失败保留原资源，离线使用本地缓存。
 
-6. “安装包与更新”上传本机已签名的安装包、对应 `.sig` 文件、版本号、更新标题和备注，先保存，再“发布更新”。Windows 上传 `.exe`，macOS 上传 `.app.tar.gz` 更新包（Apple Silicon / Intel 分开发布），Linux 上传 `.AppImage.tar.gz`。同版本分平台发布会合并更新清单，其他版本会创建新的清单。服务器校验签名，不接受签名不匹配的文件；不要上传 `.tauri-updater.key` 私钥。更新标题和备注同步到网页和桌面更新确认框，保留自动安装和确认后安装两种模式。
+6. “安装包与更新”上传本机已签名的安装包、对应 `.sig` 文件、版本号、更新标题和备注，先保存，再“发布更新”。Windows 上传 `.exe`；macOS 选择“通用版”，上传同次通用构建的 `.dmg`、`.app.tar.gz` 和更新包对应的 `.sig`；Linux 上传 `.AppImage.tar.gz`。每个文件最多512MB，Nginx 请求上限为1040MB。网页 Mac 下载只显示一个通用版 DMG，更新清单自动覆盖 Intel 和苹果 M 系列芯片。同版本分平台发布会合并更新清单，其他版本会创建新的清单。服务器校验更新包签名，不接受签名不匹配的文件；不要上传 `.tauri-updater.key` 私钥。更新标题和备注同步到网页和桌面更新确认框，保留自动安装和确认后安装两种模式。
 
 7. “安装说明”保存后立即出现在公开下载区域，不需要重新发程序版本。网页留言从在线桌面端能力中显示对应角色动作。
 
@@ -50,13 +51,15 @@ curl -I https://twogether.dacongya.cn/admin/
 
 本机重新生成部署包：先 `pnpm install`、`node deploy/prepare-content.cjs`，再使用原有本机私钥执行 `pnpm --filter @twogether/desktop tauri build --bundles nsis`，最后 `powershell -ExecutionPolicy Bypass -File deploy/package-release.ps1`。
 
+部署 ZIP 和 SHA256 校验文件输出到项目同级的 `twoGether-releases` 文件夹，不放入项目目录。先按 README 的本地检查步骤验证，再执行上述打包命令。
+
 ---
 
 以下为原有部署配置说明，旧版文件名仅用于说明首次部署流程；本次使用上述 0.1.4 文件名。
 
 正式域名：`https://twogether.dacongya.cn`。
 网页端和桌面端 API：`https://twogether.dacongya.cn/api/v1`。
-桌面更新清单：`https://twogether.dacongya.cn/downloads/latest.json`。
+桌面版本检测：`https://twogether.dacongya.cn/api/v1/content/update`；无版本时返回204。旧版客户端仍可使用 `/downloads/latest.json`。新接口按 `PUBLIC_ORIGIN` 返回当前部署的安装包地址，本地开发使用 `http://127.0.0.1:5926`，正式部署使用线上 HTTPS 域名。
 
 0.1.3 默认播放帧率为 24 FPS，升级保留已保存的帧率；旧客户端若显示 12 FPS，可在控制面板调整为 24。男女角色自动读取全部动作的可见边界并统一显示比例，无需为新分辨率手填尺寸；女生已支持待机和挥手，网页按客户端能力显示动作。
 
@@ -120,6 +123,7 @@ location /api/ {
 
 location ^~ /downloads/ {
     alias /www/wwwroot/twogether.dacongya.cn/apps/say/downloads/;
+    add_header Access-Control-Allow-Origin "*" always;
 }
 
 location = /downloads/latest.json {

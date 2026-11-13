@@ -15,6 +15,7 @@ export interface ContentCharacter {
   name: string;
   gender: "male" | "female";
   enabled: boolean;
+  defaultActionId?: string;
   actions: ContentAction[];
 }
 
@@ -31,6 +32,7 @@ export interface Release {
   notes: string;
   url: string;
   signature: string;
+  installerUrl?: string;
   createdAt: string;
   publishedAt?: string;
 }
@@ -40,5 +42,5 @@ export interface AdminState {
   catalog: ContentCatalog;
   releases: Release[];
   instructions: string;
-  latest: { version: string; notes: string; title?: string; pub_date: string; platforms: Record<string, { url: string; signature: string }> } | null;
+  latest: { version: string; notes: string; title?: string; pub_date: string; platforms: Record<string, { url: string; signature: string }>; installers?: Record<string, { url: string }> } | null;
 }

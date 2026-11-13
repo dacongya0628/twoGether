@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import CharacterView from "../character/CharacterView.vue";
-import { CHARACTER_FPS, getActions, getCharacters, contentRevision, type ActionId, type CharacterId } from "../character/animations";
+import { CHARACTER_FPS, getActions, getCharacters, getDefaultAction, contentRevision, type ActionId, type CharacterId } from "../character/animations";
 import { restoreContent, syncContent } from "../character/content";
 import {
   getWindowPosition,
@@ -148,7 +148,7 @@ function formatBubbleText(text: string): string {
   return lines.join("\n");
 }
 
-/** Replay supported actions; the renderer returns to idle after its last frame. */
+/** Replay supported actions; the renderer returns to the default after its last frame. */
 function playAction(next: ActionId) {
   if (!availableActions.value.some((item) => item.actionId === next)) return;
   action.value = next;
@@ -243,7 +243,7 @@ async function reportInstallation() {
 function updateHitRegions() {
   const ratio = window.devicePixelRatio;
   const regions = Array.from(
-    document.querySelectorAll<HTMLElement>(".pet-stage .stage, .pet-stage .activity-panel, .pet-stage .bubble, .pet-stage .bubble-tail, .pet-stage .envelope, .pet-stage .badge, .pet-stage .orb"),
+    document.querySelectorAll<HTMLElement>(".pet-stage .stage, .pet-stage .activity-panel, .pet-stage .bubble, .pet-stage .bubble-tail, .pet-stage .envelope, .pet-stage .badge, .pet-stage .orb-layer"),
     (element) => {
       const rect = element.getBoundingClientRect();
       const x = Math.floor(rect.left * ratio);
@@ -262,6 +262,8 @@ function updateHitRegions() {
 /** Reconnect the inbox with the current character without changing its share code. */
 function connectInbox(code: string) {
   closeInbox?.();
+  closeInbox = undefined;
+  if (!availableActions.value.length) return;
   closeInbox = subscribeInbox(code, {
     onConnected: () => {
       void reportInstallation();
@@ -288,11 +290,12 @@ onMounted(async () => {
 
   const state = await loadPetState();
   characterId.value = state.characterId;
-  await restoreContent();
-  if (!getCharacters().some((item) => item.id === characterId.value)) {
+  await syncContent().catch(() => restoreContent());
+  if (getCharacters().length && !getCharacters().some((item) => item.id === characterId.value)) {
     characterId.value = getCharacters()[0].id;
     await savePetState({ characterId: characterId.value });
   }
+  playAction(getDefaultAction(characterId.value));
   scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
   fps.value = state.fps ?? CHARACTER_FPS;
   await setWindowPosition(state.x, state.y);
@@ -305,14 +308,13 @@ onMounted(async () => {
   connectInbox(inboxCode);
 
   unsubscribers.push(watch(contentRevision, () => {
-    if (!getCharacters().some((item) => item.id === characterId.value)) {
+    if (getCharacters().length && !getCharacters().some((item) => item.id === characterId.value)) {
       characterId.value = getCharacters()[0].id;
       void savePetState({ characterId: characterId.value });
     }
-    playAction("idle");
+    playAction(getDefaultAction(characterId.value));
     connectInbox(inboxCode);
   }));
-  void syncContent().catch(() => {});
   unsubscribers.push(await listen("twogether://content/sync", () => { void syncContent().catch(() => {}); }));
   contentTimer = window.setInterval(() => { void syncContent().catch(() => {}); }, 10 * 60_000);
 
@@ -323,7 +325,7 @@ onMounted(async () => {
   unsubscribers.push(
     await onCharacter((nextCharacter) => {
       characterId.value = nextCharacter;
-      playAction("idle");
+      playAction(getDefaultAction(characterId.value));
       connectInbox(inboxCode);
     }),
   );
@@ -383,7 +385,7 @@ onUnmounted(() => {
 
 <template>
   <div class="pet-root" @mousedown.self="menuOpen = false">
-    <div class="pet-stage" :style="{ transform: `translateX(-50%) scale(${scale})` }" @pointerleave="hideActivity">
+    <div v-show="availableActions.length > 0" class="pet-stage" :style="{ transform: `translateX(-50%) scale(${scale})` }" @pointerleave="hideActivity">
       <section v-if="activityVisible && !menuOpen && !bubbleText" class="activity-panel" aria-label="今日统计" @pointerenter="showActivity">
         <dl>
           <div><dt>今日陪伴时长</dt><dd>{{ companionTime }}</dd></div>
@@ -408,7 +410,7 @@ onUnmounted(() => {
         <span class="badge">{{ todayMailCount > 99 ? "99+" : todayMailCount }}</span>
       </button>
 
-      <div v-if="menuOpen" class="orb-layer">
+      <div v-if="menuOpen" class="orb-layer" @wheel.prevent="($event.currentTarget as HTMLElement).scrollLeft += $event.deltaY || $event.deltaX">
         <button
           v-for="item in availableActions"
           :key="item.actionId"
@@ -429,7 +431,7 @@ onUnmounted(() => {
         :fps="fps"
         :playback="playback"
         @resize="onCharacterResize"
-        @finished="playAction('idle')"
+        @finished="playAction(getDefaultAction(characterId))"
         @pointerenter="showActivity"
         @drag-start="onPetPointerDown"
         @open-panel="openPanelWindow"
@@ -559,7 +561,7 @@ onUnmounted(() => {
   justify-content: flex-start;
   gap: 12px;
   z-index: 5;
-  pointer-events: none;
+  pointer-events: auto;
 }
 
 .orb {

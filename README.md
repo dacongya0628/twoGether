@@ -4,6 +4,47 @@
 > 本文档用于指导开发人员或 AI 编程工具完成 TwoGether 第一版。项目不绑定 Codex、Cursor 或任何特定开发工具。  
 > 核心原则：**服务端及基础设施 Docker 化；桌面客户端在宿主机原生运行；Windows 优先，架构兼容 macOS。**
 
+### 本地检查（Docker Desktop）
+
+项目根目录保留 `.env`。首次运行可执行以下命令，已有配置不会被覆盖：
+
+```powershell
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+在 `.env` 中设置 `ADMIN_USERNAME`、`ADMIN_PASSWORD` 和 `ADMIN_JWT_SECRET`，再启动 Docker Desktop 并执行：
+
+```powershell
+pnpm docker:up
+```
+
+只检查网页和管理端，执行到这里即可。检查桌宠时，再打开一个项目终端执行：
+
+```powershell
+pnpm dev:desktop
+```
+
+首次启动桌宠前先执行 `pnpm install`，并安装 Rust、Visual Studio C++ Build Tools 和 WebView2。
+
+网页：`http://127.0.0.1:5926/`；管理端：`http://127.0.0.1:5926/admin/`；健康检查：`http://127.0.0.1:9424/api/v1/health`。
+开发环境初始管理员为 `admin` / `TwoGether-local-2026`；首次登录使用 `.env` 中的 `ADMIN_USERNAME`、`ADMIN_PASSWORD`（未配置时使用开发默认值）。登录后可在“账号设置”直接修改账号和密码，需验证当前密码，保存后重新登录。保存的账号优先于环境变量，保存在管理数据卷，重启和更新部署后继续生效。
+桌面开发模式自动使用本地接口，正式构建继续使用 `.env.production` 中的线上地址。
+开发版的业务接口、素材和版本检测均使用 `http://127.0.0.1:5926`；`pnpm dev:desktop` 自动加载 `tauri.dev.conf.json`。正式构建不加载该配置，使用线上 HTTPS 地址。版本接口按当前部署重写下载地址，本地不会使用清单中遗留的线上安装包地址。
+本地检查完成后再按 `deploy/BAOTA_DEPLOY.md` 打包，ZIP 输出到项目同级的 `twoGether-releases` 文件夹。
+
+### macOS 安装包
+
+当前下载目录只有 Windows `.exe`，尚未生成 Mac 安装包。网页只提供一个 macOS 通用版 `.dmg`，适用于 Intel 和苹果 M 系列芯片；`.app.tar.gz` 和 `.sig` 仅供自动更新使用，不展示在公开下载页。
+在已安装 Xcode 命令行工具、Rust、Node.js 和 pnpm 的 Mac 上，配置原有更新签名私钥环境变量 `TAURI_SIGNING_PRIVATE_KEY` 及其密码后构建：
+
+```bash
+pnpm install
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+pnpm --filter @twogether/desktop tauri build --target universal-apple-darwin --bundles app,dmg
+```
+
+产物位于 `apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/`。管理端选择“macOS 通用版”，一次上传 `.dmg`、同次构建的 `.app.tar.gz` 和更新包对应的 `.sig` 后发布；服务端自动为两种芯片写入更新清单。Mac 版本须在 Mac 上构建并实机验证后才能提供下载。
+
 ### 阶段一快速启动（Windows）
 
 前置：Node.js 20+、pnpm、Rust、Visual Studio C++ Build Tools、WebView2。

@@ -36,6 +36,7 @@ Desktop.ini
 .env
 .env.*
 !.env.example
+!apps/desktop/.env.development
 !apps/desktop/.env.production
 
 # Rust / Tauri

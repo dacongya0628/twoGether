@@ -14,20 +14,6 @@ const IDLE_FRAMES = toSortedFrames(
   }) as Record<string, string>,
 );
 
-const FEMALE_IDLE_FRAMES = toSortedFrames(
-  import.meta.glob("../assets/characters/female/idle/*.png", {
-    eager: true,
-    import: "default",
-  }) as Record<string, string>,
-);
-
-const FEMALE_WAVE_FRAMES = toSortedFrames(
-  import.meta.glob("../assets/characters/female/wave/*.png", {
-    eager: true,
-    import: "default",
-  }) as Record<string, string>,
-);
-
 const WAVE_FRAMES = toSortedFrames(
   import.meta.glob("../assets/characters/male/wave/*.png", {
     eager: true,
@@ -51,21 +37,18 @@ export const DISPLAY_HEIGHT = 274;
 export type ActionId = string;
 export type CharacterId = string;
 
-export const contentRevision = shallowRef("builtin");
-const remoteCharacters = shallowRef<{ id: string; name: string; actions: AnimationConfig[] }[] | null>(null);
+export const contentRevision = shallowRef("");
+const remoteCharacters = shallowRef<{ id: string; name: string; defaultActionId?: ActionId; actions: AnimationConfig[] }[] | null>(null);
 
 /** Replace the active catalog only after every resource has been verified and cached. */
-export function applyCharacterCatalog(revision: string, characters: { id: string; name: string; actions: AnimationConfig[] }[]) {
+export function applyCharacterCatalog(revision: string, characters: { id: string; name: string; defaultActionId?: ActionId; actions: AnimationConfig[] }[]) {
   remoteCharacters.value = characters;
   contentRevision.value = revision;
 }
 
-/** Build character choices from published resources, falling back to bundled artwork offline. */
+/** Build choices only from the published catalog or its last complete offline cache. */
 export function getCharacters() {
-  return remoteCharacters.value?.map((item) => ({ id: item.id, label: item.name, preview: item.actions.find((action) => action.actionId === "idle")!.frames[0] })) ?? [
-    { id: "male", label: "男生", preview: IDLE_FRAMES[0] },
-    { id: "female", label: "女生", preview: FEMALE_IDLE_FRAMES[0] || IDLE_FRAMES[0] },
-  ];
+  return remoteCharacters.value?.map((item) => ({ id: item.id, label: item.name, preview: getAction(getDefaultAction(item.id), item.id).frames[0] })) ?? [];
 }
 
 export interface AnimationConfig {
@@ -104,24 +87,22 @@ export const ACTIONS: AnimationConfig[] = [
   },
 ];
 
-/** Only expose actions with artwork for the selected character. */
+/** Expose published actions, including an empty list after all characters are removed. */
 export function getActions(characterId: CharacterId): AnimationConfig[] {
-  if (remoteCharacters.value?.length) {
-    const character = remoteCharacters.value.find((item) => item.id === characterId) ?? remoteCharacters.value[0];
-    return character.actions;
-  }
-  if (characterId === "female") {
-    const actions = [{ ...ACTIONS[0], frames: FEMALE_IDLE_FRAMES.length ? FEMALE_IDLE_FRAMES : IDLE_FRAMES }];
-    if (FEMALE_WAVE_FRAMES.length) actions.push({ ...ACTIONS[1], frames: FEMALE_WAVE_FRAMES });
-    return actions;
-  }
-  return ACTIONS.filter((item) => item.frames.length > 0);
+  const character = remoteCharacters.value?.find((item) => item.id === characterId) ?? remoteCharacters.value?.[0];
+  return character?.actions ?? [];
 }
 
-/** Fall back to the selected character's idle when an unsupported action arrives. */
+/** Use each published character's default, retaining idle for older catalogs. */
+export function getDefaultAction(characterId: CharacterId): ActionId {
+  const character = remoteCharacters.value?.find((item) => item.id === characterId) ?? remoteCharacters.value?.[0];
+  return character?.defaultActionId ?? "idle";
+}
+
+/** Fall back to the selected character's default when an unsupported action arrives. */
 export function getAction(actionId: ActionId, characterId: CharacterId = "male"): AnimationConfig {
   const actions = getActions(characterId);
-  return actions.find((item) => item.actionId === actionId) ?? actions.find((item) => item.actionId === "idle") ?? actions[0];
+  return actions.find((item) => item.actionId === actionId) ?? actions.find((item) => item.actionId === getDefaultAction(characterId)) ?? actions[0] ?? { ...ACTIONS[0], frames: [] };
 }
 
 /** Measure all actions once in coordinates relative to image height, independent of PNG resolution. */

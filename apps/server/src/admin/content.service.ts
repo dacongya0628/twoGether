@@ -1,12 +1,13 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { unzipSync, zipSync } from "fflate";
 import type { AdminState, ContentAction, ContentCatalog, ContentCharacter, Release } from "./content.types";
 
 const ID = /^[a-z][a-z0-9_-]{0,39}$/;
-const PLATFORMS = ["windows-x86_64", "darwin-x86_64", "darwin-aarch64", "linux-x86_64"];
+const PLATFORMS = ["windows-x86_64", "darwin-universal", "darwin-x86_64", "darwin-aarch64", "linux-x86_64"];
+const DEFAULT_INSTRUCTIONS = "Windows：下载安装包后双击安装。\nmacOS：下载通用版 DMG，打开后将 TwoGether 拖入应用程序文件夹，适用于 Intel 和苹果 M 系列芯片。";
 const PUBLIC_KEY = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlCOTg1QTdGQ0FDRDk0NTMKUldSVGxNM0tmMXFZbTFSWmtDQXZ2bnV0QjV3VzRjdUF6bEhuclRVY2tRZjFhSkZaNzdWWEh4USsK";
 
 /** Reject malformed management input before it reaches persisted state. */
@@ -38,11 +39,17 @@ export class ContentService {
       characters: structuredClone(seed.characters),
       catalog: seed,
       releases: [],
-      instructions: "Windows：下载安装包后双击安装。\nmacOS：下载对应芯片版本，将 TwoGether 拖入应用程序文件夹。",
+      instructions: DEFAULT_INSTRUCTIONS,
       latest: existsSync(join(this.downloads, "latest.json")) ? JSON.parse(readFileSync(join(this.downloads, "latest.json"), "utf8")) : null,
     };
     // Deploying a newly compiled version can replace the public updater manifest independently.
     if (existsSync(join(this.downloads, "latest.json"))) this.state.latest = JSON.parse(readFileSync(join(this.downloads, "latest.json"), "utf8"));
+    // Update only the old built-in copy, preserving administrator-edited instructions.
+    if (["Windows：下载安装包后双击安装。\nmacOS：下载对应芯片版本，将 TwoGether 拖入应用程序文件夹。", "Windows：下载安装包后双击安装。\nmacOS：安装包发布后，下载对应芯片版本，将 TwoGether 拖入应用程序文件夹。"].includes(this.state.instructions)) this.state.instructions = DEFAULT_INSTRUCTIONS;
+    // Existing characters keep idle as their default without changing published artwork.
+    for (const character of [...this.state.characters, ...this.state.catalog.characters]) {
+      if (!character.defaultActionId && character.actions.some((action) => action.id === "idle")) character.defaultActionId = "idle";
+    }
     this.save();
   }
 
@@ -57,13 +64,29 @@ export class ContentService {
   private save() { this.writeJson(this.statePath, this.state); }
 
   /** Return a detached snapshot to avoid accidental mutations by request handlers. */
-  snapshot(): AdminState { return structuredClone(this.state); }
+  snapshot(): AdminState { return { ...structuredClone(this.state), latest: this.updateInfo() }; }
 
   /** Expose only the last published content to public clients. */
   catalog(): ContentCatalog { return structuredClone(this.state.catalog); }
 
   /** Return current download links and installation copy for the public website. */
-  downloadInfo() { return { latest: this.state.latest, instructions: this.state.instructions }; }
+  downloadInfo() { return { latest: this.updateInfo(), instructions: this.state.instructions }; }
+
+  /** Serve package URLs from this deployment even when imported metadata names another origin. */
+  updateInfo(): AdminState["latest"] {
+    const latest = structuredClone(this.state.latest);
+    if (!latest) return null;
+    for (const item of [...Object.values(latest.platforms), ...Object.values(latest.installers || {})]) item.url = this.publicUrl(item.url);
+    return latest;
+  }
+
+  /** Resolve published download paths against the configured local or production website. */
+  private publicUrl(value: string): string {
+    const origin = new URL(process.env.PUBLIC_ORIGIN || "https://twogether.dacongya.cn").origin;
+    const url = new URL(value, origin);
+    if (!url.pathname.startsWith("/downloads/")) throw new BadRequestException("无效的安装包下载地址");
+    return origin + url.pathname;
+  }
 
   /** Find an editable character by stable identifier. */
   private character(characterId: string): ContentCharacter {
@@ -99,7 +122,8 @@ export class ContentService {
     const character = this.character(characterId);
     id(actionId);
     if (character.actions.length >= 30 && !character.actions.some((item) => item.id === actionId)) throw new BadRequestException("每个角色最多30个动作");
-    const metadata = this.actionMetadata(body);
+    const isDefault = body.isDefault === true || body.isDefault === "true" || (character.defaultActionId ?? "idle") === actionId;
+    const metadata = this.actionMetadata(body, isDefault);
     let files: Record<string, Uint8Array>;
     try {
       let total = 0, count = 0;
@@ -133,23 +157,28 @@ export class ContentService {
     const action: ContentAction = { id: actionId, ...metadata, sha256, frameCount: names.length, url: `/downloads/content/${sha256}.zip`, preview: `/downloads/content/${sha256}.png` };
     character.actions = character.actions.filter((item) => item.id !== actionId);
     character.actions.push(action);
+    if (isDefault) character.defaultActionId = actionId;
     this.save();
     return action;
   }
 
   /** Validate playback metadata shared by uploads and metadata-only changes. */
-  private actionMetadata(body: Record<string, unknown>) {
+  private actionMetadata(body: Record<string, unknown>, isDefault = false) {
     const fps = Number(body.fps);
     if (!Number.isInteger(fps) || fps < 4 || fps > 30) throw new BadRequestException("帧率范围为4至30");
     if (![true, false, "true", "false"].includes(body.loop as boolean) || ![true, false, "true", "false"].includes(body.enabled as boolean)) throw new BadRequestException("循环或启用状态不正确");
-    return { name: text(body.name, 40), fps, loop: body.loop === true || body.loop === "true", enabled: body.enabled === true || body.enabled === "true" };
+    if (body.isDefault !== undefined && ![true, false, "true", "false"].includes(body.isDefault as boolean)) throw new BadRequestException("默认动作设置不正确");
+    return { name: text(body.name, 40), fps, loop: isDefault || body.loop === true || body.loop === "true", enabled: isDefault || body.enabled === true || body.enabled === "true" };
   }
 
   /** Change action labels and playback without reuploading artwork. */
   putAction(characterId: string, actionId: string, body: Record<string, unknown>) {
-    const action = this.character(characterId).actions.find((item) => item.id === actionId);
+    const character = this.character(characterId);
+    const action = character.actions.find((item) => item.id === actionId);
     if (!action) throw new NotFoundException("动作不存在");
-    Object.assign(action, this.actionMetadata(body));
+    const isDefault = body.isDefault === true || body.isDefault === "true" || (character.defaultActionId ?? "idle") === actionId;
+    Object.assign(action, this.actionMetadata(body, isDefault));
+    if (isDefault) character.defaultActionId = actionId;
     this.save();
     return action;
   }
@@ -158,16 +187,20 @@ export class ContentService {
   deleteAction(characterId: string, actionId: string) {
     const character = this.character(characterId);
     character.actions = character.actions.filter((item) => item.id !== actionId);
+    if ((character.defaultActionId ?? "idle") === actionId) {
+      const fallback = character.actions.find((item) => item.enabled && item.id === "idle") ?? character.actions.find((item) => item.enabled);
+      character.defaultActionId = fallback?.id;
+      if (fallback) fallback.loop = true;
+    }
     this.save();
   }
 
-  /** Publish a complete character snapshot with a usable looping idle per character. */
+  /** Publish a complete character snapshot with an enabled looping default action. */
   publish() {
     const characters = structuredClone(this.state.characters).filter((item) => item.enabled);
-    if (!characters.length) throw new BadRequestException("至少启用一个角色");
     for (const character of characters) {
       character.actions = character.actions.filter((item) => item.enabled);
-      if (!character.actions.some((item) => item.id === "idle" && item.loop)) throw new BadRequestException(`${character.name} 需要启用循环播放的 idle 待机动作`);
+      if (!character.actions.some((item) => item.id === (character.defaultActionId ?? "idle") && item.loop)) throw new BadRequestException(`${character.name} 需要设置一个已启用、循环播放的默认动作`);
     }
     this.state.catalog = { revision: randomUUID(), characters };
     this.save();
@@ -190,7 +223,7 @@ export class ContentService {
   }
 
   /** Store a signed installer as an unpublished release, using generated safe filenames. */
-  uploadRelease(body: Record<string, unknown>, path: string, originalName: string) {
+  uploadRelease(body: Record<string, unknown>, path: string, originalName: string, installer?: { path: string; originalname: string }) {
     const version = text(body.version, 30);
     if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) throw new BadRequestException("版本号格式为 0.1.4");
     const platform = text(body.platform, 40);
@@ -199,11 +232,25 @@ export class ContentService {
     const signature = text(body.signature, 4096);
     const extension = platform.startsWith("windows") ? ".exe" : platform.startsWith("darwin") ? ".app.tar.gz" : ".AppImage.tar.gz";
     if (!originalName.endsWith(extension)) throw new BadRequestException(`该平台需要 ${extension} 更新包`);
+    if (platform === "darwin-universal" && !installer) throw new BadRequestException("请选择 macOS 通用版 DMG 安装包");
+    if (installer) {
+      if (platform !== "darwin-universal" || !installer.originalname.endsWith(".dmg")) throw new BadRequestException("仅 macOS 通用版可上传 DMG 安装包");
+      const descriptor = openSync(installer.path, "r");
+      try {
+        const size = fstatSync(descriptor).size, trailer = Buffer.alloc(4);
+        if (size < 512 || readSync(descriptor, trailer, 0, 4, size - 512) !== 4 || trailer.toString() !== "koly") throw new BadRequestException("请选择有效的 DMG 安装包");
+      } finally { closeSync(descriptor); }
+    }
     this.verifyInstaller(path, signature);
     const releaseId = randomUUID();
     const filename = `TwoGether_${version}_${platform}_${releaseId}${extension}`;
     renameSync(path, join(this.downloads, filename));
     const release: Release = { id: releaseId, version, platform, title, notes, signature, url: `/downloads/${filename}`, createdAt: new Date().toISOString() };
+    if (installer) {
+      const installerName = `TwoGether_${version}_universal_${releaseId}.dmg`;
+      renameSync(installer.path, join(this.downloads, installerName));
+      release.installerUrl = `/downloads/${installerName}`;
+    }
     this.state.releases.unshift(release);
     this.save();
     return release;
@@ -223,11 +270,14 @@ export class ContentService {
   publishRelease(releaseId: string) {
     const release = this.state.releases.find((item) => item.id === releaseId);
     if (!release) throw new NotFoundException("版本不存在");
-    const origin = (process.env.PUBLIC_ORIGIN || "https://twogether.dacongya.cn").replace(/\/$/, "");
     release.publishedAt = new Date().toISOString();
     const platforms = this.state.latest?.version === release.version ? { ...this.state.latest.platforms } : {};
-    platforms[release.platform] = { url: origin + release.url, signature: release.signature };
-    this.state.latest = { version: release.version, title: release.title, notes: [release.title, release.notes].filter(Boolean).join("\n\n"), pub_date: release.publishedAt, platforms };
+    const installers = this.state.latest?.version === release.version ? { ...this.state.latest.installers } : {};
+    const targets = release.platform === "darwin-universal" ? ["darwin-aarch64", "darwin-x86_64"] : [release.platform];
+    for (const platform of targets) platforms[platform] = { url: this.publicUrl(release.url), signature: release.signature };
+    if (release.installerUrl) installers[release.platform] = { url: this.publicUrl(release.installerUrl) };
+    this.state.latest = { version: release.version, title: release.title, notes: [release.title, release.notes].filter(Boolean).join("\n\n"), pub_date: release.publishedAt, platforms, installers };
+    this.state.latest = this.updateInfo();
     this.writeJson(join(this.downloads, "latest.json"), this.state.latest);
     this.save();
     return this.state.latest;

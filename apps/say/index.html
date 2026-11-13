@@ -12,539 +12,16 @@
       href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;800&family=ZCOOL+KuaiLe&display=swap"
       rel="stylesheet"
     />
-    <style>
-      :root {
-        --sky: #6eb6f0;
-        --sky-deep: #3f92d8;
-        --ink: #4a3428;
-        --muted: #8a7366;
-        --line: rgba(110, 182, 240, 0.35);
-        --danger: #d36b7d;
-        --ok: #2f9b6a;
-      }
-
-      * {
-        box-sizing: border-box;
-      }
-
-      body {
-        margin: 0;
-        min-height: 100vh;
-        display: grid;
-        place-items: center;
-        padding: 20px 14px 32px;
-        color: var(--ink);
-        font-family: "Nunito", "PingFang SC", "Microsoft YaHei", sans-serif;
-        background:
-          radial-gradient(circle at 12% 18%, rgba(255, 194, 209, 0.4), transparent 42%),
-          radial-gradient(circle at 88% 8%, rgba(255, 236, 170, 0.5), transparent 36%),
-          linear-gradient(165deg, #dff1ff 0%, #f7fbff 42%, #fff3e9 100%);
-      }
-
-      .shell {
-        width: min(100%, 420px);
-        position: relative;
-      }
-
-      .blob {
-        position: absolute;
-        border-radius: 50%;
-        filter: blur(10px);
-        pointer-events: none;
-        z-index: 0;
-      }
-
-      .blob-a {
-        width: 120px;
-        height: 120px;
-        left: -28px;
-        bottom: 10%;
-        background: rgba(110, 182, 240, 0.2);
-      }
-
-      .blob-b {
-        width: 96px;
-        height: 96px;
-        right: -20px;
-        top: 16%;
-        background: rgba(255, 194, 209, 0.24);
-      }
-
-      .card {
-        position: relative;
-        z-index: 1;
-        padding: 16px 16px 18px;
-        border-radius: 22px;
-        background: rgba(255, 255, 255, 0.88);
-        border: 2px solid var(--line);
-        box-shadow: 0 12px 26px rgba(90, 140, 190, 0.12);
-        backdrop-filter: blur(8px);
-      }
-
-      .brand {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        margin-bottom: 14px;
-        padding: 8px 10px;
-        border-radius: 16px;
-        background: rgba(255, 255, 255, 0.75);
-        border: 2px solid var(--line);
-      }
-
-      .logo {
-        width: 64px;
-        height: auto;
-        flex: 0 0 auto;
-        filter: drop-shadow(0 4px 8px rgba(63, 146, 216, 0.16));
-      }
-
-      .brand-text h1 {
-        margin: 0;
-        font-family: "ZCOOL KuaiLe", "Nunito", "Microsoft YaHei", sans-serif;
-        font-size: 22px;
-        font-weight: 400;
-        color: var(--sky-deep);
-        line-height: 1.2;
-      }
-
-      .brand-text p {
-        margin: 4px 0 0;
-        color: var(--muted);
-        font-size: 12px;
-      }
-
-      .presence {
-        margin-left: auto;
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        flex: 0 0 auto;
-        padding: 5px 10px;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.85);
-        border: 1px solid #d7ebfa;
-        font-size: 12px;
-        font-weight: 800;
-        color: var(--muted);
-        white-space: nowrap;
-      }
-
-      .presence-dot {
-        width: 8px;
-        height: 8px;
-        border-radius: 50%;
-        background: #b7b0a8;
-        box-shadow: 0 0 0 3px rgba(183, 176, 168, 0.25);
-      }
-
-      .presence.online {
-        color: var(--ok);
-        border-color: rgba(47, 155, 106, 0.35);
-      }
-
-      .presence.online .presence-dot {
-        background: #2f9b6a;
-        box-shadow: 0 0 0 3px rgba(47, 155, 106, 0.22);
-      }
-
-      .presence.offline {
-        color: var(--muted);
-      }
-
-      .lead {
-        margin: 0 0 4px;
-        color: var(--muted);
-        font-size: 13px;
-        line-height: 1.5;
-      }
-
-      .section {
-        margin-top: 16px;
-      }
-
-      .section-title {
-        margin: 0 0 8px;
-        font-family: "ZCOOL KuaiLe", "Nunito", "Microsoft YaHei", sans-serif;
-        font-size: 17px;
-        font-weight: 400;
-        color: var(--sky-deep);
-        display: flex;
-        align-items: center;
-        gap: 6px;
-      }
-
-      .section-title .dot {
-        color: #f0c84a;
-        font-size: 12px;
-      }
-
-      .hint {
-        margin: 0 0 10px;
-        color: var(--muted);
-        font-size: 12px;
-        line-height: 1.45;
-      }
-
-      label.field-label {
-        display: block;
-        margin-bottom: 6px;
-        font-size: 12px;
-        font-weight: 800;
-        color: var(--muted);
-      }
-
-      input[type="text"] {
-        width: 100%;
-        border: 2px solid #d7ebfa;
-        border-radius: 14px;
-        padding: 11px 13px;
-        font-size: 15px;
-        color: var(--ink);
-        background: #fff;
-        outline: none;
-      }
-
-      input[type="text"]:focus {
-        border-color: var(--sky);
-        box-shadow: 0 0 0 3px rgba(110, 182, 240, 0.2);
-      }
-
-      #feedback-text {
-        width: 100%;
-        min-height: 96px;
-        resize: vertical;
-        border: 2px solid #d7ebfa;
-        border-radius: 14px;
-        padding: 11px 13px;
-        font: inherit;
-        font-size: 14px;
-        color: var(--ink);
-        background: #fff;
-        outline: none;
-      }
-
-      #feedback-text:focus {
-        border-color: var(--sky);
-        box-shadow: 0 0 0 3px rgba(110, 182, 240, 0.2);
-      }
-
-      .btn {
-        border: 0;
-        border-radius: 999px;
-        padding: 11px 14px;
-        font-size: 14px;
-        font-weight: 800;
-        cursor: pointer;
-      }
-
-      .btn:hover:not(:disabled) {
-        filter: brightness(1.03);
-      }
-
-      .btn:disabled {
-        opacity: 0.6;
-        cursor: not-allowed;
-      }
-
-      .btn-primary {
-        width: 100%;
-        margin-top: 10px;
-        background: linear-gradient(180deg, #7fc0f5 0%, var(--sky-deep) 100%);
-        color: #fff;
-        box-shadow: 0 5px 0 #2f74b5;
-      }
-
-      .action-row {
-        display: grid;
-        grid-template-columns: 1fr;
-        gap: 8px;
-      }
-
-      .btn-action {
-        background: linear-gradient(180deg, #ffe08a 0%, #f0c84a 100%);
-        color: #5c4018;
-        box-shadow: 0 4px 0 #d4a82e;
-        padding: 11px 6px;
-        font-size: 13px;
-      }
-
-      .status {
-        min-height: 18px;
-        margin: 12px 0 0;
-        text-align: center;
-        font-size: 13px;
-        font-weight: 700;
-      }
-
-      .status.ok {
-        color: var(--ok);
-      }
-
-      .status.err {
-        color: var(--danger);
-      }
-
-      .foot {
-        margin-top: 12px;
-        text-align: center;
-        color: var(--muted);
-        font-size: 11px;
-      }
-
-      .download-card {
-        margin-top: 16px;
-        padding: 14px;
-        border-radius: 18px;
-        background:
-          radial-gradient(circle at 88% 12%, rgba(110, 182, 240, 0.22), transparent 42%),
-          linear-gradient(165deg, #f3f9ff 0%, #ffffff 58%, #fff8ef 100%);
-        border: 2px solid var(--line);
-        box-shadow: 0 8px 18px rgba(90, 140, 190, 0.1);
-      }
-
-      .download-head {
-        display: flex;
-        align-items: flex-start;
-        justify-content: space-between;
-        gap: 10px;
-      }
-
-      .download-head h2 {
-        margin: 0;
-        font-family: "ZCOOL KuaiLe", "Nunito", "Microsoft YaHei", sans-serif;
-        font-size: 18px;
-        font-weight: 400;
-        color: var(--sky-deep);
-      }
-
-      .download-head p {
-        margin: 6px 0 0;
-        color: var(--muted);
-        font-size: 12px;
-        line-height: 1.55;
-      }
-
-      .version-pill {
-        flex: 0 0 auto;
-        padding: 5px 10px;
-        border-radius: 999px;
-        background: rgba(110, 182, 240, 0.16);
-        border: 1px solid rgba(110, 182, 240, 0.35);
-        color: var(--sky-deep);
-        font-size: 12px;
-        font-weight: 800;
-      }
-
-      .download-grid {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 10px;
-        margin-top: 14px;
-      }
-
-      .download-btn {
-        display: flex;
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 4px;
-        text-decoration: none;
-        padding: 12px 12px 11px;
-        border-radius: 14px;
-        background: rgba(255, 255, 255, 0.9);
-        border: 2px solid #d7ebfa;
-        box-shadow: 0 5px 0 #b7d7ef;
-        color: var(--ink);
-        transition: transform 0.12s ease, filter 0.12s ease;
-      }
-
-      .download-btn:disabled {
-        font: inherit;
-        text-align: left;
-        opacity: 0.6;
-        cursor: not-allowed;
-      }
-
-      .download-btn:hover {
-        transform: translateY(-1px);
-        filter: brightness(1.02);
-      }
-
-      .download-btn strong {
-        font-size: 14px;
-        font-weight: 800;
-        color: var(--sky-deep);
-      }
-
-      .download-btn span {
-        font-size: 11px;
-        color: var(--muted);
-      }
-
-      .download-btn.win {
-        border-color: rgba(63, 146, 216, 0.45);
-      }
-
-      .download-btn.mac {
-        border-color: rgba(138, 115, 102, 0.35);
-      }
-
-      .download-stats {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 4px 16px;
-        margin: 12px 0 0;
-        color: var(--muted);
-        font-size: 12px;
-      }
-
-      .donate-card {
-        margin-top: 16px;
-        padding: 14px;
-        border-radius: 18px;
-        background:
-          radial-gradient(circle at 12% 18%, rgba(255, 194, 209, 0.35), transparent 46%),
-          linear-gradient(160deg, #fff8ef 0%, #fff3e4 55%, #eef7ff 100%);
-        border: 2px solid rgba(240, 200, 74, 0.45);
-        box-shadow: 0 8px 18px rgba(196, 150, 90, 0.1);
-      }
-
-      .donate-head {
-        display: flex;
-        align-items: flex-start;
-        gap: 10px;
-      }
-
-      .donate-emoji {
-        flex: 0 0 auto;
-        width: 40px;
-        height: 40px;
-        display: grid;
-        place-items: center;
-        border-radius: 12px;
-        background: rgba(255, 255, 255, 0.85);
-        border: 2px solid rgba(240, 200, 74, 0.55);
-        font-size: 20px;
-        box-shadow: 0 4px 0 rgba(212, 168, 46, 0.25);
-      }
-
-      .donate-head h2 {
-        margin: 0;
-        font-family: "ZCOOL KuaiLe", "Nunito", "Microsoft YaHei", sans-serif;
-        font-size: 18px;
-        font-weight: 400;
-        color: #c47a2c;
-      }
-
-      .donate-head p {
-        margin: 6px 0 0;
-        color: var(--muted);
-        font-size: 12px;
-        line-height: 1.55;
-      }
-
-      .donate-tips {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        margin-top: 12px;
-      }
-
-      .donate-tips span {
-        display: inline-flex;
-        align-items: center;
-        padding: 6px 12px;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.78);
-        border: 1px solid rgba(240, 200, 74, 0.4);
-        color: #9a6a32;
-        font-size: 12px;
-        font-weight: 800;
-      }
-
-      .donate-grid {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 10px;
-        margin-top: 14px;
-      }
-
-      .donate-item {
-        margin: 0;
-        padding: 10px 8px 8px;
-        text-align: center;
-        border-radius: 14px;
-        background: rgba(255, 255, 255, 0.82);
-        border: 1px solid rgba(255, 255, 255, 0.95);
-        box-shadow: 0 6px 14px rgba(90, 140, 190, 0.08);
-      }
-
-      .donate-qr {
-        width: min(100%, 132px);
-        margin: 0 auto;
-        padding: 7px;
-        border-radius: 12px;
-        background: #fff;
-        border: 2px solid #ece3d4;
-      }
-
-      .donate-item.wx .donate-qr {
-        border-color: rgba(41, 185, 69, 0.35);
-      }
-
-      .donate-item.zfb .donate-qr {
-        border-color: rgba(22, 119, 255, 0.35);
-      }
-
-      .donate-qr img {
-        display: block;
-        width: 100%;
-        aspect-ratio: 1 / 1;
-        object-fit: cover;
-        border-radius: 8px;
-      }
-
-      .donate-item figcaption {
-        margin-top: 8px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        min-width: 68px;
-        padding: 4px 10px;
-        border-radius: 999px;
-        font-size: 12px;
-        font-weight: 800;
-      }
-
-      .donate-item.wx figcaption {
-        color: #1f8f3a;
-        background: rgba(41, 185, 69, 0.12);
-      }
-
-      .donate-item.zfb figcaption {
-        color: #1769d4;
-        background: rgba(22, 119, 255, 0.12);
-      }
-
-      @media (max-width: 380px) {
-        .action-row,
-        .download-grid {
-          grid-template-columns: 1fr;
-        }
-      }
-    </style>
+    <link rel="stylesheet" href="./say.css?v=0145" />
   </head>
   <body>
     <div class="shell">
-      <div class="blob blob-a" aria-hidden="true"></div>
-      <div class="blob blob-b" aria-hidden="true"></div>
-
-      <main class="card">
+      <main>
         <header class="brand">
           <img class="logo" src="./logo.png" alt="TwoGether" />
           <div class="brand-text">
-            <h1 id="title">给桌宠留句话</h1>
-            <p>和小家伙待在一起</p>
+            <strong>TwoGether</strong>
+            <p>双人桌面陪伴</p>
           </div>
           <div id="presence" class="presence offline" aria-live="polite">
             <span class="presence-dot" aria-hidden="true"></span>
@@ -552,30 +29,33 @@
           </div>
         </header>
 
+        <div class="page-layout">
+        <div class="message-area">
+        <p class="eyebrow">一封小小的心意</p>
+        <h1 id="title">给桌宠留句话</h1>
         <p id="subtitle" class="lead">
           写一句想对桌宠说的话～
         </p>
 
         <section class="section">
-          <h2 class="section-title"><span class="dot">✦</span> 写留言</h2>
+          <h2 class="section-title">写留言</h2>
           <p class="hint">最多 100 字，发送后会出现在对方桌宠身边</p>
           <form id="say-form">
             <label class="field-label" for="text">想说的话</label>
-            <input
+            <textarea
               id="text"
               name="text"
-              type="text"
               maxlength="100"
               placeholder="今天也要加油呀"
               autocomplete="off"
               required
-            />
+            ></textarea>
             <button id="submit" class="btn btn-primary" type="submit">发送留言</button>
           </form>
         </section>
 
         <section class="section">
-          <h2 class="section-title"><span class="dot">✦</span> 桌宠动作</h2>
+          <h2 class="section-title">桌宠动作</h2>
           <p id="character-status" class="hint" aria-live="polite">正在获取角色</p>
           <div class="action-row" id="action-row">
             <button type="button" class="btn btn-action" data-action="idle" disabled hidden>待机</button>
@@ -584,15 +64,8 @@
           </div>
         </section>
 
-        <section class="section">
-          <h2 class="section-title"><span class="dot">✦</span> 意见反馈</h2>
-          <form id="feedback-form">
-            <label class="field-label" for="feedback-text">遇到的问题或建议</label>
-            <textarea id="feedback-text" maxlength="1000" required placeholder="把你的想法告诉我们"></textarea>
-            <button id="feedback-submit" class="btn btn-primary" type="submit">发送反馈</button>
-            <p id="feedback-status" class="status" role="status" aria-live="polite"></p>
-          </form>
-        </section>
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+        </div>
 
         <section class="download-card">
           <div class="download-head">
@@ -616,7 +89,7 @@
               type="button"
               disabled
             >
-              <strong>macOS</strong>
+              <strong>macOS 通用版</strong>
               <span>暂未发布</span>
             </button>
           </div>
@@ -628,15 +101,10 @@
 
         <section class="donate-card">
           <div class="donate-head">
-            <span class="donate-emoji" aria-hidden="true">🧋</span>
             <div>
               <h2>请喝杯奶茶</h2>
               <p>TwoGether 免费开放使用。如果这个小桌宠让你觉得有趣，欢迎随意支持一下～</p>
             </div>
-          </div>
-          <div class="donate-tips">
-            <span>推荐给朋友</span>
-            <span>扫码请杯奶茶</span>
           </div>
           <div class="donate-grid">
             <figure class="donate-item wx">
@@ -654,7 +122,16 @@
           </div>
         </section>
 
-        <p id="status" class="status" aria-live="polite"></p>
+        <section class="section feedback-area">
+          <h2 class="section-title">意见反馈</h2>
+          <form id="feedback-form">
+            <label class="field-label" for="feedback-text">遇到的问题或建议</label>
+            <textarea id="feedback-text" maxlength="1000" required placeholder="把你的想法告诉我们"></textarea>
+            <button id="feedback-submit" class="btn btn-secondary" type="submit">发送反馈</button>
+            <p id="feedback-status" class="status" role="status" aria-live="polite"></p>
+          </form>
+        </section>
+        </div>
         <p class="foot">TwoGether · 双人桌面陪伴</p>
       </main>
     </div>
@@ -663,7 +140,9 @@
       const params = new URLSearchParams(location.search);
       const code = (params.get("code") || "").trim().toUpperCase();
       const ownerName = (params.get("name") || "").trim().slice(0, 20);
-      const defaultApi = "https://twogether.dacongya.cn/api/v1";
+      const defaultApi = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
+        ? location.origin + "/api/v1"
+        : "https://twogether.dacongya.cn/api/v1";
       const apiBase = (params.get("api") || defaultApi).replace(/\/$/, "");
       const form = document.getElementById("say-form");
       const input = document.getElementById("text");
@@ -754,24 +233,39 @@
             document.querySelector(".version-pill").textContent = "v" + data.latest.version;
             const grid = document.querySelector(".download-grid");
             grid.replaceChildren();
-            const labels = { "windows-x86_64": "Windows x64", "darwin-aarch64": "macOS Apple Silicon", "darwin-x86_64": "macOS Intel", "linux-x86_64": "Linux x64" };
-            for (const [platform, item] of Object.entries(data.latest.platforms)) {
-              const url = new URL(item.url, location.origin);
-              if (url.protocol !== "https:" || !labels[platform]) continue;
-              const link = document.createElement("a");
+            const labels = { "windows-x86_64": "Windows x64", "darwin-universal": "macOS 通用版", "linux-x86_64": "Linux x64" };
+            for (const [platform, name] of Object.entries(labels)) {
+              const item = platform === "darwin-universal" ? data.latest.installers?.[platform] : data.latest.platforms?.[platform];
+              if (platform.startsWith("linux") && !item) continue;
+              let url;
+              if (item?.url) {
+                try {
+                  const parsed = new URL(item.url, location.origin);
+                  if ((parsed.protocol === "https:" || (parsed.protocol === "http:" && parsed.origin === location.origin)) && (platform !== "darwin-universal" || parsed.pathname.endsWith(".dmg"))) url = parsed.href;
+                } catch { /* Invalid links leave the platform unavailable. */ }
+              }
+              const link = document.createElement(url ? "a" : "button");
               link.className = "download-btn " + (platform.startsWith("windows") ? "win" : "mac");
-              link.href = url.href; link.download = "";
-              const name = document.createElement("strong"); name.textContent = labels[platform];
-              const label = document.createElement("span"); label.textContent = "下载安装包";
-              link.append(name, label); link.addEventListener("click", startDownload); grid.append(link);
+              const title = document.createElement("strong"); title.textContent = name;
+              const label = document.createElement("span");
+              if (url) {
+                link.href = url; link.download = "";
+                label.textContent = platform === "darwin-universal" ? "安装包 · .dmg" : "下载安装包";
+                link.addEventListener("click", startDownload);
+              } else {
+                link.type = "button"; link.disabled = true;
+                label.textContent = item ? "暂不可用" : "暂未发布";
+              }
+              link.append(title, label); grid.append(link);
             }
           }
-          const block = document.createElement("div");
-          block.style.cssText = "white-space:pre-wrap;line-height:1.8;font-size:13px;margin-top:18px;overflow-wrap:anywhere";
-          const heading = document.createElement("h3"); heading.textContent = "安装说明";
-          const copy = document.createElement("p"); copy.textContent = data.instructions || "";
-          const notes = document.createElement("p"); notes.textContent = data.latest?.notes || "";
-          block.append(heading, copy, notes); document.querySelector(".download-card").append(block);
+          for (const [title, content] of [["安装说明", data.instructions], ["更新内容", data.latest?.notes]]) {
+            if (!content?.trim()) continue;
+            const block = document.createElement("section"); block.className = "download-copy";
+            const heading = document.createElement("h3"); heading.textContent = title;
+            const copy = document.createElement("p"); copy.textContent = content;
+            block.append(heading, copy); document.querySelector(".download-card").append(block);
+          }
         } catch { /* Keep the bundled download link when the API is unavailable. */ }
       }
       void refreshDownloads();

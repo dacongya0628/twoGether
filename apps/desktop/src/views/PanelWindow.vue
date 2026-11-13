@@ -91,12 +91,12 @@ async function refreshContent() {
   try {
     await syncContent();
     await emit("twogether://content/sync");
-    if (!getCharacters().some((item) => item.id === characterId.value)) {
+    if (getCharacters().length && !getCharacters().some((item) => item.id === characterId.value)) {
       characterId.value = getCharacters()[0].id;
       await onCharacterChange();
     }
     contentStatus.value = "角色资源已同步";
-  } catch { contentStatus.value = "同步失败，继续使用本地资源"; }
+  } catch { contentStatus.value = getCharacters().length ? "同步失败，继续使用已缓存的发布资源" : "同步失败，暂无可用的角色资源"; }
   finally { contentBusy.value = false; }
 }
 
@@ -138,7 +138,7 @@ onMounted(async () => {
   void refreshStatistics();
   const state = await loadPetState();
   characterId.value = state.characterId;
-  await restoreContent();
+  await syncContent().catch(() => restoreContent());
   void refreshContent();
   contentTimer = window.setInterval(() => { void refreshContent(); }, 10 * 60_000);
   scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
@@ -397,6 +397,7 @@ async function copyShareUrl() {
         <section class="section">
           <div class="section-heading"><h2>选择你的伙伴</h2><button type="button" class="icon-button" title="同步角色资源" aria-label="同步角色资源" :disabled="contentBusy" @click="refreshContent"><RefreshCw :size="16" :class="{ spinning: contentBusy }" /></button></div>
           <p v-if="contentStatus" class="status" role="status">{{ contentStatus }}</p>
+          <p v-if="!characterChoices.length" class="status" role="status">暂无可用角色</p>
           <div class="character-options" role="group" aria-label="角色选择">
             <label v-for="choice in characterChoices" :key="choice.id" class="character-option" :class="[choice.id, { selected: characterId === choice.id }]">
               <input v-model="characterId" type="radio" name="character" :value="choice.id" @change="onCharacterChange" />

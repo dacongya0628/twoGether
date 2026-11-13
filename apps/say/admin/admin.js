@@ -2,7 +2,8 @@
 const $ = (selector) => document.querySelector(selector);
 const api = "/api/v1/admin";
 let token = sessionStorage.getItem("twogether-admin") || "";
-let state, selectedId = "", editingAction = "", editingRelease = "", working = false;
+let state, selectedId = "", editingCharacter = "", editingAction = "", editingRelease = "", working = false;
+const platformNames = { "windows-x86_64": "Windows x64", "darwin-universal": "macOS 通用版", "darwin-aarch64": "macOS Apple Silicon（旧版）", "darwin-x86_64": "macOS Intel（旧版）", "linux-x86_64": "Linux x64" };
 let previewUrls = [], previewTimer, previewIndex = 0, previewRunning = false, previewRequest = 0;
 let noticeTimer;
 
@@ -53,12 +54,23 @@ async function run(callback) {
   const buttons = [...document.querySelectorAll("button:not(:disabled)")];
   buttons.forEach((button) => { button.disabled = true; });
   try { await callback(); } catch (error) { notify(error.message, true); }
-  finally { working = false; buttons.forEach((button) => { button.disabled = false; }); }
+  finally {
+    working = false; buttons.forEach((button) => { button.disabled = false; });
+    $("#new-action").disabled = !state?.characters.some((item) => item.id === selectedId);
+    $("#preview-toggle").disabled = !previewUrls.length;
+    if (!$("#action-form").hidden) {
+      const form = $("#action-form");
+      form.elements.isDefault.disabled = !!editingAction && editingAction === (selectedCharacter()?.defaultActionId ?? "idle");
+      updateDefaultPlayback();
+    }
+  }
 }
 
 /** Drop the token and close editor dialogs on logout or session expiry. */
 function logout() {
+  closeAction();
   token = "";
+  $("#account-form").reset();
   sessionStorage.removeItem("twogether-admin");
   document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());
   $("#workspace").hidden = true;
@@ -74,10 +86,20 @@ function node(tag, text, className) {
   return item;
 }
 
-/** Build a named command button. */
-function command(label, handler, className = "") {
+/** Reuse the same Lucide icons as the desktop control panel. */
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "glyph"); svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(svg.namespaceURI, "use");
+  use.setAttribute("href", `./icons.svg#${name}`); svg.append(use);
+  return svg;
+}
+
+/** Build a named command button with an optional familiar icon. */
+function command(label, handler, className = "", iconName = "") {
   const button = node("button", label, className);
   button.type = "button";
+  if (iconName) button.prepend(icon(iconName));
   button.addEventListener("click", handler);
   return button;
 }
@@ -94,6 +116,9 @@ function hasDraft() {
 /** Fetch a fresh management snapshot after every successful mutation. */
 async function refresh() {
   state = await request("/state");
+  const account = await request("/account");
+  $("#admin-username").textContent = account.username;
+  $("#account-form").elements.username.value = account.username;
   if (!selectedCharacter()) selectedId = state.characters[0]?.id || "";
   render();
   $("#workspace").hidden = false;
@@ -110,8 +135,9 @@ function render() {
   const list = $("#character-list");
   list.replaceChildren();
   for (const character of state.characters) {
-    const button = command("", () => { selectedId = character.id; render(); }, `character-row${selectedId === character.id ? " active" : ""}`);
-    const preview = character.actions.find((item) => item.id === "idle")?.preview;
+    const button = command("", () => { if (selectedId === character.id) return; closeAction(); selectedId = character.id; render(); }, `character-row${selectedId === character.id ? " active" : ""}`);
+    button.setAttribute("aria-pressed", String(selectedId === character.id));
+    const preview = character.actions.find((item) => item.id === (character.defaultActionId ?? "idle"))?.preview;
     if (preview) { const img = node("img"); img.src = preview; img.alt = ""; button.append(img); }
     const label = node("span", character.name);
     label.append(node("small", `${character.gender === "female" ? "女生" : "男生"} · ${character.enabled ? "已启用" : "已停用"}`));
@@ -119,50 +145,67 @@ function render() {
     list.append(button);
   }
   const character = selectedCharacter();
+  $("#characters").classList.toggle("no-characters", !character);
   $("#character-empty").hidden = !!character;
   $("#character-editor").hidden = !character;
+  $("#selected-character-summary").hidden = !character;
+  $("#new-action").disabled = !character;
   if (character) {
-    const form = $("#character-form");
-    form.elements.id.value = character.id;
-    form.elements.id.readOnly = true;
-    form.elements.name.value = character.name;
-    form.elements.gender.value = character.gender;
-    form.elements.enabled.checked = character.enabled;
-    $("#delete-character").hidden = false;
-    $("#new-action").hidden = false;
+    $("#character-editor").dataset.gender = character.gender;
+    $("#selected-character-name").textContent = character.name;
+    $("#character-kind").textContent = character.gender === "female" ? "女生" : "男生";
+    $("#character-kind").className = `badge${character.gender === "female" ? " draft" : " neutral"}`;
+    $("#selected-character-info").textContent = `${character.id} · ${character.enabled ? "已启用" : "已停用"}`;
+    $("#action-count").textContent = `${character.actions.length} 个`;
+    const preview = character.actions.find((item) => item.id === (character.defaultActionId ?? "idle"))?.preview;
+    $("#character-preview").hidden = !preview;
+    if (preview) $("#character-preview").src = preview;
+    else $("#character-preview").removeAttribute("src");
     const actions = $("#action-list");
     actions.replaceChildren();
     if (!character.actions.length) actions.append(node("p", "还没有动作", "empty"));
     for (const action of character.actions) {
-      const card = node("article", undefined, "action-card");
-      const art = command("", () => openAction(action), "action-art");
-      art.title = "预览和编辑";
-      const image = node("img"); image.src = action.preview; image.alt = action.name; image.loading = "lazy"; art.append(image);
-      const copy = node("div", undefined, "action-copy");
-      copy.append(node("strong", action.name), node("p", `${action.frameCount} 帧 · ${action.fps} FPS · ${action.loop ? "循环" : "单次"} · ${action.enabled ? "启用" : "停用"}`));
-      const commands = node("div", undefined, "commands");
-      commands.append(command("编辑", () => openAction(action)), command("删除", () => run(async () => {
-        if (!confirm(`删除「${action.name}」？发布后桌面端将同步移除该动作。`)) return;
-        await request(`/characters/${selectedId}/actions/${action.id}`, "DELETE"); await refresh(); notify("动作已从草稿删除");
-      }), "danger"));
-      copy.append(commands); card.append(art, copy); actions.append(card);
+      const card = command("", () => openAction(action), `action-card ${character.gender}`);
+      card.dataset.actionId = action.id; card.setAttribute("aria-label", `编辑${action.name}`);
+      const art = node("span", undefined, "action-art");
+      const image = node("img"); image.src = action.preview; image.alt = ""; image.loading = "lazy"; art.append(image);
+      const isDefault = action.id === (character.defaultActionId ?? "idle");
+      art.append(node("span", isDefault ? "默认" : action.enabled ? "已启用" : "已停用", `badge${isDefault ? " draft" : action.enabled ? "" : " neutral"}`));
+      const copy = node("span", undefined, "action-copy");
+      copy.append(node("strong", action.name), node("small", `${action.frameCount} 帧 · ${action.fps} FPS · ${action.loop ? "循环" : "单次"}`));
+      card.append(art, copy); actions.append(card);
     }
-  }
+    const action = character.actions.find((item) => item.id === editingAction) || character.actions.find((item) => item.id === (character.defaultActionId ?? "idle")) || character.actions[0];
+    if (action) openAction(action); else closeAction();
+  } else closeAction();
   $("#latest-version").textContent = state.latest ? `当前更新版本 v${state.latest.version}` : "尚未发布安装包";
+  const platforms = $("#platform-list"); platforms.replaceChildren();
+  for (const [platform, name] of Object.entries(platformNames)) {
+    if (platform === "darwin-aarch64" || platform === "darwin-x86_64") continue;
+    const item = node("div", undefined, "platform-item");
+    const copy = node("div");
+    const published = platform === "darwin-universal" ? state.latest?.installers?.[platform] : state.latest?.platforms[platform];
+    const pending = state.releases.some((release) => release.platform === platform && !release.publishedAt);
+    copy.append(node("strong", name), node("span", published ? `已发布 v${state.latest.version}` : pending ? "待发布" : "未上传", `badge${published ? "" : pending ? " draft" : " neutral"}`));
+    if (published) { const link = node("a", "下载安装包"); link.href = published.url; link.setAttribute("download", ""); copy.append(link); }
+    item.append(icon(platform.startsWith("windows") ? "monitor" : "laptop"), copy); platforms.append(item);
+  }
+  $("#release-count").textContent = `${state.releases.length} 条`;
   const releases = $("#release-list"); releases.replaceChildren();
   if (!state.releases.length) releases.append(node("p", "暂无管理端上传的安装包", "empty"));
   for (const release of state.releases) {
     const row = node("article", undefined, "release");
     const meta = node("div");
-    const current = state.latest?.platforms[release.platform]?.url.endsWith(release.url);
-    meta.append(node("strong", `v${release.version}`), node("span", current ? "当前发布" : release.publishedAt ? "曾发布" : "未发布", `badge${release.publishedAt ? "" : " draft"}`), node("small", release.platform), node("small", new Date(release.createdAt).toLocaleString()));
+    const target = release.platform === "darwin-universal" ? "darwin-aarch64" : release.platform;
+    const current = state.latest?.version === release.version && state.latest.platforms[target]?.url.endsWith(release.url);
+    meta.append(node("strong", `v${release.version}`), node("span", current ? "当前发布" : release.publishedAt ? "曾发布" : "未发布", `badge${release.publishedAt ? "" : " draft"}`), node("small", platformNames[release.platform] || release.platform), node("small", new Date(release.createdAt).toLocaleString()));
     const copy = node("div"); copy.append(node("h2", release.title || "未设置更新标题"), node("p", release.notes || "暂无更新备注"));
     const commands = node("div", undefined, "commands");
-    commands.append(command("编辑备注", () => openRelease(release)), command("发布更新", () => run(async () => {
+    commands.append(command("编辑备注", () => openRelease(release), "", "edit"), command("发布更新", () => run(async () => {
       if (!confirm(`发布 v${release.version}（${release.platform}）？桌面端将按用户设置提示或自动安装。`)) return;
       await request(`/releases/${release.id}/publish`, "POST"); await refresh(); notify("版本更新已发布");
-    }), "primary"));
-    const link = node("a", "下载安装包"); link.href = release.url; link.setAttribute("download", ""); commands.append(link);
+    }), "primary", "upload"));
+    const link = node("a", release.platform.startsWith("darwin") && !release.installerUrl ? "下载更新包" : "下载安装包"); link.prepend(icon("download")); link.href = release.installerUrl || release.url; link.setAttribute("download", ""); commands.append(link);
     row.append(meta, copy, commands); releases.append(row);
   }
   $("#instructions-form").elements.instructions.value = state.instructions;
@@ -177,6 +220,7 @@ function clearPreview() {
   $("#action-preview").hidden = true; $("#action-preview").removeAttribute("src");
   $("#preview-empty").hidden = false; $("#preview-empty").textContent = "暂无预览";
   $(".play-icon").classList.remove("paused");
+  $("#preview-toggle").disabled = true;
 }
 
 /** Play frame previews at the selected action rate. */
@@ -208,13 +252,24 @@ async function loadPreview(bytes, requestId) {
   if (!names.length) throw new Error("ZIP 中没有 PNG 帧");
   previewUrls = names.map((name) => URL.createObjectURL(new Blob([files[name]], { type: "image/png" })));
   $("#action-preview").hidden = false; $("#preview-empty").hidden = true;
+  $("#preview-toggle").disabled = false;
   previewRunning = true; $(".play-icon").classList.add("paused"); tickPreview();
 }
 
-/** Open an action editor and preview its uploaded animation. */
+/** Clear the inline action inspector and stop its preview. */
+function closeAction() {
+  clearPreview(); editingAction = "";
+  $("#action-form").hidden = true; $("#inspector-empty").hidden = false;
+  document.querySelectorAll("[data-action-id]").forEach((item) => { item.classList.remove("active"); item.setAttribute("aria-pressed", "false"); });
+}
+
+/** Select an action in the inspector and preview its uploaded animation. */
 function openAction(action) {
+  if (!selectedCharacter()) return;
   clearPreview();
   editingAction = action?.id || "";
+  $("#action-character-name").textContent = selectedCharacter().name;
+  $("#action-dialog-title").textContent = action ? action.name : "上传动作";
   const form = $("#action-form"); form.reset();
   form.elements.id.readOnly = !!action;
   form.elements.id.value = action?.id || "";
@@ -222,24 +277,71 @@ function openAction(action) {
   form.elements.fps.value = action?.fps || 24;
   form.elements.loop.checked = action?.loop ?? false;
   form.elements.enabled.checked = action?.enabled ?? true;
+  form.elements.isDefault.checked = action ? action.id === (selectedCharacter().defaultActionId ?? "idle") : !selectedCharacter().actions.length;
+  form.elements.isDefault.disabled = !!action && form.elements.isDefault.checked;
+  updateDefaultPlayback();
   form.elements.file.required = !action;
-  $("#action-dialog").showModal();
+  $("#action-form").hidden = false; $("#inspector-empty").hidden = true;
+  $("#delete-action").hidden = !action;
+  document.querySelectorAll("[data-action-id]").forEach((item) => {
+    const active = item.dataset.actionId === editingAction;
+    item.classList.toggle("active", active); item.setAttribute("aria-pressed", String(active));
+  });
   if (action) {
+    $("#action-preview").src = action.preview; $("#action-preview").hidden = false; $("#preview-empty").hidden = true;
     const requestId = previewRequest;
     fetch(action.url).then((response) => { if (!response.ok) throw new Error("预览下载失败"); return response.arrayBuffer(); }).then((bytes) => loadPreview(bytes, requestId)).catch((error) => { if (requestId === previewRequest) notify(error.message, true); });
   }
+}
+
+/** Keep the selected default enabled and looping while editing its playback settings. */
+function updateDefaultPlayback() {
+  const form = $("#action-form");
+  const isDefault = form.elements.isDefault.checked;
+  if (isDefault) { form.elements.loop.checked = true; form.elements.enabled.checked = true; }
+  form.elements.loop.disabled = isDefault;
+  form.elements.enabled.disabled = isDefault;
+}
+
+/** Edit character details without losing the current selection when cancelling. */
+function openCharacter(character) {
+  editingCharacter = character?.id || "";
+  const form = $("#character-form"); form.reset();
+  form.elements.id.value = character?.id || "";
+  form.elements.id.readOnly = !!character;
+  form.elements.name.value = character?.name || "";
+  form.elements.gender.value = character?.gender || "male";
+  form.elements.enabled.checked = character?.enabled ?? true;
+  $("#delete-character").hidden = !character;
+  $("#character-dialog-title").textContent = character ? "编辑角色" : "新增角色";
+  $("#character-dialog").showModal(); form.elements.name.focus();
+}
+
+/** Match the file picker to the updater artifact required by the chosen platform. */
+function updateReleaseFileType() {
+  const form = $("#release-form");
+  const platform = form.elements.platform.value;
+  const extension = platform.startsWith("windows") ? ".exe" : platform.startsWith("darwin") ? ".app.tar.gz" : ".AppImage.tar.gz";
+  form.elements.file.accept = extension;
+  form.elements.installer.required = !editingRelease && platform === "darwin-universal";
+  form.elements.installer.disabled = !!editingRelease || platform !== "darwin-universal";
+  $("#mac-installer-field").hidden = !!editingRelease || platform !== "darwin-universal";
+  $("#release-file-label").textContent = `${platformNames[platform]} ${platform.startsWith("windows") ? "安装包" : "更新包"}（${extension}）`;
 }
 
 /** Open installer upload or edit existing release copy. */
 function openRelease(release) {
   editingRelease = release?.id || "";
   const form = $("#release-form"); form.reset();
+  $("#release-dialog-title").textContent = release ? "编辑更新备注" : "上传版本";
+  $(".signature-details").open = false;
   for (const name of ["version", "platform", "title", "notes"]) if (release) form.elements[name].value = release[name];
   form.elements.version.readOnly = !!release;
   form.elements.platform.disabled = !!release;
   form.elements.file.required = !release;
   form.elements.signature.required = !release;
   form.querySelectorAll(".upload-field").forEach((field) => { field.hidden = !!release; });
+  updateReleaseFileType();
   $("#release-dialog").showModal();
 }
 
@@ -248,28 +350,50 @@ $("#login-form").addEventListener("submit", (event) => { event.preventDefault();
   token = result.token; sessionStorage.setItem("twogether-admin", token); form.elements.password.value = ""; await refresh();
 }); });
 $("#logout").addEventListener("click", logout);
+$("#account-form").addEventListener("submit", (event) => { event.preventDefault(); const form = event.currentTarget; run(async () => {
+  const body = Object.fromEntries(new FormData(form));
+  if (body.newPassword !== body.confirmPassword) throw new Error("两次输入的新密码不一致");
+  const account = await request("/account", "PUT", body);
+  logout();
+  $("#login-form").elements.username.value = account.username;
+  $("#login-form").elements.password.value = "";
+  $("#login-form").elements.password.focus();
+  notify("账号设置已保存，请使用新账号密码重新登录");
+}); });
 document.querySelectorAll("[data-tab]").forEach((button) => button.addEventListener("click", () => {
+  $("#page-heading").textContent = button.querySelector("span").textContent;
   document.querySelectorAll(".view").forEach((view) => { view.hidden = view.id !== button.dataset.tab; });
   document.querySelectorAll("[data-tab]").forEach((tab) => { tab.classList.toggle("active", tab === button); if (tab === button) tab.setAttribute("aria-current", "page"); else tab.removeAttribute("aria-current"); });
 }));
 document.querySelectorAll(".close-dialog").forEach((button) => button.addEventListener("click", () => button.closest("dialog").close()));
-$("#action-dialog").addEventListener("close", clearPreview);
-$("#new-character").addEventListener("click", () => {
-  selectedId = ""; $("#character-editor").hidden = false; $("#character-empty").hidden = true;
-  const form = $("#character-form"); form.reset(); form.elements.id.readOnly = false;
-  $("#delete-character").hidden = true; $("#new-action").hidden = true; $("#action-list").replaceChildren(); form.elements.id.focus();
+$("#cancel-action").addEventListener("click", () => {
+  const action = selectedCharacter()?.actions.find((item) => item.id === editingAction);
+  if (action) openAction(action); else closeAction();
 });
+$("#new-character").addEventListener("click", () => openCharacter());
+$("#empty-new-character").addEventListener("click", () => openCharacter());
+$("#edit-character").addEventListener("click", () => openCharacter(selectedCharacter()));
 $("#character-form").addEventListener("submit", (event) => { event.preventDefault(); const form = event.currentTarget; run(async () => {
   const id = form.elements.id.value;
-  if (!selectedId && state.characters.some((item) => item.id === id)) throw new Error("该角色标识已存在");
+  if (!editingCharacter && state.characters.some((item) => item.id === id)) throw new Error("该角色标识已存在");
   await request(`/characters/${id}`, "PUT", { name: form.elements.name.value, gender: form.elements.gender.value, enabled: form.elements.enabled.checked });
-  selectedId = id; await refresh(); notify("角色已保存，发布后生效");
+  selectedId = id; $("#character-dialog").close(); await refresh(); notify("角色已保存，发布后生效");
 }); });
-$("#delete-character").addEventListener("click", () => run(async () => {
-  if (!confirm(`删除「${selectedCharacter().name}」及其动作？发布后生效。`)) return;
-  await request(`/characters/${selectedId}`, "DELETE"); await refresh(); notify("角色已从草稿删除");
-}));
+/** Confirm deletion from either the character detail or its edit dialog. */
+function deleteCharacter(characterId) { return run(async () => {
+  const character = state.characters.find((item) => item.id === characterId);
+  if (!character || !confirm(`删除「${character.name}」及其动作？发布后生效。`)) return;
+  await request(`/characters/${character.id}`, "DELETE"); $("#character-dialog").close(); await refresh(); notify("角色已从草稿删除");
+}); }
+$("#delete-character").addEventListener("click", () => deleteCharacter(editingCharacter));
+$("#remove-character").addEventListener("click", () => deleteCharacter(selectedId));
 $("#new-action").addEventListener("click", () => openAction());
+$("#action-form").elements.isDefault.addEventListener("change", updateDefaultPlayback);
+$("#delete-action").addEventListener("click", () => run(async () => {
+  const action = selectedCharacter()?.actions.find((item) => item.id === editingAction);
+  if (!action || !confirm(`删除「${action.name}」？发布后桌面端将同步移除该动作。`)) return;
+  await request(`/characters/${selectedId}/actions/${action.id}`, "DELETE"); closeAction(); await refresh(); notify("动作已从草稿删除");
+}));
 $("#action-form").elements.file.addEventListener("change", (event) => {
   clearPreview(); const file = event.currentTarget.files[0], requestId = previewRequest;
   if (!file) return;
@@ -285,18 +409,20 @@ $("#action-form").addEventListener("submit", (event) => { event.preventDefault()
   const id = form.elements.id.value;
   if (!editingAction && selectedCharacter().actions.some((item) => item.id === id)) throw new Error("动作标识已存在，请编辑原动作");
   const file = form.elements.file.files[0];
-  const metadata = { name: form.elements.name.value, fps: Number(form.elements.fps.value), loop: form.elements.loop.checked, enabled: form.elements.enabled.checked };
+  const metadata = { name: form.elements.name.value, fps: Number(form.elements.fps.value), loop: form.elements.loop.checked, enabled: form.elements.enabled.checked, isDefault: form.elements.isDefault.checked };
   if (file) {
     const data = new FormData(); data.set("file", file); for (const [key, value] of Object.entries(metadata)) data.set(key, String(value));
     await upload(`/characters/${selectedId}/actions/${id}/upload`, data);
   } else await request(`/characters/${selectedId}/actions/${id}`, "PUT", metadata);
-  $("#action-dialog").close(); await refresh(); notify("动作已保存，发布后生效");
+  editingAction = id; await refresh(); notify("动作已保存，发布后生效");
 }); });
 $("#publish-content").addEventListener("click", () => run(async () => {
   if (!confirm("发布当前角色和动作？在线桌面端将在10分钟内自动同步，也可手动同步。")) return;
   await request("/publish", "POST"); await refresh(); notify("角色资源已发布");
 }));
 $("#new-release").addEventListener("click", () => openRelease());
+$("#release-form").elements.platform.addEventListener("change", () => { $("#release-form").elements.file.value = ""; $("#release-form").elements.installer.value = ""; updateReleaseFileType(); });
+$("#release-form").elements.signature.addEventListener("invalid", () => { $(".signature-details").open = true; });
 $("#release-form").elements.sigFile.addEventListener("change", async (event) => {
   const file = event.currentTarget.files[0];
   if (file && file.size <= 4096) $("#release-form").elements.signature.value = (await file.text()).trim();
@@ -307,6 +433,7 @@ $("#release-form").addEventListener("submit", (event) => { event.preventDefault(
   else {
     const data = new FormData(form); data.delete("sigFile");
     if (form.elements.file.files[0].size > 512 * 1024 * 1024) throw new Error("安装包不能超过512MB");
+    if (form.elements.installer.files[0]?.size > 512 * 1024 * 1024) throw new Error("DMG 安装包不能超过512MB");
     await upload("/releases", data);
   }
   $("#release-dialog").close(); await refresh(); notify("版本已保存，点击发布更新后生效");

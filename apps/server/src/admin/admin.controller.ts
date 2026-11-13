@@ -1,5 +1,6 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Put, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
-import { FileInterceptor } from "@nestjs/platform-express";
+import { BadRequestException, Body, Controller, Delete, Get, Header, Param, Post, Put, Res, UploadedFile, UploadedFiles, UseGuards, UseInterceptors } from "@nestjs/common";
+import { FileFieldsInterceptor, FileInterceptor } from "@nestjs/platform-express";
+import type { Response } from "express";
 import { diskStorage } from "multer";
 import { mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -46,11 +47,13 @@ export class AdminController {
 
   /** Upload an installer together with its matching updater signature. */
   @Post("releases")
-  @UseInterceptors(FileInterceptor("file", { storage, limits: { fileSize: 512 * 1024 * 1024, fields: 8, fieldSize: 16_384, files: 1 } }))
-  uploadRelease(@Body() body: Record<string, unknown>, @UploadedFile() file?: Express.Multer.File) {
-    if (!file) throw new BadRequestException("请选择安装包");
-    try { return { data: this.content.uploadRelease(body, file.path, file.originalname) }; }
-    finally { rmSync(file.path, { force: true }); }
+  @UseInterceptors(FileFieldsInterceptor([{ name: "file", maxCount: 1 }, { name: "installer", maxCount: 1 }], { storage, limits: { fileSize: 512 * 1024 * 1024, fields: 8, fieldSize: 16_384, files: 2 } }))
+  uploadRelease(@Body() body: Record<string, unknown>, @UploadedFiles() files?: { file?: Express.Multer.File[]; installer?: Express.Multer.File[] }) {
+    const file = files?.file?.[0];
+    try {
+      if (!file) throw new BadRequestException("请选择安装包或更新包");
+      return { data: this.content.uploadRelease(body, file.path, file.originalname, files?.installer?.[0]) };
+    } finally { for (const uploaded of Object.values(files || {}).flat()) rmSync(uploaded.path, { force: true }); }
   }
 
   /** Save update titles and release notes. */
@@ -72,4 +75,13 @@ export class PublicContentController {
 
   /** Return public installer links, notes and installation instructions. */
   @Get("download") download() { return { data: this.content.downloadInfo() }; }
+
+  /** Return a Tauri manifest with this deployment's package URLs, or 204 before a release. */
+  @Get("update")
+  @Header("Cache-Control", "no-store")
+  update(@Res({ passthrough: true }) res: Response) {
+    const latest = this.content.updateInfo();
+    if (!latest) res.status(204);
+    return latest ?? undefined;
+  }
 }

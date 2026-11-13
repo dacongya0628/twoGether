@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 node (Join-Path $PSScriptRoot 'prepare-content.cjs')
 if ($LASTEXITCODE -ne 0) { throw 'Failed to prepare published character resources.' }
@@ -17,7 +17,7 @@ Copy-Item -LiteralPath $installerPath -Destination $downloads -Force
 Copy-Item -LiteralPath "$installerPath.sig" -Destination $downloads -Force
 $manifest = [ordered]@{
     version = $version
-    notes = 'Administrator character and action publishing, offline resource cache, signed installer publishing and editable installation instructions.'
+    notes = '支持在线同步角色与动作、离线使用；完善版本更新和安装说明。'
     pub_date = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
     platforms = @{
         'windows-x86_64' = @{
@@ -29,7 +29,7 @@ $manifest = [ordered]@{
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText((Join-Path $downloads 'latest.json'), ($manifest | ConvertTo-Json -Depth 5) + "`n", $utf8)
 
-$releaseDir = Join-Path $projectRoot 'releases'
+$releaseDir = Join-Path (Split-Path -Parent $projectRoot) 'twoGether-releases'
 New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
 $archivePath = Join-Path $releaseDir "TwoGether_${version}_baota_$(Get-Date -Format 'yyyyMMdd-HHmmss').zip"
 Add-Type -AssemblyName System.IO.Compression
@@ -47,7 +47,7 @@ function Add-ProjectDirectory([string]$directory) {
             continue
         }
         $relativePath = $item.FullName.Substring($projectRoot.Length + 1).Replace('\', '/')
-        if ($item.Name -like '.env*' -and $item.Name -ne '.env.example' -and $relativePath -ne 'apps/desktop/.env.production') { continue }
+        if ($item.Name -like '.env*' -and $item.Name -ne '.env.example' -and $relativePath -notin @('apps/desktop/.env.production', 'apps/desktop/.env.development')) { continue }
         if ($item.Name -like '.tauri-updater.key*' -or $item.Name -match '\.(log|pdb|tsbuildinfo)$' -or $item.Name -in @('.DS_Store', 'Thumbs.db', 'Desktop.ini')) { continue }
         [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $item.FullName, $relativePath, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
         $script:entryCount += 1
