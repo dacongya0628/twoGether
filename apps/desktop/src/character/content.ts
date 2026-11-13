@@ -9,6 +9,7 @@ interface RemoteAction {
   loop: boolean;
   sha256: string;
   url: string;
+  preview?: string;
   frameCount: number;
 }
 interface Catalog {
@@ -104,35 +105,50 @@ async function fetchPack(action: RemoteAction): Promise<ArrayBuffer> {
 /** Load only the selected character while retaining all published choices and working resources on failure. */
 async function activate(catalog: Catalog, online: boolean, characterId: string) {
   validate(catalog);
-  const selected = catalog.characters.find((item) => item.id === characterId) ?? catalog.characters[0];
+  const selected = catalog.characters.find((item) => item.id === characterId);
   const revision = JSON.stringify([catalog.revision, selected?.id ?? ""]);
   if (revision === contentRevision.value) return;
   const urls: string[] = [];
   try {
-    const characters: { id: string; name: string; defaultActionId?: string; actions: AnimationConfig[] }[] = [];
+    const characters: { id: string; name: string; preview?: string; defaultActionId?: string; actions: AnimationConfig[] }[] = [];
     for (const character of catalog.characters) {
-      const actions: AnimationConfig[] = [];
-      for (const action of character.id === selected?.id ? character.actions : []) {
-        const bytes = online ? await fetchPack(action) : await read<ArrayBuffer>("packs", action.sha256);
-        if (!bytes) throw new Error("本地资源不完整");
-        const files = await expand(new Uint8Array(bytes));
-        const names = Object.keys(files).sort();
-        if (names.length !== action.frameCount) throw new Error("资源帧数不一致");
-        const frames = names.map((name) => {
-          const url = URL.createObjectURL(new Blob([files[name] as BlobPart], { type: "image/png" }));
-          urls.push(url);
-          return url;
-        });
-        // Decode every frame before committing so broken artwork cannot replace working content.
-        for (const frame of frames) {
-          const image = new Image();
-          image.src = frame;
-          await image.decode();
-          if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth > 2048 || image.naturalHeight > 2048) throw new Error("图片尺寸不正确");
+      const actions: AnimationConfig[] = character.id === selected?.id ? [] : character.actions.map((action) => ({
+        actionId: action.id, label: action.name, fps: action.fps, loop: action.loop, durationMs: 0, frames: [],
+      }));
+      const selectedActions = character.id === selected?.id ? character.actions : [];
+      // Bound archive and image concurrency to avoid serial waits and excessive memory use.
+      for (let start = 0; start < selectedActions.length; start += 3) {
+        const batch = await Promise.allSettled(selectedActions.slice(start, start + 3).map(async (action) => {
+          const bytes = online ? await fetchPack(action) : await read<ArrayBuffer>("packs", action.sha256);
+          if (!bytes) throw new Error("本地资源不完整");
+          const files = await expand(new Uint8Array(bytes));
+          const names = Object.keys(files).sort();
+          if (names.length !== action.frameCount) throw new Error("资源帧数不一致");
+          const frames = names.map((name) => {
+            const url = URL.createObjectURL(new Blob([files[name] as BlobPart], { type: "image/png" }));
+            urls.push(url);
+            return url;
+          });
+          // Decode every frame before committing so broken artwork cannot replace working content.
+          for (let index = 0; index < frames.length; index += 8) {
+            await Promise.all(frames.slice(index, index + 8).map(async (frame) => {
+              const image = new Image();
+              image.src = frame;
+              await image.decode();
+              if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth > 2048 || image.naturalHeight > 2048) throw new Error("图片尺寸不正确");
+            }));
+          }
+          return { actionId: action.id, label: action.name, fps: action.fps, loop: action.loop, durationMs: 0, frames };
+        }));
+        for (const result of batch) {
+          if (result.status === "rejected") throw result.reason;
+          actions.push(result.value);
         }
-        actions.push({ actionId: action.id, label: action.name, fps: action.fps, loop: action.loop, durationMs: 0, frames });
       }
-      characters.push({ id: character.id, name: character.name, defaultActionId: character.defaultActionId ?? "idle", actions });
+      const defaultAction = character.actions.find((item) => item.id === (character.defaultActionId ?? "idle"));
+      const preview = defaultAction?.preview === `/downloads/content/${defaultAction?.sha256}.png`
+        ? new URL(defaultAction.preview, import.meta.env.VITE_SAY_PAGE_URL ?? apiBaseUrl()).href : undefined;
+      characters.push({ id: character.id, name: character.name, preview, defaultActionId: character.defaultActionId ?? "idle", actions });
     }
     if (online) await write("settings", "catalog", catalog);
     const previous = activeUrls.splice(0, activeUrls.length, ...urls);
@@ -150,7 +166,7 @@ export async function restoreContent(characterId: string): Promise<boolean> {
     const catalog = await read<Catalog>("settings", "catalog");
     if (catalog) {
       await activate(catalog, false, characterId);
-      return true;
+      return !characterId || catalog.characters.some((item) => item.id === characterId);
     }
   } catch { /* Leave the character list empty when no complete published cache is available. */ }
   return false;

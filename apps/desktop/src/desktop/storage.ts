@@ -27,7 +27,7 @@ export interface PetWindowState {
 }
 
 const DEFAULT_STATE: PetWindowState = {
-  characterId: "male",
+  characterId: "",
   x: 80,
   y: 80,
   scale: 1,
@@ -52,7 +52,7 @@ function normalizeFps(value: unknown): number {
 export async function loadPetState(): Promise<PetWindowState> {
   const saved = await store.get<PetWindowState>("pet");
   const merged = { ...DEFAULT_STATE, ...(saved ?? {}) };
-  merged.characterId = typeof saved?.characterId === "string" && /^[a-z][a-z0-9_-]{0,39}$/.test(saved.characterId) ? saved.characterId : "male";
+  merged.characterId = typeof saved?.characterId === "string" && /^[a-z][a-z0-9_-]{0,39}$/.test(saved.characterId) ? saved.characterId : "";
   merged.fps = normalizeFps(merged.fps);
   merged.alwaysOnTop = saved?.alwaysOnTop ?? DEFAULT_STATE.alwaysOnTop;
   merged.reminders = normalizeReminders(saved?.reminders ?? merged.reminders);

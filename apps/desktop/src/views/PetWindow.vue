@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import CharacterView from "../character/CharacterView.vue";
-import { CHARACTER_FPS, getActions, getCharacters, getDefaultAction, contentRevision, type ActionId, type CharacterId } from "../character/animations";
+import { CHARACTER_FPS, getAction, getActions, getCharacters, getDefaultAction, contentRevision, type ActionId, type CharacterId } from "../character/animations";
 import { restoreContent, syncContent } from "../character/content";
 import {
   getWindowPosition,
@@ -39,7 +39,7 @@ import type { ReminderSettings } from "../desktop/reminders";
 import { checkForUpdate } from "../desktop/updater";
 
 const action = ref<ActionId>("idle");
-const characterId = ref<CharacterId>("male");
+const characterId = ref<CharacterId>("");
 const availableActions = computed(() => getActions(characterId.value));
 const playback = ref(0);
 let petHeight = 380;
@@ -290,12 +290,7 @@ onMounted(async () => {
 
   const state = await loadPetState();
   characterId.value = state.characterId;
-  await restoreContent(characterId.value);
-  await syncContent(characterId.value).catch(() => {});
-  if (getCharacters().length && !getCharacters().some((item) => item.id === characterId.value)) {
-    characterId.value = getCharacters()[0].id;
-    await savePetState({ characterId: characterId.value });
-  }
+  if (!characterId.value) await openPanelWindow();
   playAction(getDefaultAction(characterId.value));
   scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
   fps.value = state.fps ?? CHARACTER_FPS;
@@ -309,15 +304,16 @@ onMounted(async () => {
   connectInbox(inboxCode);
 
   unsubscribers.push(watch(contentRevision, () => {
-    if (getCharacters().length && !getCharacters().some((item) => item.id === characterId.value)) {
-      characterId.value = getCharacters()[0].id;
+    if (characterId.value && !getCharacters().some((item) => item.id === characterId.value)) {
+      characterId.value = "";
       void savePetState({ characterId: characterId.value });
+      void openPanelWindow();
     }
     playAction(getDefaultAction(characterId.value));
     connectInbox(inboxCode);
   }));
-  unsubscribers.push(await listen("twogether://content/sync", () => { void syncContent(characterId.value).catch(() => {}); }));
-  contentTimer = window.setInterval(() => { void syncContent(characterId.value).catch(() => {}); }, 10 * 60_000);
+  unsubscribers.push(await listen("twogether://content/sync", () => { void restoreContent(characterId.value); }));
+  contentTimer = window.setInterval(() => { if (characterId.value) void syncContent(characterId.value).catch(() => {}); }, 10 * 60_000);
 
   reminderRunner = new ReminderRunner(showBubble);
   reminderRunner.restart(state.reminders);
@@ -325,8 +321,10 @@ onMounted(async () => {
   unsubscribers.push(await onAction(playAction));
   unsubscribers.push(
     await onCharacter(async (nextCharacter) => {
-      await syncContent(nextCharacter).catch(() => restoreContent(nextCharacter));
-      if (!getActions(nextCharacter).length) return;
+      if (!await restoreContent(nextCharacter) && nextCharacter) {
+        await syncContent(nextCharacter).catch(() => {});
+      }
+      if (nextCharacter && !getAction(getDefaultAction(nextCharacter), nextCharacter).frames.length) return;
       characterId.value = nextCharacter;
       playAction(getDefaultAction(characterId.value));
       connectInbox(inboxCode);
@@ -368,6 +366,9 @@ onMounted(async () => {
       todayMailCount.value = totalToday;
     }),
   );
+  if (characterId.value) {
+    void restoreContent(characterId.value).then(() => syncContent(characterId.value)).catch(() => {});
+  }
   void checkForUpdate(state.updateMode).catch(() => {
     // A failed startup check must not interrupt the pet window.
   });

@@ -40,7 +40,7 @@ import donateWechatUrl from "../assets/donate/wx.jpg";
 import donateAlipayUrl from "../assets/donate/zfb.jpg";
 
 const scale = ref(1);
-const characterId = ref<CharacterId>("male");
+const characterId = ref<CharacterId>("");
 const fps = ref(CHARACTER_FPS);
 const clickThrough = ref(false);
 const alwaysOnTop = ref(true);
@@ -84,19 +84,19 @@ const unreadCount = computed(() => mails.value.filter((item) => !item.read).leng
 const characterChoices = computed(getCharacters);
 
 /** Refresh published artwork while retaining the current offline resources on failure. */
-async function refreshContent() {
+async function refreshContent(notify = true) {
   if (contentBusy.value) return false;
   contentBusy.value = true;
-  contentStatus.value = "正在同步所选角色…";
+  contentStatus.value = characterId.value ? "正在同步所选角色…" : "正在加载角色列表…";
   try {
     await syncContent(characterId.value);
-    await emit("twogether://content/sync");
-    if (getCharacters().length && !getCharacters().some((item) => item.id === characterId.value)) {
-      characterId.value = getCharacters()[0].id;
+    if (notify && characterId.value) await emit("twogether://content/sync");
+    if (characterId.value && !getCharacters().some((item) => item.id === characterId.value)) {
+      characterId.value = "";
       await savePetState({ characterId: characterId.value });
       await emitCharacter(characterId.value);
     }
-    contentStatus.value = "所选角色已同步";
+    contentStatus.value = characterId.value ? "所选角色已同步" : "请选择一个角色";
     return true;
   } catch (error) {
     if (await restoreContent(characterId.value)) {
@@ -148,9 +148,6 @@ onMounted(async () => {
   void refreshStatistics();
   const state = await loadPetState();
   characterId.value = state.characterId;
-  await restoreContent(characterId.value);
-  await refreshContent();
-  contentTimer = window.setInterval(() => { void refreshContent(); }, 10 * 60_000);
   scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
   fps.value = state.fps ?? CHARACTER_FPS;
   clickThrough.value = state.clickThrough;
@@ -169,6 +166,13 @@ onMounted(async () => {
   } catch {
     autoStart.value = false;
   }
+  await restoreContent("");
+  void syncContent("").then(() => {
+    contentStatus.value = characterId.value ? "" : "请选择一个角色";
+  }).catch(() => {
+    contentStatus.value = "角色列表加载失败，请稍后重试";
+  });
+  contentTimer = window.setInterval(() => { void refreshContent(); }, 10 * 60_000);
 });
 
 onUnmounted(() => {
@@ -189,7 +193,7 @@ async function triggerAction(actionId: ActionId) {
 /** Load the selected character before saving it; retain the previous selection on failure. */
 async function onCharacterChange() {
   const previous = (await loadPetState()).characterId;
-  if (!await refreshContent()) {
+  if (!await refreshContent(false)) {
     characterId.value = previous;
     return;
   }
@@ -410,13 +414,13 @@ async function copyShareUrl() {
 
       <div v-show="activeTab === 'pet'" class="page-content">
         <section class="section">
-          <div class="section-heading"><h2>选择你的伙伴</h2><button type="button" class="icon-button" title="同步所选角色" aria-label="同步所选角色" :disabled="contentBusy" @click="refreshContent"><RefreshCw :size="16" :class="{ spinning: contentBusy }" /></button></div>
+          <div class="section-heading"><h2>选择你的伙伴</h2><button type="button" class="icon-button" :title="characterId ? '同步所选角色' : '刷新角色列表'" :aria-label="characterId ? '同步所选角色' : '刷新角色列表'" :disabled="contentBusy" @click="refreshContent()"><RefreshCw :size="16" :class="{ spinning: contentBusy }" /></button></div>
           <p v-if="contentStatus" class="status" role="status">{{ contentStatus }}</p>
           <p v-if="!characterChoices.length" class="status" role="status">暂无可用角色</p>
           <div class="character-options" role="group" aria-label="角色选择">
             <label v-for="choice in characterChoices" :key="choice.id" class="character-option" :class="[choice.id, { selected: characterId === choice.id }]">
               <input v-model="characterId" type="radio" name="character" :value="choice.id" :disabled="contentBusy" @change="onCharacterChange" />
-              <div class="portrait"><img v-if="choice.preview" :src="choice.preview" :alt="choice.label" /><PawPrint v-else :size="48" aria-hidden="true" /></div>
+              <div class="portrait"><img v-if="choice.preview" :src="choice.preview" :alt="choice.label" loading="lazy" /><PawPrint v-else :size="32" aria-hidden="true" /></div>
               <div class="character-caption"><span>{{ choice.label }}</span><Check v-if="characterId === choice.id" :size="16" /></div>
             </label>
           </div>
@@ -605,15 +609,17 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
 .tag { display: inline-block; padding: 3px 7px; border-radius: 4px; background: #fff0f4; color: #ad5a75; font-size: 10px; font-weight: 500; }
 .tag.mint { background: #edf7f1; color: #59856b; }
 .count { color: #a29ba6; font-size: 11px; font-weight: 400; }
-.character-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.character-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .character-option { position: relative; display: grid; border: 1px solid #e9e7ed; border-radius: 8px; overflow: hidden; cursor: pointer; background: #f6f8fb; }
 .character-option.female { background: #fff5f7; }
 .character-option.selected { border-color: #cc7893; box-shadow: 0 0 0 1px #cc7893; }
 .character-option:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
 .character-option > input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-.portrait { height: 172px; padding: 12px 0 0; display: flex; align-items: flex-end; justify-content: center; }
+.portrait { height: 100px; padding: 8px 0 0; display: flex; align-items: flex-end; justify-content: center; }
 .portrait img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: center bottom; }
-.character-caption { display: flex; align-items: center; justify-content: space-between; height: 37px; padding: 0 12px; font-weight: 600; background: rgba(255,255,255,.75); }
+.character-caption { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 32px; padding: 6px 8px; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; background: rgba(255,255,255,.75); }
+.character-caption span { min-width: 0; }
+.character-caption svg { flex-shrink: 0; }
 .character-caption svg { color: var(--accent); }
 .action-list { display: flex; gap: 10px; }
 .action-button { display: flex; align-items: center; justify-content: center; gap: 9px; min-width: 0; flex: 1; height: 46px; padding: 0 9px; border: 1px solid #e9e5e9; border-radius: 7px; background: #fff; }
@@ -697,8 +703,7 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
   nav button em { position: absolute; right: 3px; top: 2px; }
   .page-header { min-height: 83px; padding: 16px; }
   .page-content { padding: 0 16px 16px; }
-  .portrait { height: 140px; }
-  .character-options { gap: 10px; }
+  .character-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .schedule-fields { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .reminder-item { padding: 12px; }
   .notification-options { gap: 15px; }

@@ -154,7 +154,10 @@ async function play(actionId: ActionId) {
   frameIndex = 0;
   lastTs = 0;
 
-  if (!playingFrames.length) return;
+  if (!playingFrames.length) {
+    canvasRef.value?.getContext("2d")?.clearRect(0, 0, drawW, drawH);
+    return;
+  }
 
   const size = await loadCharacterSize(props.character);
   if (request !== playRequest) return;

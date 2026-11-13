@@ -10,17 +10,17 @@ export type ActionId = string;
 export type CharacterId = string;
 
 export const contentRevision = shallowRef("");
-const remoteCharacters = shallowRef<{ id: string; name: string; defaultActionId?: ActionId; actions: AnimationConfig[] }[] | null>(null);
+const remoteCharacters = shallowRef<{ id: string; name: string; preview?: string; defaultActionId?: ActionId; actions: AnimationConfig[] }[] | null>(null);
 
 /** Replace the active catalog only after every resource has been verified and cached. */
-export function applyCharacterCatalog(revision: string, characters: { id: string; name: string; defaultActionId?: ActionId; actions: AnimationConfig[] }[]) {
+export function applyCharacterCatalog(revision: string, characters: { id: string; name: string; preview?: string; defaultActionId?: ActionId; actions: AnimationConfig[] }[]) {
   remoteCharacters.value = characters;
   contentRevision.value = revision;
 }
 
 /** Build choices only from the published catalog or its last complete offline cache. */
 export function getCharacters() {
-  return remoteCharacters.value?.map((item) => ({ id: item.id, label: item.name, preview: getAction(getDefaultAction(item.id), item.id).frames[0] })) ?? [];
+  return remoteCharacters.value?.map((item) => ({ id: item.id, label: item.name, preview: getAction(getDefaultAction(item.id), item.id).frames[0] ?? item.preview })) ?? [];
 }
 
 export interface AnimationConfig {
@@ -34,18 +34,18 @@ export interface AnimationConfig {
 
 /** Expose published actions, including an empty list after all characters are removed. */
 export function getActions(characterId: CharacterId): AnimationConfig[] {
-  const character = remoteCharacters.value?.find((item) => item.id === characterId) ?? remoteCharacters.value?.[0];
+  const character = remoteCharacters.value?.find((item) => item.id === characterId);
   return character?.actions ?? [];
 }
 
 /** Use each published character's default, retaining idle for older catalogs. */
 export function getDefaultAction(characterId: CharacterId): ActionId {
-  const character = remoteCharacters.value?.find((item) => item.id === characterId) ?? remoteCharacters.value?.[0];
+  const character = remoteCharacters.value?.find((item) => item.id === characterId);
   return character?.defaultActionId ?? "idle";
 }
 
 /** Fall back to the selected character's default when an unsupported action arrives. */
-export function getAction(actionId: ActionId, characterId: CharacterId = "male"): AnimationConfig {
+export function getAction(actionId: ActionId, characterId: CharacterId = ""): AnimationConfig {
   const actions = getActions(characterId);
   return actions.find((item) => item.actionId === actionId) ?? actions.find((item) => item.actionId === getDefaultAction(characterId)) ?? actions[0] ?? {
     actionId: "idle", label: "待机", frames: [], fps: CHARACTER_FPS, durationMs: 0, loop: true,
