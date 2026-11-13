@@ -1,33 +1,6 @@
 # 桌面端更新发布
 
-更新清单固定为 `https://twogether.dacongya.cn/downloads/latest.json`，对应服务器站点根目录 `apps/say/downloads/latest.json`。首次启用更新器的安装包需要用户手动安装；之后才能从应用内更新。
-
-日常发布可在管理端上传签名安装包、填写更新备注并发布，网页下载区随发布结果同步。以下为手动维护更新清单的步骤。
-
-1. 妥善备份本机 `apps/desktop/.tauri-updater.key`。私钥不能提交、上传到网站或随安装包分发；丢失后旧客户端将无法验证新更新。
-2. 发布新版本时同步修改 `apps/desktop/src-tauri/tauri.conf.json` 与 `apps/desktop/package.json` 的版本号，并使用同一私钥构建：
-
-   ```powershell
-   $env:TAURI_SIGNING_PRIVATE_KEY = (Resolve-Path apps/desktop/.tauri-updater.key).Path
-   pnpm build:desktop
-   ```
-
-3. 将 `apps/desktop/src-tauri/target/release/bundle/nsis/` 下新版本的 `TwoGether_<版本>_x64-setup.exe` 上传到网站的 `apps/say/downloads/`。保留旧版安装包供旧链接使用。
-4. 读取同目录对应的 `.exe.sig` **文件内容**，写入服务器上的 `apps/say/downloads/latest.json`（不是 `.sig` 的 URL）：
-
-   ```json
-   {
-     "version": "0.1.3",
-     "platforms": {
-       "windows-x86_64": {
-         "url": "https://twogether.dacongya.cn/downloads/TwoGether_0.1.3_x64-setup.exe",
-         "signature": "此处填写该 exe.sig 文件的完整内容"
-       }
-     }
-   }
-   ```
-
-5. 确认安装包和清单可通过 HTTPS 访问，再用上一版已安装的客户端测试更新；尚未发布 macOS 更新包时不要添加 `darwin-*` 项。
+双击项目根目录的 `build-desktop.cmd`，或执行 `pnpm release:desktop`。工具自动递增版本、编译签名并整理上传文件。完整操作单独放在 [桌面端一键打包](../../deploy/DESKTOP_RELEASE.md)，README 不重复维护发布步骤。
 
 控制面板可选择“确认后安装”或“自动安装”，应用启动时检查一次，也可手动检查。自动安装会下载、显示安装进度并重启应用。
 

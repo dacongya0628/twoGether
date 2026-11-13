@@ -30,20 +30,11 @@ pnpm dev:desktop
 开发环境初始管理员为 `admin` / `TwoGether-local-2026`；首次登录使用 `.env` 中的 `ADMIN_USERNAME`、`ADMIN_PASSWORD`（未配置时使用开发默认值）。登录后可在“账号设置”直接修改账号和密码，需验证当前密码，保存后重新登录。保存的账号优先于环境变量，保存在管理数据卷，重启和更新部署后继续生效。
 桌面开发模式自动使用本地接口，正式构建继续使用 `.env.production` 中的线上地址。
 开发版的业务接口、素材和版本检测均使用 `http://127.0.0.1:5926`；`pnpm dev:desktop` 自动加载 `tauri.dev.conf.json`。正式构建不加载该配置，使用线上 HTTPS 地址。版本接口按当前部署重写下载地址，本地不会使用清单中遗留的线上安装包地址。
-本地检查完成后再按 `deploy/SERVER_UPDATE.md` 打包和更新服务器，ZIP 输出到项目同级的 `twoGether-releases` 文件夹；该文档提供每次上传后可直接复用的部署命令。
+发布操作单独维护：[桌面端一键打包](deploy/DESKTOP_RELEASE.md)、[服务器部署更新](deploy/SERVER_UPDATE.md)。
 
 ### macOS 安装包
 
-当前下载目录只有 Windows `.exe`，尚未生成 Mac 安装包。网页只提供一个 macOS 通用版 `.dmg`，适用于 Intel 和苹果 M 系列芯片；`.app.tar.gz` 和 `.sig` 仅供自动更新使用，不展示在公开下载页。
-在已安装 Xcode 命令行工具、Rust、Node.js 和 pnpm 的 Mac 上，配置原有更新签名私钥环境变量 `TAURI_SIGNING_PRIVATE_KEY` 及其密码后构建：
-
-```bash
-pnpm install
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
-pnpm --filter @twogether/desktop tauri build --target universal-apple-darwin --bundles app,dmg
-```
-
-产物位于 `apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/`。管理端选择“macOS 通用版”，一次上传 `.dmg`、同次构建的 `.app.tar.gz` 和更新包对应的 `.sig` 后发布；服务端自动为两种芯片写入更新清单。Mac 版本须在 Mac 上构建并实机验证后才能提供下载。
+macOS 通用版需在 Mac 上构建，具体步骤见 [桌面端一键打包](deploy/DESKTOP_RELEASE.md)。
 
 ### 阶段一快速启动（Windows）
 
@@ -54,11 +45,7 @@ pnpm install
 pnpm dev:desktop
 ```
 
-打包：
-
-```bash
-pnpm build:desktop
-```
+发布安装包使用项目根目录 `build-desktop.cmd` 或 `pnpm release:desktop`，详见 [桌面端一键打包](deploy/DESKTOP_RELEASE.md)。
 
 桌面端位于 `apps/desktop`。系统托盘可打开控制面板、显示/隐藏角色、退出。
 

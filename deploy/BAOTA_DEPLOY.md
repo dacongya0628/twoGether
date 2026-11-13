@@ -51,7 +51,7 @@ curl -fsS https://twogether.dacongya.cn/downloads/latest.json
 curl -I https://twogether.dacongya.cn/admin/
 ```
 
-仅更新服务器时执行 `powershell -NoProfile -ExecutionPolicy Bypass -File deploy/package-release.ps1 -ServerOnly`，无需构建桌面端。桌面程序功能变更时另行提高版本号、使用原私钥构建签名安装包，再通过管理端发布。
+仅更新服务器时执行 `powershell -NoProfile -ExecutionPolicy Bypass -File deploy/package-release.ps1 -ServerOnly`，无需构建桌面端。桌面程序功能变更时双击项目根目录的 `build-desktop.cmd` 或执行 `pnpm release:desktop`，自动递增版本号、签名构建并整理上传文件，再通过管理端发布。完整步骤见 [桌面端一键打包](DESKTOP_RELEASE.md)。
 
 部署 ZIP 和 SHA256 校验文件输出到项目同级的 `twoGether-releases` 文件夹，不放入项目目录。先按 README 的本地检查步骤验证，再执行上述打包命令。
 
