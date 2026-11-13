@@ -73,17 +73,17 @@
               <h2>下载桌面端</h2>
               <p>把小家伙装到电脑上，留言和动作会实时出现在桌宠身边～</p>
             </div>
-            <span class="version-pill">v0.1.4</span>
+            <span class="version-pill">暂未发布</span>
           </div>
           <div class="download-grid">
-            <a
+            <button
               class="download-btn win"
-              href="/downloads/TwoGether_0.1.4_x64-setup.exe"
-              download
+              type="button"
+              disabled
             >
               <strong>Windows</strong>
-              <span>安装包 · .exe</span>
-            </a>
+              <span>暂未发布</span>
+            </button>
             <button
               class="download-btn mac"
               type="button"
@@ -266,7 +266,7 @@
             const copy = document.createElement("p"); copy.textContent = content;
             block.append(heading, copy); document.querySelector(".download-card").append(block);
           }
-        } catch { /* Keep the bundled download link when the API is unavailable. */ }
+        } catch { /* Keep downloads unavailable until publication can be loaded. */ }
       }
       void refreshDownloads();
 

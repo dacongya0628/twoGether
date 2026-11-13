@@ -48,6 +48,7 @@ function main() {
   cargoSections[packageIndex] = cargoSections[packageIndex].replace(/^version\s*=\s*"[^"]+"/m, `version = "${version}"`);
 
   const env = { ...process.env };
+  env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ??= "";
   if (!env.TAURI_SIGNING_PRIVATE_KEY) {
     const key = path.join(root, "apps/desktop/.tauri-updater.key");
     if (!fs.existsSync(key)) throw new Error("缺少 apps/desktop/.tauri-updater.key，请先放回原来的更新签名私钥。");

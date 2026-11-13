@@ -8,7 +8,7 @@ import type { AdminState, ContentAction, ContentCatalog, ContentCharacter, Relea
 const ID = /^[a-z][a-z0-9_-]{0,39}$/;
 const PLATFORMS = ["windows-x86_64", "darwin-universal", "darwin-x86_64", "darwin-aarch64", "linux-x86_64"];
 const DEFAULT_INSTRUCTIONS = "Windows：下载安装包后双击安装。\nmacOS：下载通用版 DMG，打开后将 TwoGether 拖入应用程序文件夹，适用于 Intel 和苹果 M 系列芯片。";
-const PUBLIC_KEY = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlCOTg1QTdGQ0FDRDk0NTMKUldSVGxNM0tmMXFZbTFSWmtDQXZ2bnV0QjV3VzRjdUF6bEhuclRVY2tRZjFhSkZaNzdWWEh4USsK";
+const PUBLIC_KEY = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQwNzhDRjM4RkFCNDIzRTQKUldUa0k3VDZPTTk0MExLRXl0dmhIYVBjME5LRjNDbjduaGt0M2VMdklJUnRUYm5vaGhTcVVSRUoK";
 
 /** Reject malformed management input before it reaches persisted state. */
 function text(value: unknown, max: number, required = true): string {
