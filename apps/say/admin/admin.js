@@ -188,6 +188,9 @@ function render() {
     const pending = state.releases.some((release) => release.platform === platform && !release.publishedAt);
     copy.append(node("strong", name), node("span", published ? `已发布 v${state.latest.version}` : pending ? "待发布" : "未上传", `badge${published ? "" : pending ? " draft" : " neutral"}`));
     if (published) { const link = node("a", "下载安装包"); link.href = published.url; link.setAttribute("download", ""); copy.append(link); }
+    const target = platform === "darwin-universal" ? "darwin-aarch64" : platform;
+    const current = state.releases.find((release) => release.platform === platform && release.version === state.latest?.version && state.latest.platforms[target]?.url.endsWith(release.url));
+    if (current) copy.append(command("替换安装包", () => openRelease(current, true), "", "upload"));
     item.append(icon(platform.startsWith("windows") ? "monitor" : "laptop"), copy); platforms.append(item);
   }
   $("#release-count").textContent = `${state.releases.length} 条`;
@@ -201,7 +204,7 @@ function render() {
     meta.append(node("strong", `v${release.version}`), node("span", current ? "当前发布" : release.publishedAt ? "曾发布" : "未发布", `badge${release.publishedAt ? "" : " draft"}`), node("small", platformNames[release.platform] || release.platform), node("small", new Date(release.createdAt).toLocaleString()));
     const copy = node("div"); copy.append(node("h2", release.title || "未设置更新标题"), node("p", release.notes || "暂无更新备注"));
     const commands = node("div", undefined, "commands");
-    commands.append(command("编辑备注", () => openRelease(release), "", "edit"), command("发布更新", () => run(async () => {
+    commands.append(command("编辑或替换", () => openRelease(release), "", "edit"), command("发布更新", () => run(async () => {
       if (!confirm(`发布 v${release.version}（${release.platform}）？桌面端将按用户设置提示或自动安装。`)) return;
       await request(`/releases/${release.id}/publish`, "POST"); await refresh(); notify("版本更新已发布");
     }), "primary", "upload"));
@@ -323,7 +326,7 @@ function updateReleaseFileType() {
   const platform = form.elements.platform.value;
   const extension = platform.startsWith("windows") ? ".exe" : platform.startsWith("darwin") ? ".app.tar.gz" : ".AppImage.tar.gz";
   form.elements.file.accept = extension;
-  const replacing = !editingRelease || !!form.elements.file.files[0];
+  const replacing = form.elements.file.required || !!form.elements.file.files[0];
   form.elements.installer.required = replacing && platform === "darwin-universal";
   form.elements.installer.disabled = platform !== "darwin-universal";
   $("#mac-installer-field").hidden = platform !== "darwin-universal";
@@ -332,18 +335,27 @@ function updateReleaseFileType() {
 }
 
 /** Open installer upload or edit existing release copy. */
-function openRelease(release) {
+function openRelease(release, replace = false) {
   editingRelease = release?.id || "";
   const form = $("#release-form"); form.reset();
-  $("#release-dialog-title").textContent = release ? "编辑或替换安装包" : "上传版本";
+  clearReleaseSignature();
+  $("#release-dialog-title").textContent = replace ? "替换安装包" : release ? "编辑或替换安装包" : "上传版本";
   $(".signature-details").open = false;
   for (const name of ["version", "platform", "title", "notes"]) if (release) form.elements[name].value = release[name];
   form.elements.version.readOnly = !!release;
   form.elements.platform.disabled = !!release;
-  form.elements.file.required = !release;
+  form.elements.file.required = !release || replace;
   form.elements.signature.required = !release;
   updateReleaseFileType();
   $("#release-dialog").showModal();
+}
+
+/** Require a matching signature after the selected update artifact changes. */
+function clearReleaseSignature() {
+  const form = $("#release-form");
+  form.elements.sigFile.value = "";
+  form.elements.sigFile.setCustomValidity("");
+  form.elements.signature.value = "";
 }
 
 $("#login-form").addEventListener("submit", (event) => { event.preventDefault(); const form = event.currentTarget; run(async () => {
@@ -422,17 +434,26 @@ $("#publish-content").addEventListener("click", () => run(async () => {
   await request("/publish", "POST"); await refresh(); notify("角色资源已发布");
 }));
 $("#new-release").addEventListener("click", () => openRelease());
-$("#release-form").elements.platform.addEventListener("change", () => { $("#release-form").elements.file.value = ""; $("#release-form").elements.installer.value = ""; updateReleaseFileType(); });
-$("#release-form").elements.file.addEventListener("change", updateReleaseFileType);
+$("#release-form").elements.platform.addEventListener("change", () => { $("#release-form").elements.file.value = ""; $("#release-form").elements.installer.value = ""; clearReleaseSignature(); updateReleaseFileType(); });
+$("#release-form").elements.file.addEventListener("change", () => { clearReleaseSignature(); updateReleaseFileType(); });
 $("#release-form").elements.signature.addEventListener("invalid", () => { $(".signature-details").open = true; });
 $("#release-form").elements.sigFile.addEventListener("change", async (event) => {
-  const file = event.currentTarget.files[0];
-  if (file && file.size <= 4096) $("#release-form").elements.signature.value = (await file.text()).trim();
-  else if (file) notify("签名文件超过4KB", true);
+  const input = event.currentTarget, form = input.form, file = input.files[0];
+  input.setCustomValidity("");
+  form.elements.signature.value = "";
+  if (!file) return;
+  if (file.size > 4096) { input.setCustomValidity("签名文件超过4KB"); notify("签名文件超过4KB", true); return; }
+  try {
+    const signature = (await file.text()).trim();
+    if (input.files[0] === file) form.elements.signature.value = signature;
+  } catch {
+    if (input.files[0] === file) notify("无法读取签名文件，请重新选择", true);
+  }
 });
 $("#release-form").addEventListener("submit", (event) => { event.preventDefault(); const form = event.currentTarget; run(async () => {
   if (!editingRelease || form.elements.file.files[0]) {
     const data = new FormData(form); data.delete("sigFile");
+    data.set("platform", form.elements.platform.value);
     if (form.elements.file.files[0].size > 512 * 1024 * 1024) throw new Error("安装包不能超过512MB");
     if (form.elements.installer.files[0]?.size > 512 * 1024 * 1024) throw new Error("DMG 安装包不能超过512MB");
     await upload("/releases", data);

@@ -44,6 +44,7 @@ export class ContentService {
     };
     // Deploying a newly compiled version can replace the public updater manifest independently.
     if (existsSync(join(this.downloads, "latest.json"))) this.state.latest = JSON.parse(readFileSync(join(this.downloads, "latest.json"), "utf8"));
+    this.restorePublishedReleases();
     // Update only the old built-in copy, preserving administrator-edited instructions.
     if (["Windows：下载安装包后双击安装。\nmacOS：下载对应芯片版本，将 TwoGether 拖入应用程序文件夹。", "Windows：下载安装包后双击安装。\nmacOS：安装包发布后，下载对应芯片版本，将 TwoGether 拖入应用程序文件夹。"].includes(this.state.instructions)) this.state.instructions = DEFAULT_INSTRUCTIONS;
     // Existing characters keep idle as their default without changing published artwork.
@@ -51,6 +52,31 @@ export class ContentService {
       if (!character.defaultActionId && character.actions.some((action) => action.id === "idle")) character.defaultActionId = "idle";
     }
     this.save();
+  }
+
+  /** Recover current releases when downloads survived a reset of management data. */
+  private restorePublishedReleases() {
+    const latest = this.state.latest;
+    if (!latest) return;
+    const mac = latest.platforms["darwin-aarch64"], intel = latest.platforms["darwin-x86_64"];
+    const universal = mac && intel && mac.url === intel.url && mac.signature === intel.signature;
+    for (const [target, artifact] of Object.entries(latest.platforms)) {
+      if (!PLATFORMS.includes(target) || (universal && target === "darwin-x86_64")) continue;
+      const platform = universal && target === "darwin-aarch64" ? "darwin-universal" : target;
+      const url = new URL(artifact.url, "https://twogether.dacongya.cn").pathname;
+      if (!/^\/downloads\/[^/\\]+$/.test(url)) continue;
+      const existing = this.state.releases.find((item) => item.version === latest.version && item.platform === platform && (item.url === url || item.url === artifact.url));
+      if (existing) { existing.publishedAt ||= latest.pub_date; continue; }
+      const title = latest.title || "";
+      const notes = title && latest.notes.startsWith(`${title}\n\n`) ? latest.notes.slice(title.length + 2) : latest.notes;
+      const release: Release = { id: randomUUID(), version: latest.version, platform, title, notes, url, signature: artifact.signature, createdAt: latest.pub_date, publishedAt: latest.pub_date };
+      const installer = latest.installers?.[platform];
+      if (installer) {
+        const installerUrl = new URL(installer.url, "https://twogether.dacongya.cn").pathname;
+        if (/^\/downloads\/[^/\\]+$/.test(installerUrl)) release.installerUrl = installerUrl;
+      }
+      this.state.releases.unshift(release);
+    }
   }
 
   /** Atomically replace JSON so interrupted writes preserve the previous state. */
