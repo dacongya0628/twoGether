@@ -19,6 +19,7 @@ interface Catalog {
 const ID = /^[a-z][a-z0-9_-]{0,39}$/;
 const activeUrls: string[] = [];
 let pending: Promise<void> | undefined;
+let pendingCharacterId: string | undefined;
 let database: Promise<IDBDatabase> | undefined;
 
 /** Open persistent resource storage shared by the panel and pet windows. */
@@ -100,16 +101,18 @@ async function fetchPack(action: RemoteAction): Promise<ArrayBuffer> {
   return bytes;
 }
 
-/** Load a full catalog before replacing working resources, retaining the old catalog on failure. */
-async function activate(catalog: Catalog, online: boolean) {
+/** Load only the selected character while retaining all published choices and working resources on failure. */
+async function activate(catalog: Catalog, online: boolean, characterId: string) {
   validate(catalog);
-  if (catalog.revision === contentRevision.value) return;
+  const selected = catalog.characters.find((item) => item.id === characterId) ?? catalog.characters[0];
+  const revision = JSON.stringify([catalog.revision, selected?.id ?? ""]);
+  if (revision === contentRevision.value) return;
   const urls: string[] = [];
   try {
     const characters: { id: string; name: string; defaultActionId?: string; actions: AnimationConfig[] }[] = [];
     for (const character of catalog.characters) {
       const actions: AnimationConfig[] = [];
-      for (const action of character.actions) {
+      for (const action of character.id === selected?.id ? character.actions : []) {
         const bytes = online ? await fetchPack(action) : await read<ArrayBuffer>("packs", action.sha256);
         if (!bytes) throw new Error("本地资源不完整");
         const files = await expand(new Uint8Array(bytes));
@@ -133,7 +136,7 @@ async function activate(catalog: Catalog, online: boolean) {
     }
     if (online) await write("settings", "catalog", catalog);
     const previous = activeUrls.splice(0, activeUrls.length, ...urls);
-    applyCharacterCatalog(catalog.revision, characters);
+    applyCharacterCatalog(revision, characters);
     previous.forEach((url) => URL.revokeObjectURL(url));
   } catch (error) {
     urls.forEach((url) => URL.revokeObjectURL(url));
@@ -142,19 +145,25 @@ async function activate(catalog: Catalog, online: boolean) {
 }
 
 /** Restore offline resources immediately; synchronization failures leave them available. */
-export async function restoreContent(): Promise<void> {
+export async function restoreContent(characterId: string): Promise<boolean> {
   try {
     const catalog = await read<Catalog>("settings", "catalog");
-    if (catalog) await activate(catalog, false);
+    if (catalog) {
+      await activate(catalog, false, characterId);
+      return true;
+    }
   } catch { /* Leave the character list empty when no complete published cache is available. */ }
+  return false;
 }
 
-/** Deduplicate checks in each window and fetch new artwork only for changed revisions. */
-export function syncContent(): Promise<void> {
-  return pending ??= (async () => {
+/** Deduplicate checks for the same character and serialize selection changes within each window. */
+export function syncContent(characterId: string): Promise<void> {
+  if (pending) return pendingCharacterId === characterId ? pending : pending.catch(() => {}).then(() => syncContent(characterId));
+  pendingCharacterId = characterId;
+  return pending = (async () => {
     const response = await fetch(`${apiBaseUrl()}/content/catalog`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
     if (!response.ok) throw new Error("无法获取角色目录");
     const json = await response.json();
-    await activate(validate(json.data), true);
+    await activate(validate(json.data), true, characterId);
   })().finally(() => { pending = undefined; });
 }

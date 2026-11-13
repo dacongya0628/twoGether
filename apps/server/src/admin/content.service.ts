@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
-import { closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { unzipSync, zipSync } from "fflate";
 import type { AdminState, ContentAction, ContentCatalog, ContentCharacter, Release } from "./content.types";
@@ -222,7 +222,7 @@ export class ContentService {
     } catch { throw new BadRequestException("安装包签名校验失败，请使用本项目签名的安装包和对应 .sig 内容"); }
   }
 
-  /** Store a signed installer as an unpublished release, using generated safe filenames. */
+  /** Store a signed installer, replacing a matching version and platform if present. */
   uploadRelease(body: Record<string, unknown>, path: string, originalName: string, installer?: { path: string; originalname: string }) {
     const version = text(body.version, 30);
     if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) throw new BadRequestException("版本号格式为 0.1.4");
@@ -242,18 +242,30 @@ export class ContentService {
       } finally { closeSync(descriptor); }
     }
     this.verifyInstaller(path, signature);
-    const releaseId = randomUUID();
-    const filename = `TwoGether_${version}_${platform}_${releaseId}${extension}`;
+    const target = platform === "darwin-universal" ? "darwin-aarch64" : platform;
+    const current = this.state.latest?.version === version ? this.state.latest.platforms[target]?.url : undefined;
+    const matching = (item: Release) => item.version === version && item.platform === platform;
+    const existing = this.state.releases.find((item) => matching(item) && current?.endsWith(item.url))
+      ?? this.state.releases.find(matching);
+    const wasCurrent = !!existing && !!current?.endsWith(existing.url);
+    const releaseId = existing?.id ?? randomUUID();
+    const filename = `TwoGether_${version}_${platform}_${randomUUID()}${extension}`;
     // Uploads and downloads can be on different Docker filesystems.
     copyFileSync(path, join(this.downloads, filename));
-    const release: Release = { id: releaseId, version, platform, title, notes, signature, url: `/downloads/${filename}`, createdAt: new Date().toISOString() };
+    const release: Release = { id: releaseId, version, platform, title, notes, signature, url: `/downloads/${filename}`, createdAt: new Date().toISOString(), publishedAt: existing?.publishedAt };
     if (installer) {
-      const installerName = `TwoGether_${version}_universal_${releaseId}.dmg`;
+      const installerName = `TwoGether_${version}_universal_${randomUUID()}.dmg`;
       copyFileSync(installer.path, join(this.downloads, installerName));
       release.installerUrl = `/downloads/${installerName}`;
     }
+    if (existing) this.state.releases.splice(this.state.releases.indexOf(existing), 1);
     this.state.releases.unshift(release);
-    this.save();
+    if (wasCurrent) this.publishRelease(release.id);
+    else this.save();
+    if (existing) {
+      rmSync(join(this.downloads, existing.url.slice("/downloads/".length)), { force: true });
+      if (existing.installerUrl) rmSync(join(this.downloads, existing.installerUrl.slice("/downloads/".length)), { force: true });
+    }
     return release;
   }
 

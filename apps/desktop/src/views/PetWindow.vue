@@ -290,7 +290,8 @@ onMounted(async () => {
 
   const state = await loadPetState();
   characterId.value = state.characterId;
-  await syncContent().catch(() => restoreContent());
+  await restoreContent(characterId.value);
+  await syncContent(characterId.value).catch(() => {});
   if (getCharacters().length && !getCharacters().some((item) => item.id === characterId.value)) {
     characterId.value = getCharacters()[0].id;
     await savePetState({ characterId: characterId.value });
@@ -315,15 +316,17 @@ onMounted(async () => {
     playAction(getDefaultAction(characterId.value));
     connectInbox(inboxCode);
   }));
-  unsubscribers.push(await listen("twogether://content/sync", () => { void syncContent().catch(() => {}); }));
-  contentTimer = window.setInterval(() => { void syncContent().catch(() => {}); }, 10 * 60_000);
+  unsubscribers.push(await listen("twogether://content/sync", () => { void syncContent(characterId.value).catch(() => {}); }));
+  contentTimer = window.setInterval(() => { void syncContent(characterId.value).catch(() => {}); }, 10 * 60_000);
 
   reminderRunner = new ReminderRunner(showBubble);
   reminderRunner.restart(state.reminders);
 
   unsubscribers.push(await onAction(playAction));
   unsubscribers.push(
-    await onCharacter((nextCharacter) => {
+    await onCharacter(async (nextCharacter) => {
+      await syncContent(nextCharacter).catch(() => restoreContent(nextCharacter));
+      if (!getActions(nextCharacter).length) return;
       characterId.value = nextCharacter;
       playAction(getDefaultAction(characterId.value));
       connectInbox(inboxCode);

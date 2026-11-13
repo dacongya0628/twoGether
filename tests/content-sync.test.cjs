@@ -37,3 +37,114 @@ test("resource archives retain the API origin fallback without a website overrid
   await f.fetchPack(f.action);
   assert.equal(f.requests[0], "https://twogether.dacongya.cn" + f.action.url);
 });
+
+// Exercise selection, caching and rollback with real archive and integrity checks.
+function selectionFixture() {
+  const local = createRequire(path.join(desktop, "package.json"));
+  const { zipSync, unzip } = local("fflate");
+  const cache = { packs: new Map(), settings: new Map() };
+  const requests = [];
+  const archives = new Map();
+  const catalog = { revision: "v1", characters: ["male", "female"].map((id, index) => {
+    const bytes = zipSync({ "frame_0000.png": new Uint8Array([index + 1]) });
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const url = `/downloads/content/${sha256}.zip`;
+    archives.set(url, bytes);
+    return { id, name: id, actions: [{ id: "idle", name: "Idle", fps: 24, loop: true, sha256, url, frameCount: 1 }] };
+  }) };
+  const modules = {};
+  const compile = source => ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  vm.runInNewContext(compile(fs.readFileSync(path.join(desktop, "src/character/animations.ts"), "utf8")), {
+    exports: modules, require: name => local(name),
+  });
+  const exports = {};
+  let objectId = 0;
+  let offline = false;
+  class ResourceURL extends URL {
+    static createObjectURL() { return `blob:test-${++objectId}`; }
+    static revokeObjectURL() {}
+  }
+  class Image {
+    naturalWidth = 32;
+    naturalHeight = 32;
+    async decode() {}
+  }
+  const source = fs.readFileSync(path.join(desktop, "src/character/content.ts"), "utf8").replaceAll("import.meta.env", "environment");
+  vm.runInNewContext(compile(source) + "\nread = cacheRead; write = cacheWrite;", {
+    exports, environment: {}, URL: ResourceURL, Image, Blob, Uint8Array, AbortSignal, crypto: webcrypto,
+    cacheRead: async (store, key) => cache[store].get(key),
+    cacheWrite: async (store, key, value) => { cache[store].set(key, structuredClone(value)); },
+    require: name => name === "../api/client" ? { apiBaseUrl: () => "https://example.test/api/v1" } : name === "./animations" ? modules : { unzip },
+    fetch: async url => {
+      requests.push(String(url));
+      if (offline) throw new Error("offline");
+      if (String(url).endsWith("/content/catalog")) return Response.json({ data: catalog });
+      const bytes = archives.get(new URL(url).pathname);
+      return bytes ? new Response(bytes) : new Response(null, { status: 404 });
+    },
+  });
+  return { ...exports, ...modules, catalog, cache, archives, requests, setOffline: value => { offline = value; } };
+}
+
+test("synchronizing one character retains every choice without downloading other characters", async () => {
+  const f = selectionFixture();
+  f.archives.delete(f.catalog.characters[1].actions[0].url);
+  await f.syncContent("male");
+  assert.deepEqual(Array.from(f.getCharacters(), item => item.id), ["male", "female"]);
+  assert.equal(f.getActions("male")[0].frames.length, 1);
+  assert.equal(f.getActions("female").length, 0);
+  assert.equal(f.requests.filter(url => url.includes("/downloads/")).length, 1);
+});
+
+test("switching characters at the same revision loads only the new selection and reuses cached archives", async () => {
+  const f = selectionFixture();
+  await f.syncContent("male");
+  const firstRevision = f.contentRevision.value;
+  await f.syncContent("female");
+  assert.notEqual(f.contentRevision.value, firstRevision);
+  assert.equal(f.getActions("female")[0].frames.length, 1);
+  assert.equal(f.getActions("male").length, 0);
+  await f.syncContent("male");
+  assert.equal(f.requests.filter(url => url.includes("/downloads/")).length, 2);
+});
+
+test("failed selection preserves the working character and cached selections restore offline", async () => {
+  const f = selectionFixture();
+  await f.syncContent("male");
+  const revision = f.contentRevision.value;
+  const female = f.catalog.characters[1].actions[0];
+  const archive = f.archives.get(female.url);
+  f.archives.delete(female.url);
+  await assert.rejects(f.syncContent("female"), /资源下载失败/);
+  assert.equal(f.contentRevision.value, revision);
+  assert.equal(f.getActions("male")[0].frames.length, 1);
+  assert.equal(await f.restoreContent("female"), false);
+  f.archives.set(female.url, archive);
+  await f.syncContent("female");
+  f.setOffline(true);
+  assert.equal(await f.restoreContent("male"), true);
+  assert.equal(f.getActions("male")[0].frames.length, 1);
+  assert.equal(await f.restoreContent("female"), true);
+  assert.equal(f.getActions("female")[0].frames.length, 1);
+});
+
+test("concurrent checks deduplicate the same selection and complete a different selection afterward", async () => {
+  const f = selectionFixture();
+  const first = f.syncContent("male");
+  assert.equal(f.syncContent("male"), first);
+  await Promise.all([first, f.syncContent("female")]);
+  assert.equal(f.getActions("female")[0].frames.length, 1);
+  assert.equal(f.requests.filter(url => url.includes("/downloads/")).length, 2);
+});
+
+test("a removed selection falls back to the first published character and an empty catalog downloads nothing", async () => {
+  const f = selectionFixture();
+  await f.syncContent("deleted");
+  assert.equal(f.getActions("male")[0].frames.length, 1);
+  assert.equal(f.requests.filter(url => url.includes("/downloads/")).length, 1);
+  f.catalog.revision = "v2";
+  f.catalog.characters = [];
+  await f.syncContent("male");
+  assert.equal(f.getCharacters().length, 0);
+  assert.equal(f.requests.filter(url => url.includes("/downloads/")).length, 1);
+});

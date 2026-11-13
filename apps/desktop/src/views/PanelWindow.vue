@@ -85,20 +85,27 @@ const characterChoices = computed(getCharacters);
 
 /** Refresh published artwork while retaining the current offline resources on failure. */
 async function refreshContent() {
-  if (contentBusy.value) return;
+  if (contentBusy.value) return false;
   contentBusy.value = true;
-  contentStatus.value = "正在同步角色资源…";
+  contentStatus.value = "正在同步所选角色…";
   try {
-    await syncContent();
+    await syncContent(characterId.value);
     await emit("twogether://content/sync");
     if (getCharacters().length && !getCharacters().some((item) => item.id === characterId.value)) {
       characterId.value = getCharacters()[0].id;
-      await onCharacterChange();
+      await savePetState({ characterId: characterId.value });
+      await emitCharacter(characterId.value);
     }
-    contentStatus.value = "角色资源已同步";
+    contentStatus.value = "所选角色已同步";
+    return true;
   } catch (error) {
+    if (await restoreContent(characterId.value)) {
+      contentStatus.value = "已加载本地缓存的角色资源";
+      return true;
+    }
     const detail = error instanceof Error ? error.message : String(error);
     contentStatus.value = `${getCharacters().length ? "同步失败，继续使用已缓存的发布资源" : "同步失败，暂无可用的角色资源"}：${detail}`;
+    return false;
   }
   finally { contentBusy.value = false; }
 }
@@ -141,8 +148,8 @@ onMounted(async () => {
   void refreshStatistics();
   const state = await loadPetState();
   characterId.value = state.characterId;
-  await syncContent().catch(() => restoreContent());
-  void refreshContent();
+  await restoreContent(characterId.value);
+  await refreshContent();
   contentTimer = window.setInterval(() => { void refreshContent(); }, 10 * 60_000);
   scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
   fps.value = state.fps ?? CHARACTER_FPS;
@@ -179,8 +186,13 @@ async function triggerAction(actionId: ActionId) {
   await emitAction(actionId);
 }
 
-/** Persist character selection and apply it to the pet immediately. */
+/** Load the selected character before saving it; retain the previous selection on failure. */
 async function onCharacterChange() {
+  const previous = (await loadPetState()).characterId;
+  if (!await refreshContent()) {
+    characterId.value = previous;
+    return;
+  }
   await savePetState({ characterId: characterId.value });
   await emitCharacter(characterId.value);
 }
@@ -398,13 +410,13 @@ async function copyShareUrl() {
 
       <div v-show="activeTab === 'pet'" class="page-content">
         <section class="section">
-          <div class="section-heading"><h2>选择你的伙伴</h2><button type="button" class="icon-button" title="同步角色资源" aria-label="同步角色资源" :disabled="contentBusy" @click="refreshContent"><RefreshCw :size="16" :class="{ spinning: contentBusy }" /></button></div>
+          <div class="section-heading"><h2>选择你的伙伴</h2><button type="button" class="icon-button" title="同步所选角色" aria-label="同步所选角色" :disabled="contentBusy" @click="refreshContent"><RefreshCw :size="16" :class="{ spinning: contentBusy }" /></button></div>
           <p v-if="contentStatus" class="status" role="status">{{ contentStatus }}</p>
           <p v-if="!characterChoices.length" class="status" role="status">暂无可用角色</p>
           <div class="character-options" role="group" aria-label="角色选择">
             <label v-for="choice in characterChoices" :key="choice.id" class="character-option" :class="[choice.id, { selected: characterId === choice.id }]">
-              <input v-model="characterId" type="radio" name="character" :value="choice.id" @change="onCharacterChange" />
-              <div class="portrait"><img :src="choice.preview" :alt="choice.label" /></div>
+              <input v-model="characterId" type="radio" name="character" :value="choice.id" :disabled="contentBusy" @change="onCharacterChange" />
+              <div class="portrait"><img v-if="choice.preview" :src="choice.preview" :alt="choice.label" /><PawPrint v-else :size="48" aria-hidden="true" /></div>
               <div class="character-caption"><span>{{ choice.label }}</span><Check v-if="characterId === choice.id" :size="16" /></div>
             </label>
           </div>
