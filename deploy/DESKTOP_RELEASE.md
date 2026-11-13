@@ -61,6 +61,8 @@ pnpm release:desktop --current-version
 
 ## macOS 通用版
 
+没有 Mac 电脑时，使用 [Mac 云端打包流程](MACOS_CLOUD_BUILD.md)：在 Windows 上同步代码、点击 GitHub Actions 构建，再下载产物上传管理端。以下本地构建步骤仅适用于已有 Mac 的情况。
+
 Mac 包必须在安装了 Xcode 命令行工具、Rust、Node.js 和 pnpm 的 Mac 上构建，Windows 双击入口只生成 Windows 包。
 
 将 Windows 打包后同步了版本号的源码更新到 Mac，并把原签名私钥放到 Mac 项目的 `apps/desktop/.tauri-updater.key`。在项目根目录执行：

@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { unzipSync, zipSync } from "fflate";
 import type { AdminState, ContentAction, ContentCatalog, ContentCharacter, Release } from "./content.types";
@@ -244,11 +244,12 @@ export class ContentService {
     this.verifyInstaller(path, signature);
     const releaseId = randomUUID();
     const filename = `TwoGether_${version}_${platform}_${releaseId}${extension}`;
-    renameSync(path, join(this.downloads, filename));
+    // Uploads and downloads can be on different Docker filesystems.
+    copyFileSync(path, join(this.downloads, filename));
     const release: Release = { id: releaseId, version, platform, title, notes, signature, url: `/downloads/${filename}`, createdAt: new Date().toISOString() };
     if (installer) {
       const installerName = `TwoGether_${version}_universal_${releaseId}.dmg`;
-      renameSync(installer.path, join(this.downloads, installerName));
+      copyFileSync(installer.path, join(this.downloads, installerName));
       release.installerUrl = `/downloads/${installerName}`;
     }
     this.state.releases.unshift(release);

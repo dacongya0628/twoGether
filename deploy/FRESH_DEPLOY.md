@@ -89,6 +89,8 @@ bash deploy/update.sh
 
 ## 6. macOS 和后续更新
 
+没有 Mac 电脑时，按 [Mac 云端打包流程](MACOS_CLOUD_BUILD.md) 在 GitHub Actions 构建，下载三个文件后在现有管理端发布，不需要自己准备 Mac。以下命令仅用于已有 Mac 的本地构建方式。
+
 需要 Mac 包时，在 Mac 上同步当前 `0.0.1` 源码和新的私钥，执行 `pnpm release:desktop --current-version`。将同次输出的 DMG、`TwoGether.app.tar.gz` 和对应 SIG，以相同的 `0.0.1` 版本上传管理端“macOS 通用版”，保存并发布。Mac 编译环境见 [桌面打包文档](DESKTOP_RELEASE.md)。
 
 后续新版本双击 `build-desktop.cmd`，版本按 `0.0.2`、`0.0.3` 递增，继续使用本次生成的密钥。只改桌面端时通过管理端发布安装包；改了服务器时重新生成 ZIP，按 [服务器日常更新流程](SERVER_UPDATE.md) 更新，保留数据。
