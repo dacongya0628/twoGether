@@ -89,7 +89,7 @@ async function fetchPack(action: RemoteAction): Promise<ArrayBuffer> {
   const cached = await read<ArrayBuffer>("packs", action.sha256);
   if (cached) return cached;
   const url = new URL(action.url, import.meta.env.VITE_SAY_PAGE_URL ?? apiBaseUrl());
-  const response = await fetch(url, { signal: AbortSignal.timeout(120_000) });
+  const response = await fetch(url, { signal: AbortSignal.timeout(15 * 60_000) });
   if (!response.ok || Number(response.headers.get("content-length")) > 270 * 1024 * 1024) throw new Error("资源下载失败或超出大小限制");
   const bytes = await response.arrayBuffer();
   if (bytes.byteLength > 270 * 1024 * 1024) throw new Error("资源包过大");

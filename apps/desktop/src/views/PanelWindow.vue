@@ -96,7 +96,10 @@ async function refreshContent() {
       await onCharacterChange();
     }
     contentStatus.value = "角色资源已同步";
-  } catch { contentStatus.value = getCharacters().length ? "同步失败，继续使用已缓存的发布资源" : "同步失败，暂无可用的角色资源"; }
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    contentStatus.value = `${getCharacters().length ? "同步失败，继续使用已缓存的发布资源" : "同步失败，暂无可用的角色资源"}：${detail}`;
+  }
   finally { contentBusy.value = false; }
 }
 
