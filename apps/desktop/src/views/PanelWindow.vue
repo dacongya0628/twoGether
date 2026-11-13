@@ -62,7 +62,7 @@ const updateStatus = ref("");
 const updateBusy = ref(false);
 let unlistenMail: (() => void) | undefined;
 
-const sayPageBase = import.meta.env.VITE_SAY_PAGE_URL ?? "http://127.0.0.1:5926";
+const sayPageBase = import.meta.env.VITE_SAY_PAGE_URL ?? "https://twogether.dacongya.cn";
 const shareUrl = computed(() => {
   const base = sayPageBase.replace(/\/$/, "");
   const params = new URLSearchParams({ code: inboxCode.value });

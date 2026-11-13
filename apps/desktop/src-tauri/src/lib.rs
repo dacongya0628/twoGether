@@ -4,6 +4,8 @@ use tauri::{
     AppHandle, Manager, WindowEvent,
 };
 
+mod activity;
+
 #[derive(serde::Deserialize)]
 struct HitRegion {
     x: i32,
@@ -93,9 +95,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_panel,
             set_pet_visible,
-            set_pet_hit_regions
+            set_pet_hit_regions,
+            activity::get_activity_stats,
+            activity::set_keyboard_counting
         ])
         .setup(|app| {
+            activity::init(app.handle())?;
             let show_pet = MenuItem::with_id(app, "show_pet", "显示角色", true, None::<&str>)?;
             let hide_pet = MenuItem::with_id(app, "hide_pet", "隐藏角色", true, None::<&str>)?;
             let open_panel_item =
@@ -127,6 +132,13 @@ pub fn run() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                if let Some(activity) = app.try_state::<std::sync::Arc<activity::Activity>>() {
+                    if let Err(error) = activity.save() { eprintln!("Activity exit save failed: {error}"); }
+                }
+            }
+        });
 }

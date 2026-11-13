@@ -1,4 +1,4 @@
-const DEFAULT_BASE = "http://127.0.0.1:9424/api/v1";
+const DEFAULT_BASE = "https://twogether.dacongya.cn/api/v1";
 
 export class ApiError extends Error {
   constructor(

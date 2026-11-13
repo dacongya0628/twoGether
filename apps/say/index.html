@@ -358,6 +358,13 @@
         transition: transform 0.12s ease, filter 0.12s ease;
       }
 
+      .download-btn:disabled {
+        font: inherit;
+        text-align: left;
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+
       .download-btn:hover {
         transform: translateY(-1px);
         filter: brightness(1.02);
@@ -591,25 +598,25 @@
               <h2>下载桌面端</h2>
               <p>把小家伙装到电脑上，留言和动作会实时出现在桌宠身边～</p>
             </div>
-            <span class="version-pill">v0.1.0</span>
+            <span class="version-pill">v0.1.1</span>
           </div>
           <div class="download-grid">
             <a
               class="download-btn win"
-              href="/downloads/TwoGether_0.1.0_x64-setup.exe"
+              href="/downloads/TwoGether_0.1.1_x64-setup.exe"
               download
             >
               <strong>Windows</strong>
               <span>安装包 · .exe</span>
             </a>
-            <a
+            <button
               class="download-btn mac"
-              href="/downloads/TwoGether_0.1.0_aarch64.dmg"
-              download
+              type="button"
+              disabled
             >
               <strong>macOS</strong>
-              <span>安装包 · .dmg</span>
-            </a>
+              <span>暂未发布</span>
+            </button>
           </div>
           <p class="download-stats" aria-live="polite">
             <span>下载 <strong id="download-count">—</strong> 次</span>
@@ -654,13 +661,7 @@
       const params = new URLSearchParams(location.search);
       const code = (params.get("code") || "").trim().toUpperCase();
       const ownerName = (params.get("name") || "").trim().slice(0, 20);
-      const defaultApi =
-        location.port === "" || location.port === "80" || location.port === "443"
-          ? location.origin + "/api/v1"
-          : location.protocol +
-            "//" +
-            (location.hostname || "127.0.0.1") +
-            ":9424/api/v1";
+      const defaultApi = "https://twogether.dacongya.cn/api/v1";
       const apiBase = (params.get("api") || defaultApi).replace(/\/$/, "");
       const form = document.getElementById("say-form");
       const input = document.getElementById("text");
@@ -674,7 +675,7 @@
       const actionButtons = Array.from(
         document.querySelectorAll("#action-row [data-action]"),
       );
-      const downloadButtons = Array.from(document.querySelectorAll(".download-btn"));
+      const downloadButtons = Array.from(document.querySelectorAll("a.download-btn[href]"));
       const downloadCount = document.getElementById("download-count");
       const installCount = document.getElementById("install-count");
       const feedbackForm = document.getElementById("feedback-form");

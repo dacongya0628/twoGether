@@ -3,14 +3,14 @@ services:
     image: mysql:8.4
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: root
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
       MYSQL_DATABASE: twogether
       MYSQL_USER: twogether
-      MYSQL_PASSWORD: twogether
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-twogether}
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot"]
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 -uroot"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -34,10 +34,10 @@ services:
     environment:
       NODE_ENV: production
       PORT: 9424
-      DATABASE_URL: mysql://twogether:twogether@mysql:3306/twogether
+      DATABASE_URL: mysql://twogether:${MYSQL_PASSWORD:-twogether}@mysql:3306/twogether
       REDIS_URL: redis://redis:6379
     ports:
-      - "9424:9424"
+      - "127.0.0.1:9424:9424"
     depends_on:
       mysql:
         condition: service_healthy
@@ -49,7 +49,7 @@ services:
           "CMD",
           "node",
           "-e",
-          "fetch('http://127.0.0.1:9424/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+          "fetch('http://127.0.0.1:9424/api/v1/health').then(r=>r.json()).then(v=>process.exit(v.status==='ok'&&v.database==='up'?0:1)).catch(()=>process.exit(1))",
         ]
       interval: 10s
       timeout: 5s

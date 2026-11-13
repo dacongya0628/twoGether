@@ -5,6 +5,8 @@
 **/.turbo
 **/coverage
 apps/desktop
+apps/say
+releases
 **/*.md
 .env
 .env.*

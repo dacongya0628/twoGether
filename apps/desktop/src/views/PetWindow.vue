@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
+import { invoke } from "@tauri-apps/api/core";
 import CharacterView from "../character/CharacterView.vue";
 import { ACTIONS, getAction, type ActionId, type CharacterId } from "../character/animations";
 import {
@@ -42,6 +43,17 @@ const fps = ref(12);
 const menuOpen = ref(false);
 const bubbleText = ref("");
 const todayMailCount = ref(0);
+const activityVisible = ref(false);
+const activityStats = ref<{
+  companionMs: number;
+  keyPresses: number;
+  keyboardEnabled: boolean;
+  keyboardStatus: "disabled" | "listening" | "permission_required" | "unavailable";
+} | null>(null);
+const activityError = ref("");
+const keyboardSaving = ref(false);
+let activityTimer: number | undefined;
+let activityLoading = false;
 let actionTimer: number | undefined;
 let menuTimer: number | undefined;
 let bubbleTimer: number | undefined;
@@ -55,6 +67,65 @@ const BUBBLE_MS = 5000;
 /** Bubble shows at most 2 lines × 15 chars so it won't cover the head. */
 const BUBBLE_CHARS_PER_LINE = 15;
 const BUBBLE_MAX_LINES = 2;
+
+const companionTime = computed(() => {
+  if (!activityStats.value) return "--";
+  const seconds = Math.floor(activityStats.value.companionMs / 1000);
+  return `${Math.floor(seconds / 3600)}时${Math.floor(seconds / 60) % 60}分${seconds % 60}秒`;
+});
+
+const keyboardStatus = computed(() => {
+  if (activityError.value) return activityError.value;
+  switch (activityStats.value?.keyboardStatus) {
+    case "listening": return "统计中";
+    case "permission_required": return "需授权输入监控";
+    case "unavailable": return "暂不可用";
+    default: return "未开启";
+  }
+});
+
+/** Refresh the process-wide totals only while the hover panel is open. */
+async function refreshActivity() {
+  if (activityLoading) return;
+  activityLoading = true;
+  try {
+    activityStats.value = await invoke("get_activity_stats");
+    activityError.value = "";
+  } catch {
+    activityError.value = "统计读取失败";
+  } finally {
+    activityLoading = false;
+  }
+}
+
+/** Open the panel when the pointer touches the character. */
+function showActivity() {
+  activityVisible.value = true;
+  void refreshActivity();
+  if (!activityTimer) activityTimer = window.setInterval(refreshActivity, 1000);
+}
+
+/** Stop polling after the pointer leaves the character and its controls. */
+function hideActivity() {
+  activityVisible.value = false;
+  if (activityTimer) window.clearInterval(activityTimer);
+  activityTimer = undefined;
+}
+
+/** Enable native counting only after opting in; macOS requests Input Monitoring. */
+async function toggleKeyboard(event: Event) {
+  const input = event.target as HTMLInputElement;
+  keyboardSaving.value = true;
+  try {
+    await invoke("set_keyboard_counting", { enabled: input.checked });
+    await refreshActivity();
+  } catch {
+    input.checked = activityStats.value?.keyboardEnabled ?? false;
+    activityError.value = "设置保存失败";
+  } finally {
+    keyboardSaving.value = false;
+  }
+}
 
 /** Soft-wrap and truncate for bubble preview; full text stays in panel history. */
 function formatBubbleText(text: string): string {
@@ -167,7 +238,7 @@ async function reportInstallation() {
 function updateHitRegions() {
   const ratio = window.devicePixelRatio;
   const regions = Array.from(
-    document.querySelectorAll<HTMLElement>(".pet-stage .stage, .pet-stage .bubble, .pet-stage .bubble-tail, .pet-stage .envelope, .pet-stage .badge, .pet-stage .orb"),
+    document.querySelectorAll<HTMLElement>(".pet-stage .stage, .pet-stage .activity-panel, .pet-stage .bubble, .pet-stage .bubble-tail, .pet-stage .envelope, .pet-stage .badge, .pet-stage .orb"),
     (element) => {
       const rect = element.getBoundingClientRect();
       const x = Math.floor(rect.left * ratio);
@@ -276,6 +347,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  hideActivity();
   if (actionTimer) window.clearTimeout(actionTimer);
   if (menuTimer) window.clearTimeout(menuTimer);
   if (bubbleTimer) window.clearTimeout(bubbleTimer);
@@ -289,7 +361,17 @@ onUnmounted(() => {
 
 <template>
   <div class="pet-root" @mousedown.self="menuOpen = false">
-    <div class="pet-stage" :style="{ transform: `translateX(-50%) scale(${scale})` }">
+    <div class="pet-stage" :style="{ transform: `translateX(-50%) scale(${scale})` }" @pointerleave="hideActivity">
+      <section v-if="activityVisible && !menuOpen && !bubbleText" class="activity-panel" aria-label="今日统计" @pointerenter="showActivity">
+        <dl>
+          <div><dt>今日陪伴时长</dt><dd>{{ companionTime }}</dd></div>
+          <div><dt>今日键盘敲击次数</dt><dd>{{ activityStats ? `${activityStats.keyPresses.toLocaleString()} 次` : '--' }}</dd></div>
+        </dl>
+        <div class="activity-controls">
+          <label><input type="checkbox" :checked="activityStats?.keyboardEnabled ?? false" :disabled="keyboardSaving || !activityStats" @change="toggleKeyboard" />键盘统计</label>
+          <span :title="activityStats?.keyboardStatus === 'permission_required' ? '请在 macOS 系统设置的隐私与安全性中允许输入监控，授权后重启应用。' : keyboardStatus" role="status">{{ keyboardStatus }}</span>
+        </div>
+      </section>
       <div v-if="bubbleText" class="bubble">{{ bubbleText }}<span class="bubble-tail" aria-hidden="true"></span></div>
 
       <button
@@ -323,6 +405,7 @@ onUnmounted(() => {
         :action="action"
         :character="characterId"
         :fps="fps"
+        @pointerenter="showActivity"
         @drag-start="onPetPointerDown"
         @open-panel="openPanelWindow"
       />
@@ -348,6 +431,59 @@ onUnmounted(() => {
   transform-origin: center bottom;
   /* Wide enough so a 15-char bubble is not clipped. */
   min-width: 280px;
+}
+
+.activity-panel {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  width: 268px;
+  padding: 8px 12px;
+  border: 1px solid #d8e0e8;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.97);
+  color: #1f2a37;
+  font-family: system-ui, sans-serif;
+  font-size: 12px;
+  line-height: 24px;
+  cursor: default;
+}
+
+.activity-panel dl,
+.activity-panel dd {
+  margin: 0;
+}
+
+.activity-panel dl > div,
+.activity-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.activity-panel dd {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.activity-controls {
+  border-top: 1px solid #e6ebf0;
+  color: #596777;
+}
+
+.activity-controls label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.activity-controls input {
+  margin: 0;
+  accent-color: #2f6fed;
 }
 
 .bubble {
