@@ -69,11 +69,20 @@ cd /www/wwwroot/twogether.dacongya.cn
 touch .env
 docker compose -f docker-compose.yml -f docker-compose.prod.yml down --volumes --remove-orphans
 rm -f -- .env
+sed -i 's/\r$//' deploy/update.sh
 bash deploy/update.sh
 )
 ```
 
 固定原项目路径保证继续使用原来的默认 Compose 项目名。若你此前自行设置过其他 Compose 项目名，需要使用原项目名清理旧数据，不要执行全局 Docker 清理命令。
+
+若旧容器和数据卷已删除，但执行脚本时出现 `set: pipefail: invalid option name`，说明旧部署包中的脚本含 Windows 换行符。执行以下命令修复并继续，不要重复执行上面的清空步骤：
+
+```bash
+cd /www/wwwroot/twogether.dacongya.cn &&
+sed -i 's/\r$//' deploy/update.sh &&
+bash deploy/update.sh
+```
 
 看到 `Deployment complete` 且健康检查返回 `status: ok`、`database: up`，表示部署脚本已完成。脚本会重新生成服务器 `.env`，其中包括数据库密码和管理员初始密码。
 

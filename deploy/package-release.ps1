@@ -53,7 +53,12 @@ function Add-ProjectDirectory([string]$directory) {
         $relativePath = $item.FullName.Substring($projectRoot.Length + 1).Replace('\', '/')
         if ($item.Name -like '.env*' -and $item.Name -ne '.env.example' -and $relativePath -notin @('apps/desktop/.env.production', 'apps/desktop/.env.development')) { continue }
         if ($item.Name -like '.tauri-updater.key*' -or $item.Name -match '\.(log|pdb|tsbuildinfo)$' -or $item.Name -in @('.DS_Store', 'Thumbs.db', 'Desktop.ini')) { continue }
-        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $item.FullName, $relativePath, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+        if ($item.Extension -eq '.sh') {
+            $writer = [System.IO.StreamWriter]::new($archive.CreateEntry($relativePath, [System.IO.Compression.CompressionLevel]::Optimal).Open(), $utf8)
+            try { $writer.Write([System.IO.File]::ReadAllText($item.FullName).Replace("`r`n", "`n")) } finally { $writer.Dispose() }
+        } else {
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $item.FullName, $relativePath, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+        }
         $script:entryCount += 1
     }
 }
