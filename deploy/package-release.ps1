@@ -1,33 +1,37 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param([switch]$ServerOnly)
+
+$ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 node (Join-Path $PSScriptRoot 'prepare-content.cjs')
 if ($LASTEXITCODE -ne 0) { throw 'Failed to prepare published character resources.' }
 $config = Get-Content -LiteralPath (Join-Path $projectRoot 'apps/desktop/src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json
 $version = $config.version
-$installerName = "TwoGether_${version}_x64-setup.exe"
-$installerPath = Join-Path $projectRoot "apps/desktop/src-tauri/target/release/bundle/nsis/$installerName"
-if (!(Test-Path -LiteralPath $installerPath) -or !(Test-Path -LiteralPath "$installerPath.sig")) {
-    throw 'Build the signed Windows NSIS installer before packaging.'
-}
+$utf8 = New-Object System.Text.UTF8Encoding($false)
 
-# Publish the installer and its signature alongside the static web page.
-$downloads = Join-Path $projectRoot 'apps/say/downloads'
-New-Item -ItemType Directory -Path $downloads -Force | Out-Null
-Copy-Item -LiteralPath $installerPath -Destination $downloads -Force
-Copy-Item -LiteralPath "$installerPath.sig" -Destination $downloads -Force
-$manifest = [ordered]@{
-    version = $version
-    notes = '支持在线同步角色与动作、离线使用；完善版本更新和安装说明。'
-    pub_date = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
-    platforms = @{
-        'windows-x86_64' = @{
-            url = "https://twogether.dacongya.cn/downloads/$installerName"
-            signature = (Get-Content -LiteralPath "$installerPath.sig" -Raw).Trim()
+# Server deployments retain existing installers and updater metadata.
+if (!$ServerOnly) {
+    $installerName = "TwoGether_${version}_x64-setup.exe"
+    $installerPath = Join-Path $projectRoot "apps/desktop/src-tauri/target/release/bundle/nsis/$installerName"
+    if (!(Test-Path -LiteralPath $installerPath) -or !(Test-Path -LiteralPath "$installerPath.sig")) {
+        throw 'Build the signed Windows NSIS installer before packaging.'
+    }
+    $downloads = Join-Path $projectRoot 'apps/say/downloads'
+    New-Item -ItemType Directory -Path $downloads -Force | Out-Null
+    Copy-Item -LiteralPath $installerPath -Destination $downloads -Force
+    Copy-Item -LiteralPath "$installerPath.sig" -Destination $downloads -Force
+    $manifest = [ordered]@{
+        version = $version
+        notes = '支持在线同步角色与动作、离线使用；完善版本更新和安装说明。'
+        pub_date = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+        platforms = @{
+            'windows-x86_64' = @{
+                url = "https://twogether.dacongya.cn/downloads/$installerName"
+                signature = (Get-Content -LiteralPath "$installerPath.sig" -Raw).Trim()
+            }
         }
     }
+    [System.IO.File]::WriteAllText((Join-Path $downloads 'latest.json'), ($manifest | ConvertTo-Json -Depth 5) + "`n", $utf8)
 }
-$utf8 = New-Object System.Text.UTF8Encoding($false)
-[System.IO.File]::WriteAllText((Join-Path $downloads 'latest.json'), ($manifest | ConvertTo-Json -Depth 5) + "`n", $utf8)
 
 $releaseDir = Join-Path (Split-Path -Parent $projectRoot) 'twoGether-releases'
 New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null

@@ -30,7 +30,7 @@ pnpm dev:desktop
 开发环境初始管理员为 `admin` / `TwoGether-local-2026`；首次登录使用 `.env` 中的 `ADMIN_USERNAME`、`ADMIN_PASSWORD`（未配置时使用开发默认值）。登录后可在“账号设置”直接修改账号和密码，需验证当前密码，保存后重新登录。保存的账号优先于环境变量，保存在管理数据卷，重启和更新部署后继续生效。
 桌面开发模式自动使用本地接口，正式构建继续使用 `.env.production` 中的线上地址。
 开发版的业务接口、素材和版本检测均使用 `http://127.0.0.1:5926`；`pnpm dev:desktop` 自动加载 `tauri.dev.conf.json`。正式构建不加载该配置，使用线上 HTTPS 地址。版本接口按当前部署重写下载地址，本地不会使用清单中遗留的线上安装包地址。
-本地检查完成后再按 `deploy/BAOTA_DEPLOY.md` 打包，ZIP 输出到项目同级的 `twoGether-releases` 文件夹。
+本地检查完成后再按 `deploy/SERVER_UPDATE.md` 打包和更新服务器，ZIP 输出到项目同级的 `twoGether-releases` 文件夹；该文档提供每次上传后可直接复用的部署命令。
 
 ### macOS 安装包
 

@@ -1,0 +1,86 @@
+# 宝塔服务器日常更新
+
+本流程用于更新接口、管理端和网页。服务器目录固定为 `/www/wwwroot/twogether.dacongya.cn`，网站运行目录保持 `/apps/say`。
+
+## 本地打包
+
+在项目根目录执行，后续每次打包都可以复用：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File deploy/package-release.ps1 -ServerOnly
+```
+
+ZIP 和同名 `.zip.sha256` 文件输出到项目同级的 `twoGether-releases` 目录，每次文件名带时间戳。
+
+此命令会准备初始角色资源和管理端依赖，包含源码、网页、原始测试素材及下载目录现有文件；不包含 node_modules、dist、Rust target、临时截图、Git 历史、本机 `.env`、管理数据目录和签名私钥。不启动服务、不执行构建或功能测试。首次打包需要先运行 `pnpm install`。
+
+`-ServerOnly` 不编译桌面端、不复制 Rust 构建目录里的旧安装包、不重写本地 `latest.json`。桌面程序功能改动需另行提高版本号、编译签名，并在管理端上传发布；本次服务器部署不会把源码变更写入已有安装包。
+
+## 上传文件
+
+在宝塔文件管理中创建 `/www/backup/twogether`，将本次的两个文件一起上传到这里：
+
+- `TwoGether_版本_baota_时间.zip`
+- `TwoGether_版本_baota_时间.zip.sha256`
+
+保留原文件名，确保两个文件属于同一次打包。ZIP 不要上传到公开的 `apps/say` 目录。
+
+## 更新命令
+
+在宝塔终端粘贴以下整个代码块。后续每次上传后都可以原样复用，不用修改版本号或 ZIP 文件名。命令会选择 `/www/backup/twogether` 中修改时间最新的匹配 ZIP，先显示文件名、校验 SHA256，再备份和更新；旧包的重新上传会影响选择顺序。
+
+```bash
+(
+set -e
+cd /www/backup/twogether
+archive="$(ls -1t TwoGether_*_baota_*.zip 2>/dev/null | head -n 1)"
+test -n "$archive" || { echo '没有找到部署 ZIP，已停止。'; exit 1; }
+printf '本次部署：%s\n' "$archive"
+sha256sum -c "$archive.sha256"
+archive="/www/backup/twogether/$archive"
+
+cd /www/wwwroot/twogether.dacongya.cn
+backup_dir="/www/backup/twogether/before-$(date +%Y%m%d-%H%M%S)-$$"
+mkdir -p "$backup_dir"
+tar --exclude='./node_modules' --exclude='*/node_modules' --exclude='*/target' --exclude='*/dist' --exclude='./.git' --exclude='./releases' --exclude='./tmp' --exclude='./temp' -czf "$backup_dir/project.tar.gz" .
+
+# 管理数据卷不在项目目录中；运行中的管理端存在时，另外备份。
+if docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T server test -d /var/lib/twogether/admin; then
+  docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T server tar -C /var/lib/twogether/admin -czf - . > "$backup_dir/admin-data.tar.gz"
+else
+  printf '管理数据卷未单独备份：当前服务未运行，或该版本尚无管理目录。\n'
+fi
+
+# 下载文件只补充缺失项，保留线上已有更新清单、安装包和动作资源。
+unzip -n "$archive" 'apps/say/downloads/*' -d .
+unzip -o "$archive" -d . -x 'apps/say/downloads/*'
+bash deploy/update.sh
+printf '\n源码、下载文件及已有 .env 备份：%s\n' "$backup_dir"
+)
+```
+
+执行中有错误会停止；出现 `Deployment complete` 且健康接口返回 `status: ok`、`database: up` 表示更新脚本已完成。数据库和 `.env` 的另一份备份位置由 `deploy/update.sh` 在最后输出。
+
+本流程沿用现有 `.env`、Compose 项目目录、数据库卷和管理数据卷；保留线上账号、角色、更新备注和已发布的 Windows/macOS 下载信息。下载目录已有同名文件不会被本地副本覆盖。新增安装包应通过管理端发布，不能只依赖这个解压命令切换线上版本。
+
+不要删除原项目后重新建目录，也不要执行 `docker compose down -v`。原站点已正确配置时无需重新修改 Nginx；首次部署或需要检查配置时参阅 `BAOTA_DEPLOY.md`。
+
+## 手动确认结果
+
+部署后由你执行：
+
+```bash
+curl -fsS https://twogether.dacongya.cn/api/v1/health
+curl -fsS https://twogether.dacongya.cn/api/v1/content/catalog
+docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
+```
+
+浏览器打开留言页 `https://twogether.dacongya.cn/` 和管理端 `https://twogether.dacongya.cn/admin/`，按 Ctrl+F5 刷新。正式环境接口使用 `https://twogether.dacongya.cn/api/v1`。
+
+若更新失败，在项目根目录查看日志：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml logs --tail=100 server
+```
+
+本地不能验证服务器的 Nginx、网络、Docker 镜像下载和实际数据库状态；这些以服务器执行结果为准。

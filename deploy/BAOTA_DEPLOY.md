@@ -1,5 +1,7 @@
 # TwoGether 0.1.4 宝塔部署与更新
 
+日常覆盖更新请使用 [服务器日常更新流程](SERVER_UPDATE.md)，其中的命令每次上传新包后都可复用，并保留线上下载文件及更新清单。以下保留首次部署和 Nginx 配置说明。
+
 ## 0.1.4 管理端更新步骤
 
 此次新增管理端：`https://twogether.dacongya.cn/admin/`。
@@ -49,7 +51,7 @@ curl -fsS https://twogether.dacongya.cn/downloads/latest.json
 curl -I https://twogether.dacongya.cn/admin/
 ```
 
-本机重新生成部署包：先 `pnpm install`、`node deploy/prepare-content.cjs`，再使用原有本机私钥执行 `pnpm --filter @twogether/desktop tauri build --bundles nsis`，最后 `powershell -ExecutionPolicy Bypass -File deploy/package-release.ps1`。
+仅更新服务器时执行 `powershell -NoProfile -ExecutionPolicy Bypass -File deploy/package-release.ps1 -ServerOnly`，无需构建桌面端。桌面程序功能变更时另行提高版本号、使用原私钥构建签名安装包，再通过管理端发布。
 
 部署 ZIP 和 SHA256 校验文件输出到项目同级的 `twoGether-releases` 文件夹，不放入项目目录。先按 README 的本地检查步骤验证，再执行上述打包命令。
 
