@@ -6,6 +6,7 @@ let state, selectedId = "", editingCharacter = "", editingAction = "", editingRe
 const platformNames = { "windows-x86_64": "Windows x64", "darwin-universal": "macOS 通用版", "darwin-aarch64": "macOS Apple Silicon（旧版）", "darwin-x86_64": "macOS Intel（旧版）", "linux-x86_64": "Linux x64" };
 let previewUrls = [], previewTimer, previewIndex = 0, previewRunning = false, previewRequest = 0;
 let noticeTimer;
+const contactUrls = {};
 
 /** Announce success or failure without replacing the user's in-progress form. */
 function notify(message, error = false) {
@@ -61,6 +62,7 @@ async function run(callback) {
     $("#new-action").disabled = !state?.characters.some((item) => item.id === selectedId);
     $("#preview-toggle").disabled = !previewUrls.length;
     $("#publish-content").disabled = !state || !hasDraft();
+    for (const field of ["wechatQr", "qqQr"]) $(`[data-contact="${field}"] .contact-remove`).disabled = $(`#developer-${field}`).hidden && !$("#developer-form").elements[field].files[0];
     if (!$("#action-form").hidden) {
       const form = $("#action-form");
       form.elements.isDefault.disabled = !!editingAction && editingAction === (selectedCharacter()?.defaultActionId ?? "idle");
@@ -222,9 +224,51 @@ function render() {
   developerForm.elements.name.value = state.developer.name;
   developerForm.elements.email.value = state.developer.email;
   for (const field of ["wechatQr", "qqQr"]) {
-    const image = $(`#developer-${field}`);
-    image.hidden = !state.developer[field];
-    if (state.developer[field]) image.src = state.developer[field];
+    if (!developerForm.elements[field].files[0] && developerForm.elements[`remove${field}`].value !== "true") {
+      renderContact(field, state.developer[field], state.developer[field] ? "已发布" : "未设置二维码");
+    }
+  }
+}
+
+/** Keep each contact image, filename and remove command aligned with its draft. */
+function renderContact(field, src, filename) {
+  if (contactUrls[field]) { URL.revokeObjectURL(contactUrls[field]); delete contactUrls[field]; }
+  if (src.startsWith("blob:")) contactUrls[field] = src;
+  const container = $(`[data-contact="${field}"]`), image = $(`#developer-${field}`);
+  image.hidden = !src;
+  if (src) image.src = src; else image.removeAttribute("src");
+  container.querySelector(".contact-empty").hidden = !!src;
+  container.querySelector(".contact-file").textContent = filename;
+  container.querySelector(".contact-picker span").textContent = src ? "更换图片" : "选择图片";
+  container.querySelector(".contact-remove").disabled = !src;
+}
+
+/** Decode the selected contact image and show field-specific size errors before upload. */
+async function previewContact(field) {
+  const form = $("#developer-form"), input = form.elements[field], file = input.files[0];
+  const error = $(`[data-contact="${field}"] .contact-error`);
+  input.setCustomValidity(""); error.hidden = true;
+  if (!file) {
+    const removed = form.elements[`remove${field}`].value === "true";
+    renderContact(field, removed ? "" : state.developer[field], removed ? "保存后移除" : state.developer[field] ? "已发布" : "未设置二维码");
+    return;
+  }
+  let url;
+  try {
+    if (!/\.(png|jpe?g)$/i.test(file.name)) throw new Error("请选择 JPG 或 PNG 图片");
+    if (file.size > 1024 * 1024) throw new Error("图片不能超过 1MB");
+    url = URL.createObjectURL(file);
+    const image = new Image(); image.src = url;
+    try { await image.decode(); } catch { throw new Error("无法读取图片，请重新导出为 JPG 或 PNG"); }
+    if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth > 2048 || image.naturalHeight > 2048) throw new Error(`当前尺寸 ${image.naturalWidth}×${image.naturalHeight}px，宽高均不能超过 2048px`);
+    if (input.files[0] !== file) { URL.revokeObjectURL(url); return; }
+    form.elements[`remove${field}`].value = "false";
+    renderContact(field, url, `${file.name} · ${image.naturalWidth}×${image.naturalHeight}px`);
+  } catch (cause) {
+    if (url) URL.revokeObjectURL(url);
+    if (input.files[0] !== file) return;
+    input.setCustomValidity(cause.message); error.textContent = cause.message; error.hidden = false;
+    $(`[data-contact="${field}"] .contact-remove`).disabled = false;
   }
 }
 
@@ -484,13 +528,23 @@ $("#release-form").addEventListener("submit", (event) => { event.preventDefault(
 $("#instructions-form").addEventListener("submit", (event) => { event.preventDefault(); const instructions = event.currentTarget.elements.instructions.value; run(async () => {
   await request("/instructions", "PUT", { instructions }); await refresh(); notify("安装说明已发布");
 }); });
+for (const field of ["wechatQr", "qqQr"]) {
+  $("#developer-form").elements[field].addEventListener("change", () => { void previewContact(field); });
+  $(`[data-contact="${field}"] .contact-remove`).addEventListener("click", () => {
+    const form = $("#developer-form");
+    form.elements[field].value = ""; form.elements[field].setCustomValidity("");
+    form.elements[`remove${field}`].value = "true";
+    $(`[data-contact="${field}"] .contact-error`).hidden = true;
+    renderContact(field, "", "保存后移除");
+  });
+}
 $("#developer-form").addEventListener("submit", (event) => { event.preventDefault(); const form = event.currentTarget; run(async () => {
   const data = new FormData(form);
   for (const field of ["wechatQr", "qqQr"]) {
     const file = form.elements[field].files[0];
     if (!file) data.delete(field);
     else if (file.size > 1024 * 1024) throw new Error("联系二维码不能超过1MB");
-    data.set(`remove${field}`, String(form.elements[`remove${field}`].checked));
+    data.set(`remove${field}`, form.elements[`remove${field}`].value);
   }
   await upload("/developer", data); form.reset(); await refresh(); notify("开发者信息已发布");
 }); });

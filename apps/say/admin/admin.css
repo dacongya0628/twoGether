@@ -278,6 +278,26 @@ input::file-selector-button { padding: 7px 10px; margin-right: 10px; border: 1px
 .inspector-footer > .primary { margin-left: auto; }
 .page-title { min-height: 80px; padding: 18px 28px; border-bottom: 1px solid var(--line); background: #fff; }
 .page-body { max-width: 1200px; padding: 24px 28px; }
+.developer-form { max-width: 980px; }
+.developer-section + .developer-section { margin-top: 28px; padding-top: 24px; border-top: 1px solid var(--line); }
+.developer-section > h3, .developer-section-heading { margin-bottom: 18px; }
+.developer-section-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
+.developer-section-heading > span { color: var(--muted); font-size: 11px; line-height: 1.6; }
+.contact-uploads { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.contact-upload { display: flex; align-items: center; gap: 18px; min-width: 0; padding: 18px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.contact-preview { display: grid; place-items: center; width: 128px; height: 128px; flex: 0 0 128px; border: 1px solid #e3e9f1; border-radius: 4px; background: #f7f9fc; overflow: hidden; }
+.contact-preview > img { display: block; width: 100%; height: 100%; object-fit: contain; background: #fff; }
+.contact-empty { display: grid; justify-items: center; gap: 10px; color: var(--muted); font-size: 11px; }
+.contact-empty .glyph { width: 22px; height: 22px; }
+.contact-upload-body { flex: 1; min-width: 0; }
+.contact-upload-body > h3 { font-size: 13px; }
+.contact-file { margin: 8px 0 16px; font-size: 11px; color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; }
+.contact-commands { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.contact-picker { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 7px 10px; border: 1px solid #e3dce5; border-radius: 6px; color: var(--ink); background: #fff; cursor: pointer; }
+.contact-picker:hover { border-color: #ca8ba3; background: #fff8fa; }
+.contact-picker:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+.contact-error { margin: 10px 0 0; font-size: 11px; color: #b34a62; line-height: 1.6; overflow-wrap: anywhere; }
+body:has(#developer:not([hidden])) #notice { top: auto; bottom: 40px; right: 20px; left: auto; transform: none; }
 @media (max-width: 1100px) {
   .app-bar { gap: 8px; padding-inline: 12px; }.app-bar .brand { flex-basis: 156px; }.app-bar .tabs button { padding-inline: 10px; }
   .asset-layout { --library-width: 174px; grid-template-columns: 174px minmax(0, 1fr) 284px; }
@@ -291,6 +311,7 @@ input::file-selector-button { padding: 7px 10px; margin-right: 10px; border: 1px
   .character-library { grid-row: 1 / 3; }.asset-browser { min-height: 360px; }.asset-scroll { min-height: 190px; max-height: 420px; }
   .action-inspector { grid-column: 2; border-left: 0; border-top: 1px solid var(--line); }.action-inspector > .empty { min-height: 160px; }
   .inspector-body { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 18px; overflow: visible; }.inspector-body .preview { margin: 0; grid-row: 1 / 4; height: 202px; }.inspector-body .preview > img { height: 178px; }.inspector-body > .file-field { margin: 0; }.inspector-body .hint { margin: 0; }
+  .contact-uploads { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
   .app-bar .brand { justify-content: flex-start; }.app-bar .brand > span { display: grid; }.app-bar .tabs button > span { display: inline; }.app-bar .tabs button { font-size: 11px; padding-inline: 6px; }.app-bar .tabs button .glyph { display: none; }.app-commands #admin-username { max-width: 70px; }
@@ -300,4 +321,5 @@ input::file-selector-button { padding: 7px 10px; margin-right: 10px; border: 1px
   .action-grid { grid-template-columns: repeat(auto-fill, 136px); gap: 10px; }.action-card { width: 136px; }.publication-state { gap: 4px; }
   .inspector-body { grid-template-columns: minmax(0, 1fr); }.inspector-body .preview { grid-row: auto; height: 200px; }.inspector-body .preview > img { height: 176px; }
   .page-title { padding: 16px; }.page-body { padding: 20px 16px; }
+  .contact-upload { gap: 14px; padding: 14px; }.contact-preview { width: 108px; height: 108px; flex-basis: 108px; }
 }

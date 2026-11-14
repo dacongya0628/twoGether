@@ -79,6 +79,18 @@ test("administrator publication, dynamic capabilities and installer signatures",
     assert.equal((await call("admin/characters/panda", "PUT", { name: "新伙伴", gender: "female", enabled: true })).status, 200);
     assert.equal((await call("admin/publish", "POST")).status, 400);
     const png = fs.readFileSync(path.resolve(__dirname, "../apps/desktop/src/assets/characters/female/idle/frame_0001.png"));
+    // Real JPEGs, including EXIF and trailing data, are identified by content rather than filename or MIME.
+    const jpg = fs.readFileSync(path.resolve(__dirname, "../apps/say/donate/wx.jpg"));
+    const trailingJpg = Buffer.concat([fs.readFileSync(path.resolve(__dirname, "../apps/say/donate/zfb.jpg")), Buffer.from("\n")]);
+    const jpegContacts = new FormData();
+    jpegContacts.set("name", "JPEG 测试"); jpegContacts.set("email", "");
+    jpegContacts.set("wechatQr", new Blob([jpg]), "wechat.JPG");
+    jpegContacts.set("qqQr", new Blob([trailingJpg]), "qq.png");
+    const jpegResult = await call("admin/developer", "POST", jpegContacts);
+    assert.equal(jpegResult.status, 201);
+    assert.match(jpegResult.data.wechatQr, /\.jpg$/);
+    assert.match(jpegResult.data.qqQr, /\.jpg$/);
+    assert.equal(fs.readFileSync(path.join(process.env.DOWNLOADS_DIR, path.basename(jpegResult.data.qqQr))).compare(trailingJpg), 0);
     // Publish contacts independently, retaining previous images when no replacement is uploaded.
     const developer = new FormData();
     developer.set("name", "开发者测试"); developer.set("email", "developer@example.com");
@@ -92,6 +104,26 @@ test("administrator publication, dynamic capabilities and installer signatures",
     assert.deepEqual((await call("content/developer", "GET", undefined, false)).data, contacts.data);
     assert.equal(fs.readFileSync(path.join(process.env.DOWNLOADS_DIR, path.basename(contacts.data.wechatQr))).compare(png), 0);
     assert.equal(new ContentService().developerInfo().email, "developer@example.com");
+    // Reject unsupported, malformed and oversized images without altering published contacts.
+    const oversizedPng = Buffer.from(png); oversizedPng.writeUInt32BE(2049, 16);
+    const oversizedJpg = Buffer.from(jpg);
+    const frameMarker = oversizedJpg.indexOf(Buffer.from([255, 192]));
+    assert(frameMarker > 0);
+    oversizedJpg.writeUInt16BE(2049, frameMarker + 7);
+    for (const [bytes, expected] of [
+      [oversizedPng, /微信联系二维码.*2049/],
+      [oversizedJpg, /微信联系二维码.*2049/],
+      [Buffer.from([255, 216, 255, 0, 255, 217]), /微信联系二维码.*无法识别/],
+      [Buffer.from("GIF89a\x01\x00\x01\x00"), /微信联系二维码.*GIF/],
+    ]) {
+      const invalidImage = new FormData();
+      invalidImage.set("name", "开发者测试"); invalidImage.set("email", "");
+      invalidImage.set("wechatQr", new Blob([bytes]), "code.png");
+      const rejected = await call("admin/developer", "POST", invalidImage);
+      assert.equal(rejected.status, 400);
+      assert.match(rejected.error.message, expected);
+      assert.deepEqual((await call("content/developer")).data, contacts.data);
+    }
     const invalidContact = new FormData();
     invalidContact.set("name", "开发者测试"); invalidContact.set("email", "wrong");
     assert.equal((await call("admin/developer", "POST", invalidContact)).status, 400);

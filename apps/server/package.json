@@ -25,6 +25,7 @@
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "fflate": "^0.8.3",
+    "image-size": "^2.1.0",
     "multer": "^2.5.0",
     "nodemailer": "^10.4.0",
     "passport": "^0.7.0",

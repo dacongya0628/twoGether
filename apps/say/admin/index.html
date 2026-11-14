@@ -6,9 +6,9 @@
   <meta name="robots" content="noindex, nofollow" />
   <title>TwoGether 管理端</title>
   <link rel="icon" href="../logo.png" />
-  <link rel="stylesheet" href="./admin.css?v=01412" />
+  <link rel="stylesheet" href="./admin.css?v=01413" />
   <script src="./fflate.js?v=014" defer></script>
-  <script src="./admin.js?v=01416" defer></script>
+  <script src="./admin.js?v=01417" defer></script>
 </head>
 <body>
   <div id="notice" role="status" aria-live="polite"></div><progress id="progress" max="100" hidden></progress>
@@ -75,13 +75,27 @@
       </section>
       <section id="developer" class="view" hidden>
         <div class="page-title"><h2>开发者信息</h2><button class="primary" type="submit" form="developer-form"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#save" /></svg>保存并发布</button></div>
-        <form id="developer-form" class="page-body">
-          <div class="fields">
-            <label>开发者名称<input name="name" maxlength="80" required /></label>
-            <label>联系邮箱<input name="email" type="email" maxlength="254" /></label>
-            <label>微信联系二维码<input name="wechatQr" type="file" accept=".png,.jpg,.jpeg" /><img id="developer-wechatQr" alt="微信联系二维码" width="144" height="144" style="object-fit:contain" hidden /><span class="check"><input name="removewechatQr" type="checkbox" />移除微信二维码</span></label>
-            <label>QQ 联系二维码<input name="qqQr" type="file" accept=".png,.jpg,.jpeg" /><img id="developer-qqQr" alt="QQ 联系二维码" width="144" height="144" style="object-fit:contain" hidden /><span class="check"><input name="removeqqQr" type="checkbox" />移除 QQ 二维码</span></label>
-          </div>
+        <form id="developer-form" class="page-body developer-form">
+          <section class="developer-section" aria-labelledby="developer-profile-title">
+            <h3 id="developer-profile-title">基本资料</h3>
+            <div class="fields">
+              <label>开发者名称<input name="name" maxlength="80" required /></label>
+              <label>联系邮箱<input name="email" type="email" maxlength="254" /></label>
+            </div>
+          </section>
+          <section class="developer-section" aria-labelledby="developer-codes-title">
+            <div class="developer-section-heading"><h3 id="developer-codes-title">联系二维码</h3><span>JPG / PNG · 最大 1MB · 宽高不超过 2048px</span></div>
+            <div class="contact-uploads">
+              <article class="contact-upload" data-contact="wechatQr">
+                <div class="contact-preview"><img id="developer-wechatQr" alt="微信联系二维码" hidden /><span class="contact-empty"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#upload" /></svg>未上传</span></div>
+                <div class="contact-upload-body"><h3>微信联系</h3><p class="contact-file" role="status">未设置二维码</p><div class="contact-commands"><label class="contact-picker"><input class="sr-only" name="wechatQr" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" aria-label="微信联系二维码" /><svg class="glyph" aria-hidden="true"><use href="./icons.svg#upload" /></svg><span>选择图片</span></label><button class="icon danger contact-remove" type="button" title="移除微信二维码" aria-label="移除微信二维码" disabled><svg class="glyph" aria-hidden="true"><use href="./icons.svg#trash" /></svg></button></div><input name="removewechatQr" type="hidden" value="false" /><p class="contact-error" role="alert" hidden></p></div>
+              </article>
+              <article class="contact-upload" data-contact="qqQr">
+                <div class="contact-preview"><img id="developer-qqQr" alt="QQ 联系二维码" hidden /><span class="contact-empty"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#upload" /></svg>未上传</span></div>
+                <div class="contact-upload-body"><h3>QQ 联系</h3><p class="contact-file" role="status">未设置二维码</p><div class="contact-commands"><label class="contact-picker"><input class="sr-only" name="qqQr" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" aria-label="QQ 联系二维码" /><svg class="glyph" aria-hidden="true"><use href="./icons.svg#upload" /></svg><span>选择图片</span></label><button class="icon danger contact-remove" type="button" title="移除 QQ 二维码" aria-label="移除 QQ 二维码" disabled><svg class="glyph" aria-hidden="true"><use href="./icons.svg#trash" /></svg></button></div><input name="removeqqQr" type="hidden" value="false" /><p class="contact-error" role="alert" hidden></p></div>
+              </article>
+            </div>
+          </section>
         </form>
       </section>
       <section id="account" class="view" hidden>

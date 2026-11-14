@@ -5,6 +5,7 @@ import { resolve, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { Subject } from "rxjs";
 import { unzipSync, zipSync } from "fflate";
+import { imageSize } from "image-size";
 import type { AdminState, ContentAction, ContentCatalog, ContentCharacter, DeveloperInfo, Release } from "./content.types";
 
 const ID = /^[a-z][a-z0-9_-]{0,39}$/;
@@ -143,12 +144,14 @@ export class ContentService {
       const file = files[field]?.[0];
       if (!file) continue;
       const bytes = readFileSync(file.path);
-      const png = bytes.length >= 24 && bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")) && bytes.toString("ascii", 12, 16) === "IHDR"
-        && bytes.readUInt32BE(16) > 0 && bytes.readUInt32BE(16) <= 2048 && bytes.readUInt32BE(20) > 0 && bytes.readUInt32BE(20) <= 2048;
-      const jpeg = bytes.length >= 4 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 && bytes.at(-2) === 255 && bytes.at(-1) === 217;
-      if (!png && !jpeg) throw new BadRequestException("联系二维码须为 PNG 或 JPEG 图片，PNG 宽高不超过2048px");
+      const label = field === "wechatQr" ? "微信联系二维码" : "QQ 联系二维码";
+      let image: ReturnType<typeof imageSize>;
+      try { image = imageSize(bytes); }
+      catch { throw new BadRequestException(`${label}：无法识别图片，请上传有效的 JPG 或 PNG 文件`); }
+      if (image.type !== "png" && image.type !== "jpg") throw new BadRequestException(`${label}：实际格式为 ${image.type?.toUpperCase() || "未知"}，请上传 JPG 或 PNG 文件`);
+      if (!image.width || !image.height || image.width > 2048 || image.height > 2048) throw new BadRequestException(`${label}：当前尺寸 ${image.width}×${image.height}px，宽高均不能超过2048px`);
       const hash = createHash("sha256").update(bytes).digest("hex");
-      const filename = `contact-${hash}.${png ? "png" : "jpg"}`;
+      const filename = `contact-${hash}.${image.type}`;
       images.push({ path: join(this.downloads, filename), bytes });
       developer[field] = `/downloads/${filename}`;
     }
