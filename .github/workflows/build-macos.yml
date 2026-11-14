@@ -28,6 +28,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Build signed universal installer
+        id: build
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -39,12 +40,14 @@ jobs:
             exit 1
           fi
           pnpm release:desktop --current-version
+          artifact_root="$(cd "$GITHUB_WORKSPACE/../twoGether-releases/desktop" && pwd -P)"
+          echo "artifact-root=$artifact_root" >> "$GITHUB_OUTPUT"
 
       - name: Upload installer and updater files
         uses: actions/upload-artifact@v4
         with:
           name: TwoGether-macos-universal
-          path: ${{ github.workspace }}/../twoGether-releases/desktop/*/macos-universal/*
+          path: ${{ steps.build.outputs.artifact-root }}/*/macos-universal/*
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
