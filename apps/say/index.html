@@ -1,518 +1,162 @@
 <!doctype html>
-<html lang="zh-CN">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>TwoGether · 桌面陪伴与下载</title>
-    <meta name="description" content="TwoGether，让喜欢的角色陪你度过每一天。选择你的桌面伙伴，接收朋友的留言，安排贴心提醒。免费下载 Windows 和 macOS 版本。" />
-    <link rel="icon" type="image/png" href="./logo.png" />
-    <link rel="apple-touch-icon" href="./logo.png" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;800&family=ZCOOL+KuaiLe&display=swap"
-      rel="stylesheet"
-    />
-    <link rel="stylesheet" href="./say.css?v=0146" />
-    <script>
-      document.documentElement.classList.add(new URLSearchParams(location.search).has("code") ? "message-page" : "home-page");
-    </script>
-  </head>
-  <body>
-    <div class="shell">
-      <main>
-        <header class="brand">
-          <img class="logo" src="./logo.png" alt="TwoGether" />
-          <div class="brand-text">
-            <strong>TwoGether</strong>
-            <p>双人桌面陪伴</p>
-          </div>
-          <div id="presence" class="presence offline" aria-live="polite">
-            <span class="presence-dot" aria-hidden="true"></span>
-            <span id="presence-text">检测中</span>
-          </div>
-        </header>
-
-        <section class="home-intro" aria-labelledby="home-title">
-          <p class="eyebrow">你的桌面，有人陪伴</p>
-          <h1 id="home-title">TwoGether</h1>
-          <p class="lead">让喜欢的角色，陪你度过每个平凡的日子。</p>
-          <div id="companion-gallery" class="companion-gallery" aria-label="可选择的伙伴"></div>
-          <p class="home-note">自由选择伙伴 · 朋友留言实时送达 · 日常与定时提醒</p>
-        </section>
-        <div class="page-layout">
-        <div class="message-area">
-        <p class="eyebrow">一封小小的心意</p>
-        <h1 id="title">给伙伴留句话</h1>
-        <p id="subtitle" class="lead">
-          写一句想对伙伴说的话～
-        </p>
-
-        <section class="section">
-          <h2 class="section-title">写留言</h2>
-          <p class="hint">最多 100 字，发送后会出现在对方伙伴身边</p>
-          <form id="say-form">
-            <label class="field-label" for="text">想说的话</label>
-            <textarea
-              id="text"
-              name="text"
-              maxlength="100"
-              placeholder="今天也要加油呀"
-              autocomplete="off"
-              required
-            ></textarea>
-            <button id="submit" class="btn btn-primary" type="submit">发送留言</button>
-          </form>
-        </section>
-
-        <section class="section">
-          <h2 class="section-title">伙伴动作</h2>
-          <p id="character-status" class="hint" aria-live="polite">正在获取角色</p>
-          <div class="action-row" id="action-row">
-            <button type="button" class="btn btn-action" data-action="idle" disabled hidden>待机</button>
-            <button type="button" class="btn btn-action" data-action="wave" disabled hidden>挥手</button>
-            <button type="button" class="btn btn-action" data-action="heart" disabled hidden>比心</button>
-          </div>
-        </section>
-
-        <p id="status" class="status" role="status" aria-live="polite"></p>
-        </div>
-
-        <section class="download-card">
-          <div class="download-head">
-            <div>
-              <h2>下载桌面端</h2>
-              <p>把陪伴带到桌面，朋友的心意随时送达。</p>
-            </div>
-            <span class="version-pill">暂未发布</span>
-          </div>
-          <div class="download-grid">
-            <button
-              class="download-btn win"
-              type="button"
-              disabled
-            >
-              <strong>Windows</strong>
-              <span>暂未发布</span>
-            </button>
-            <button
-              class="download-btn mac"
-              type="button"
-              disabled
-            >
-              <strong>macOS 通用版</strong>
-              <span>暂未发布</span>
-            </button>
-          </div>
-          <p class="download-stats" aria-live="polite">
-            <span>下载 <strong id="download-count">—</strong> 次</span>
-            <span>安装 <strong id="install-count">—</strong> 次</span>
-          </p>
-          <p id="download-status" class="status" role="status" aria-live="polite"></p>
-        </section>
-        <section class="home-details" aria-label="桌面陪伴">
-          <div><h2>选一个喜欢的伙伴</h2><p>选择角色后同步，让熟悉的身影陪在桌面一角。</p></div>
-          <div><h2>收到朋友的小小心意</h2><p>分享专属留言链接，问候会出现在伙伴身边。</p></div>
-          <div><h2>一起照顾好每一天</h2><p>喝水、休息，或重要的约定，让伙伴轻轻提醒你。</p></div>
-        </section>
-
-        <section class="donate-card">
-          <div class="donate-head">
-            <div>
-              <h2>请喝杯奶茶</h2>
-              <p>TwoGether 免费开放使用。如果这份陪伴让你感到温暖，欢迎随意支持一下～</p>
-            </div>
-          </div>
-          <div class="donate-grid">
-            <figure class="donate-item wx">
-              <div class="donate-qr">
-                <img src="./donate/wx.jpg" alt="微信收款码" />
-              </div>
-              <figcaption>微信支付</figcaption>
-            </figure>
-            <figure class="donate-item zfb">
-              <div class="donate-qr">
-                <img src="./donate/zfb.jpg" alt="支付宝收款码" />
-              </div>
-              <figcaption>支付宝</figcaption>
-            </figure>
-          </div>
-        </section>
-
-        <section class="section feedback-area">
-          <h2 class="section-title">意见反馈</h2>
-          <form id="feedback-form">
-            <label class="field-label" for="feedback-text">遇到的问题或建议</label>
-            <textarea id="feedback-text" maxlength="1000" required placeholder="把你的想法告诉我们"></textarea>
-            <button id="feedback-submit" class="btn btn-secondary" type="submit">发送反馈</button>
-            <p id="feedback-status" class="status" role="status" aria-live="polite"></p>
-          </form>
-        </section>
-        </div>
-        <p class="foot">TwoGether · 双人桌面陪伴</p>
-      </main>
+<html lang="zh-CN" class="home-page">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TwoGether · 桌面陪伴与下载</title>
+  <meta name="description" content="TwoGether，让喜欢的角色陪你度过每一天。选择桌面伙伴，接收朋友留言，安排贴心提醒。下载 Windows 和 macOS 版本。" />
+  <link rel="icon" type="image/png" href="./logo.png" />
+  <link rel="stylesheet" href="./say.css?v=0147" />
+  <script>
+    // Preserve previously shared recipient links after separating the two pages.
+    if (new URLSearchParams(location.search).has("code")) location.replace("./message.html" + location.search + location.hash);
+  </script>
+  <script src="./developer.js?v=1" defer></script>
+</head>
+<body>
+  <div class="shell"><main>
+    <header class="brand">
+      <img class="logo" src="./logo.png" alt="" />
+      <div class="brand-text"><strong>TwoGether</strong><p>你的小小陪伴</p></div>
+      <nav class="site-nav" aria-label="网站导航"><a href="#download">下载</a><a href="#developer-info">联系开发者</a></nav>
+    </header>
+    <section class="home-intro" aria-labelledby="home-title">
+      <p class="eyebrow">你的桌面，有人陪伴</p>
+      <h1 id="home-title">TwoGether</h1>
+      <p class="lead">让喜欢的角色，陪你度过每个平凡的日子。</p>
+      <div id="companion-gallery" class="companion-gallery" aria-label="可选择的伙伴"></div>
+      <p class="home-note">自由选择伙伴 · 朋友留言实时送达 · 日常与定时提醒</p>
+    </section>
+    <div class="page-layout">
+      <section id="download" class="download-card">
+        <div class="download-head"><div><h2>下载 TwoGether</h2><p>把陪伴带到桌面，朋友的心意随时送达。</p></div><span class="version-pill">暂未发布</span></div>
+        <div class="download-grid"><button class="download-btn win" type="button" disabled><strong>Windows x64</strong><span>暂未发布</span></button><button class="download-btn mac" type="button" disabled><strong>macOS 通用版</strong><span>暂未发布</span></button></div>
+        <p class="download-stats" aria-live="polite"><span>下载 <strong id="download-count">—</strong> 次</span><span>安装 <strong id="install-count">—</strong> 次</span></p>
+        <p id="download-status" class="status" role="status" aria-live="polite"></p>
+      </section>
+      <section class="home-details" aria-label="桌面陪伴">
+        <div><h2>选一个喜欢的伙伴</h2><p>选择角色后同步，让熟悉的身影陪在桌面一角。</p></div>
+        <div><h2>收到朋友的小小心意</h2><p>分享专属留言链接，问候会出现在伙伴身边。</p></div>
+        <div><h2>一起照顾好每一天</h2><p>喝水、休息，或重要的约定，让伙伴轻轻提醒你。</p></div>
+      </section>
+      <section class="section feedback-area">
+        <h2 class="section-title">意见反馈</h2>
+        <form id="feedback-form"><label class="field-label" for="feedback-text">遇到的问题或建议</label><textarea id="feedback-text" maxlength="1000" required placeholder="把你的想法告诉我们"></textarea><button id="feedback-submit" class="btn btn-secondary" type="submit">发送反馈</button><p id="feedback-status" class="status" role="status" aria-live="polite"></p></form>
+      </section>
+      <section class="donate-card">
+        <div class="donate-head"><h2>请喝杯奶茶</h2><p>TwoGether 免费开放使用。如果这份陪伴让你感到温暖，欢迎随意支持一下～</p></div>
+        <div class="donate-grid"><figure class="donate-item"><div class="donate-qr"><img src="./donate/wx.jpg" alt="微信收款码" /></div><figcaption>微信支付</figcaption></figure><figure class="donate-item"><div class="donate-qr"><img src="./donate/zfb.jpg" alt="支付宝收款码" /></div><figcaption>支付宝</figcaption></figure></div>
+      </section>
     </div>
+    <section id="developer-info" class="developer-section" aria-labelledby="developer-title">
+      <h2 id="developer-title">联系开发者</h2>
+      <p id="developer-contact" class="hint" role="status">正在加载联系信息…</p>
+      <div id="developer-codes" class="contact-codes"></div>
+      <p class="rights-notice">角色素材权利归原作者所有。如您认为相关内容侵犯了您的权益，请联系开发者并提供相关说明，我们会及时核实，删除或调整相关内容。</p>
+    </section>
+    <p class="foot">TwoGether · 你的小小陪伴</p>
+  </main></div>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const defaultApi = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) ? location.origin + "/api/v1" : "https://twogether.dacongya.cn/api/v1";
+    const apiBase = (params.get("api") || defaultApi).replace(/\/$/, "");
+    const status = document.getElementById("download-status");
 
-    <script>
-      const params = new URLSearchParams(location.search);
-      const code = (params.get("code") || "").trim().toUpperCase();
-      const ownerName = (params.get("name") || "").trim().slice(0, 20);
-      const defaultApi = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
-        ? location.origin + "/api/v1"
-        : "https://twogether.dacongya.cn/api/v1";
-      const apiBase = (params.get("api") || defaultApi).replace(/\/$/, "");
-      const form = document.getElementById("say-form");
-      const input = document.getElementById("text");
-      const button = document.getElementById("submit");
-      const status = document.getElementById(params.has("code") ? "status" : "download-status");
-      const title = document.getElementById("title");
-      const subtitle = document.getElementById("subtitle");
-      const presence = document.getElementById("presence");
-      const presenceText = document.getElementById("presence-text");
-      const characterStatus = document.getElementById("character-status");
-      let actionButtons = Array.from(
-        document.querySelectorAll("#action-row [data-action]"),
-      );
-      const downloadButtons = Array.from(document.querySelectorAll("a.download-btn[href]"));
-      const downloadCount = document.getElementById("download-count");
-      const installCount = document.getElementById("install-count");
-      const feedbackForm = document.getElementById("feedback-form");
-      const feedbackText = document.getElementById("feedback-text");
-      const feedbackButton = document.getElementById("feedback-submit");
-      const feedbackStatus = document.getElementById("feedback-status");
-      const codeOk = /^[A-Z0-9]{6}$/.test(code);
-      const homePage = !params.has("code");
-      let busy = false;
-      let petOnline = false;
-      let actionIds = [];
-      let presenceRequest = null;
+    /** Render the shared download and installation totals. */
+    function showStatistics(data) {
+      document.getElementById("download-count").textContent = String(data.downloads);
+      document.getElementById("install-count").textContent = String(data.installs);
+    }
 
-      function setStatus(message, kind) {
-        status.textContent = message;
-        status.className = "status" + (kind ? " " + kind : "");
+    /** Count only downloads whose installer can be reached. */
+    async function startDownload(event) {
+      event.preventDefault();
+      const url = event.currentTarget.href;
+      status.textContent = "";
+      try {
+        const response = await fetch(url, { method: "HEAD" });
+        if (!response.ok) throw new Error();
+      } catch {
+        status.textContent = "安装包暂不可用，请稍后再试。"; status.className = "status err"; return;
       }
+      try {
+        const response = await fetch(apiBase + "/statistics/downloads", { method: "POST" });
+        if (response.ok) showStatistics((await response.json()).data);
+      } catch { /* Statistics must not block a valid download. */ }
+      location.assign(url);
+    }
 
-      /** Show the same public totals as the desktop panel. */
-      function showStatistics(data) {
-        downloadCount.textContent = String(data.downloads);
-        installCount.textContent = String(data.installs);
-      }
-
-      /** Leave unavailable counts as dashes instead of reporting zero. */
-      async function refreshStatistics() {
-        try {
-          const response = await fetch(apiBase + "/statistics");
-          if (!response.ok) return;
-          const json = await response.json();
-          showStatistics(json.data);
-        } catch {
-          // The download links remain available without the statistics API.
-        }
-      }
-
-      /** Count a website download only when the linked file exists. */
-      async function startDownload(event) {
-        event.preventDefault();
-        const url = event.currentTarget.href;
-        try {
-          const file = await fetch(url, { method: "HEAD" });
-          if (!file.ok) {
-            setStatus("安装包暂不可用，请稍后再试。", "err");
-            return;
-          }
-        } catch {
-          setStatus("无法确认安装包是否可用，请稍后再试。", "err");
-          return;
-        }
-        try {
-          const response = await fetch(apiBase + "/statistics/downloads", {
-            method: "POST",
-          });
-          if (response.ok) {
-            const json = await response.json();
-            showStatistics(json.data);
-          }
-        } catch {
-          // A statistics outage must not prevent a valid download.
-        }
-        location.assign(url);
-      }
-
-      downloadButtons.forEach((link) => link.addEventListener("click", startDownload));
-      void refreshStatistics();
-
-      /** Read current installers and installation copy from the administrator publication. */
-      async function refreshDownloads() {
-        try {
-          const response = await fetch(apiBase + "/content/download", { cache: "no-store" });
-          if (!response.ok) return;
-          const { data } = await response.json();
-          if (data.latest) {
-            document.querySelector(".version-pill").textContent = "v" + data.latest.version;
-            const grid = document.querySelector(".download-grid");
-            grid.replaceChildren();
-            const labels = { "windows-x86_64": "Windows x64", "darwin-universal": "macOS 通用版", "linux-x86_64": "Linux x64" };
-            for (const [platform, name] of Object.entries(labels)) {
-              const item = platform === "darwin-universal" ? data.latest.installers?.[platform] : data.latest.platforms?.[platform];
-              if (platform.startsWith("linux") && !item) continue;
-              let url;
-              if (item?.url) {
-                try {
-                  const parsed = new URL(item.url, location.origin);
-                  if ((parsed.protocol === "https:" || (parsed.protocol === "http:" && parsed.origin === location.origin)) && (platform !== "darwin-universal" || parsed.pathname.endsWith(".dmg"))) url = parsed.href;
-                } catch { /* Invalid links leave the platform unavailable. */ }
-              }
-              const link = document.createElement(url ? "a" : "button");
-              link.className = "download-btn " + (platform.startsWith("windows") ? "win" : "mac");
-              const title = document.createElement("strong"); title.textContent = name;
-              const label = document.createElement("span");
-              if (url) {
-                link.href = url; link.download = "";
-                label.textContent = platform === "darwin-universal" ? "安装包 · .dmg" : "下载安装包";
-                link.addEventListener("click", startDownload);
-              } else {
-                link.type = "button"; link.disabled = true;
-                label.textContent = item ? "暂不可用" : "暂未发布";
-              }
-              link.append(title, label); grid.append(link);
+    /** Load the administrator's published installers, release notes and instructions. */
+    async function refreshDownloads() {
+      try {
+        const response = await fetch(apiBase + "/content/download", { cache: "no-store" });
+        if (!response.ok) throw new Error();
+        const { data } = await response.json();
+        if (data.latest) {
+          document.querySelector(".version-pill").textContent = "v" + data.latest.version;
+          const grid = document.querySelector(".download-grid"); grid.replaceChildren();
+          for (const [platform, name] of Object.entries({ "windows-x86_64": "Windows x64", "darwin-universal": "macOS 通用版", "linux-x86_64": "Linux x64" })) {
+            const item = platform === "darwin-universal" ? data.latest.installers?.[platform] : data.latest.platforms?.[platform];
+            if (platform.startsWith("linux") && !item) continue;
+            let url;
+            if (item?.url) {
+              try {
+                const parsed = new URL(item.url, location.origin);
+                if ((parsed.protocol === "https:" || (parsed.protocol === "http:" && parsed.origin === location.origin)) && (platform !== "darwin-universal" || parsed.pathname.endsWith(".dmg"))) url = parsed.href;
+              } catch { /* Invalid links leave the platform unavailable. */ }
             }
+            const link = document.createElement(url ? "a" : "button"); link.className = "download-btn";
+            const title = document.createElement("strong"); title.textContent = name;
+            const label = document.createElement("span");
+            if (url) {
+              link.href = url; link.download = ""; label.textContent = platform === "darwin-universal" ? "安装包 · .dmg" : "下载安装包";
+              link.addEventListener("click", startDownload);
+            } else { link.type = "button"; link.disabled = true; label.textContent = item ? "暂不可用" : "暂未发布"; }
+            link.append(title, label); grid.append(link);
           }
-          for (const [title, content] of [["安装说明", data.instructions], ["更新内容", data.latest?.notes]]) {
-            if (!content?.trim()) continue;
-            const block = document.createElement("section"); block.className = "download-copy";
-            const heading = document.createElement("h3"); heading.textContent = title;
-            const copy = document.createElement("p"); copy.textContent = content;
-            block.append(heading, copy); document.querySelector(".download-card").append(block);
-          }
-        } catch { /* Keep downloads unavailable until publication can be loaded. */ }
-      }
-      void refreshDownloads();
-
-      /** Show published default-action first frames without downloading animation archives. */
-      async function refreshCompanions() {
-        try {
-          const response = await fetch(apiBase + "/content/catalog", { cache: "no-store" });
-          if (!response.ok) return;
-          const { data } = await response.json();
-          const gallery = document.getElementById("companion-gallery");
-          for (const character of data.characters || []) {
-            const action = character.actions.find((item) => item.id === (character.defaultActionId || "idle"));
-            if (!action || !/^[a-f0-9]{64}$/.test(action.sha256)) continue;
-            const figure = document.createElement("figure");
-            const image = document.createElement("img");
-            image.src = "/downloads/content/" + action.sha256 + ".png";
-            image.alt = character.name + "默认动作第一帧";
-            image.addEventListener("error", () => figure.remove(), { once: true });
-            const caption = document.createElement("figcaption");
-            caption.textContent = character.name;
-            figure.append(image, caption);
-            gallery.append(figure);
-          }
-        } catch { /* Downloads remain available when the character catalog is unavailable. */ }
-      }
-      if (homePage) void refreshCompanions();
-
-      /** Sync input/action disabled state from code / online / busy. */
-      function applyControls() {
-        const disabled = busy || !codeOk || !petOnline;
-        button.disabled = disabled;
-        input.disabled = disabled;
-        actionButtons.forEach((btn) => {
-          const supported = actionIds.includes(btn.getAttribute("data-action"));
-          btn.disabled = disabled || !supported;
-          btn.hidden = !supported;
-        });
-      }
-
-      function setBusy(next) {
-        busy = next;
-        applyControls();
-      }
-
-      function setPresence(online) {
-        const prev = petOnline;
-        petOnline = online;
-        presence.className = "presence " + (online ? "online" : "offline");
-        presenceText.textContent = online ? "在线" : "离线";
-        applyControls();
-        if (!codeOk) return;
-        if (!online) {
-          setStatus("对方伙伴现在不在线，留言和动作暂时不可用。", "err");
-        } else if (!prev) {
-          setStatus("伙伴在线啦，可以留言了～", "ok");
         }
-      }
-
-      /** Show the recipient's current character, never the sender's choice. */
-      function setCharacter(data) {
-        const characterId = data && data.characterId;
-        const known = typeof characterId === "string" && /^[a-z][a-z0-9_-]{0,39}$/.test(characterId);
-        actionIds = data && data.online && known && Array.isArray(data.actionIds)
-          ? data.actionIds
-          : [];
-        characterStatus.textContent = known && data.online
-          ? (data.characterName || (characterId === "female" ? "女生角色" : characterId === "male" ? "男生角色" : characterId))
-          : data && data.online ? "角色信息暂不可用" : "伙伴离线";
-        const row = document.getElementById("action-row");
-        const names = { idle: "待机", wave: "挥手", heart: "比心" };
-        const actions = Array.isArray(data?.actions) ? data.actions : actionIds.map((id) => ({ id, name: names[id] || id }));
-        const key = JSON.stringify(actions);
-        if (row.dataset.actions !== key) {
-          row.dataset.actions = key; row.replaceChildren();
-          for (const item of actions) {
-            if (!actionIds.includes(item.id)) continue;
-            const button = document.createElement("button");
-            button.type = "button"; button.className = "btn btn-action"; button.dataset.action = item.id; button.textContent = item.name;
-            button.addEventListener("click", sendAction); row.append(button);
-          }
-          actionButtons = Array.from(row.querySelectorAll("button"));
+        for (const [title, content] of [["安装说明", data.instructions], ["更新内容", data.latest?.notes]]) {
+          if (!content?.trim()) continue;
+          const block = document.createElement("section"); block.className = "download-copy";
+          const heading = document.createElement("h3"); heading.textContent = title;
+          const copy = document.createElement("p"); copy.textContent = content;
+          block.append(heading, copy); document.querySelector(".download-card").append(block);
         }
-      }
+      } catch { status.textContent = "无法获取下载信息，请稍后刷新重试。"; status.className = "status err"; }
+    }
 
-      /** Poll current character and actions using the unchanged share code. */
-      async function refreshPresence() {
-        if (!codeOk) return;
-        presenceRequest?.abort();
-        const request = new AbortController();
-        presenceRequest = request;
-        try {
-          const response = await fetch(
-            apiBase + "/inbox/" + encodeURIComponent(code) + "/status",
-            { signal: request.signal, cache: "no-store" },
-          );
-          const json = await response.json().catch(() => ({}));
-          if (!response.ok) {
-            throw new Error("status failed");
-          }
-          if (presenceRequest !== request) return;
-          setCharacter(json.data);
-          setPresence(!!(json.data && json.data.online));
-        } catch {
-          if (request.signal.aborted) return;
-          setCharacter(null);
-          setPresence(false);
-          setStatus("无法确认伙伴状态，请稍后再试。", "err");
+    /** Display the published first frames without downloading animation archives. */
+    async function refreshCompanions() {
+      try {
+        const response = await fetch(apiBase + "/content/catalog", { cache: "no-store" });
+        if (!response.ok) return;
+        const { data } = await response.json();
+        for (const character of data.characters || []) {
+          const action = character.actions.find((item) => item.id === (character.defaultActionId || "idle"));
+          if (!action || !/^[a-f0-9]{64}$/.test(action.sha256)) continue;
+          const figure = document.createElement("figure"), image = document.createElement("img"), caption = document.createElement("figcaption");
+          image.src = "/downloads/content/" + action.sha256 + ".png"; image.alt = character.name + "默认动作第一帧";
+          image.addEventListener("error", () => figure.remove(), { once: true });
+          caption.textContent = character.name; figure.append(image, caption); document.getElementById("companion-gallery").append(figure);
         }
-      }
+      } catch { /* Downloads remain available without the character catalog. */ }
+    }
 
-      if (ownerName) {
-        title.textContent = "给「" + ownerName + "」留句话";
-        subtitle.textContent =
-          "让 " + ownerName + " 的伙伴捎去你的心意～";
-      }
-
-      if (homePage) {
-        presence.hidden = true;
-        applyControls();
-      } else if (!codeOk) {
-        setStatus("链接缺少有效收件码，请使用控制面板里的分享链接。", "err");
-        presence.className = "presence offline";
-        presenceText.textContent = "无效";
-        characterStatus.textContent = "角色信息不可用";
-        applyControls();
-      } else {
-        applyControls();
-        refreshPresence();
-        setInterval(refreshPresence, 5000);
-      }
-
-      form.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        if (!petOnline) return;
-        const text = input.value.trim();
-        if (!text) {
-          setStatus("请先输入一句话呀～", "err");
-          return;
-        }
-
-        setBusy(true);
-        setStatus("发送中…");
-        try {
-          const response = await fetch(
-            apiBase + "/inbox/" + encodeURIComponent(code) + "/messages",
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ text }),
-            },
-          );
-          const json = await response.json().catch(() => ({}));
-          if (!response.ok) {
-            throw new Error(
-              (json.error && json.error.message) || "发送失败（" + response.status + "）",
-            );
-          }
-          input.value = "";
-          setStatus("送到啦！对方伙伴会收到～", "ok");
-        } catch (error) {
-          setStatus(error.message || "发送失败", "err");
-          refreshPresence();
-        } finally {
-          setBusy(false);
-        }
-      });
-
-      feedbackForm.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        const text = feedbackText.value.trim();
-        if (!text) return;
-        feedbackButton.disabled = true;
-        feedbackStatus.textContent = "发送中…";
-        feedbackStatus.className = "status";
-        try {
-          const response = await fetch(apiBase + "/feedback", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text, source: "web" }),
-          });
-          const json = await response.json().catch(() => ({}));
-          if (!response.ok) {
-            throw new Error((json.error && json.error.message) || "发送失败，请稍后重试");
-          }
-          feedbackText.value = "";
-          feedbackStatus.textContent = "反馈已发送，谢谢你！";
-          feedbackStatus.className = "status ok";
-        } catch (error) {
-          feedbackStatus.textContent = error.message || "发送失败，请稍后重试";
-          feedbackStatus.className = "status err";
-        } finally {
-          feedbackButton.disabled = false;
-        }
-      });
-
-      /** Send actions supplied by the recipient's published character capabilities. */
-      async function sendAction(event) {
-          const btn = event.currentTarget;
-          if (!petOnline) return;
-          const actionId = btn.getAttribute("data-action");
-          if (!actionId || !actionIds.includes(actionId)) return;
-          setBusy(true);
-          setStatus("动作发送中…");
-          try {
-            const response = await fetch(
-              apiBase + "/inbox/" + encodeURIComponent(code) + "/actions",
-              {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ actionId }),
-              },
-            );
-            const json = await response.json().catch(() => ({}));
-            if (!response.ok) {
-              throw new Error(
-                (json.error && json.error.message) ||
-                  "动作发送失败（" + response.status + "）",
-              );
-            }
-            setStatus(actionId === "idle" ? "伙伴已切回待机～" : "动作已送达～", "ok");
-          } catch (error) {
-            setStatus(error.message || "动作发送失败", "err");
-            refreshPresence();
-          } finally {
-            setBusy(false);
-          }
-      }
-      actionButtons.forEach((btn) => btn.addEventListener("click", sendAction));
-    </script>
-  </body>
+    document.getElementById("feedback-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const input = document.getElementById("feedback-text"), button = document.getElementById("feedback-submit"), feedback = document.getElementById("feedback-status");
+      const text = input.value.trim(); if (!text) return;
+      button.disabled = true; feedback.textContent = "发送中…"; feedback.className = "status";
+      try {
+        const response = await fetch(apiBase + "/feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, source: "web" }) });
+        const json = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(json.error?.message || "发送失败，请稍后重试");
+        input.value = ""; feedback.textContent = "反馈已发送，谢谢你！"; feedback.className = "status ok";
+      } catch (error) { feedback.textContent = error.message; feedback.className = "status err"; }
+      finally { button.disabled = false; }
+    });
+    void refreshDownloads(); void refreshCompanions();
+    fetch(apiBase + "/statistics").then((response) => response.ok ? response.json() : null).then((json) => { if (json) showStatistics(json.data); }).catch(() => {});
+  </script>
+</body>
 </html>

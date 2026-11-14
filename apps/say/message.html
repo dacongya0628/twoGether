@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="zh-CN" class="message-page">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TwoGether · 给伙伴留句话</title>
+    <meta name="description" content="给 TwoGether 伙伴留句话，让问候送到对方桌面。" />
+    <meta name="robots" content="noindex, nofollow" />
+    <link rel="icon" type="image/png" href="./logo.png" />
+    <link rel="apple-touch-icon" href="./logo.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;800&family=ZCOOL+KuaiLe&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./say.css?v=0147" />
+    <script src="./developer.js?v=1" defer></script>
+  </head>
+  <body>
+    <div class="shell">
+      <main>
+        <header class="brand">
+          <img class="logo" src="./logo.png" alt="TwoGether" />
+          <div class="brand-text">
+            <strong>TwoGether</strong>
+            <p>双人桌面陪伴</p>
+          </div>
+          <div id="presence" class="presence offline" aria-live="polite">
+            <span class="presence-dot" aria-hidden="true"></span>
+            <span id="presence-text">检测中</span>
+          </div>
+        </header>
+
+        <div class="page-layout">
+        <div class="message-area">
+        <p class="eyebrow">一封小小的心意</p>
+        <h1 id="title">给伙伴留句话</h1>
+        <p id="subtitle" class="lead">
+          写一句想对伙伴说的话～
+        </p>
+
+        <section class="section">
+          <h2 class="section-title">写留言</h2>
+          <p class="hint">最多 100 字，发送后会出现在对方伙伴身边</p>
+          <form id="say-form">
+            <label class="field-label" for="text">想说的话</label>
+            <textarea
+              id="text"
+              name="text"
+              maxlength="100"
+              placeholder="今天也要加油呀"
+              autocomplete="off"
+              required
+            ></textarea>
+            <button id="submit" class="btn btn-primary" type="submit">发送留言</button>
+          </form>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">伙伴动作</h2>
+          <p id="character-status" class="hint" aria-live="polite">正在获取角色</p>
+          <div class="action-row" id="action-row">
+            <button type="button" class="btn btn-action" data-action="idle" disabled hidden>待机</button>
+            <button type="button" class="btn btn-action" data-action="wave" disabled hidden>挥手</button>
+            <button type="button" class="btn btn-action" data-action="heart" disabled hidden>比心</button>
+          </div>
+        </section>
+
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+        </div>
+
+        </div>
+        <section id="developer-info" class="developer-section" aria-labelledby="developer-title">
+          <h2 id="developer-title">联系开发者</h2>
+          <p id="developer-contact" class="hint" role="status">正在加载联系信息…</p>
+          <div id="developer-codes" class="contact-codes"></div>
+          <p class="rights-notice">角色素材权利归原作者所有。如您认为相关内容侵犯了您的权益，请联系开发者并提供相关说明，我们会及时核实，删除或调整相关内容。</p>
+        </section>
+        <p class="product-link"><a href="./">了解 TwoGether · 下载桌面端</a></p>
+        <p class="foot">TwoGether · 双人桌面陪伴</p>
+      </main>
+    </div>
+
+    <script>
+      const params = new URLSearchParams(location.search);
+      const code = (params.get("code") || "").trim().toUpperCase();
+      const ownerName = (params.get("name") || "").trim().slice(0, 20);
+      const defaultApi = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
+        ? location.origin + "/api/v1"
+        : "https://twogether.dacongya.cn/api/v1";
+      const apiBase = (params.get("api") || defaultApi).replace(/\/$/, "");
+      const form = document.getElementById("say-form");
+      const input = document.getElementById("text");
+      const button = document.getElementById("submit");
+      const status = document.getElementById("status");
+      const title = document.getElementById("title");
+      const subtitle = document.getElementById("subtitle");
+      const presence = document.getElementById("presence");
+      const presenceText = document.getElementById("presence-text");
+      const characterStatus = document.getElementById("character-status");
+      let actionButtons = Array.from(
+        document.querySelectorAll("#action-row [data-action]"),
+      );
+      const codeOk = /^[A-Z0-9]{6}$/.test(code);
+      let busy = false;
+      let petOnline = false;
+      let actionIds = [];
+      let presenceRequest = null;
+
+      function setStatus(message, kind) {
+        status.textContent = message;
+        status.className = "status" + (kind ? " " + kind : "");
+      }
+
+      /** Sync input/action disabled state from code / online / busy. */
+      function applyControls() {
+        const disabled = busy || !codeOk || !petOnline;
+        button.disabled = disabled;
+        input.disabled = disabled;
+        actionButtons.forEach((btn) => {
+          const supported = actionIds.includes(btn.getAttribute("data-action"));
+          btn.disabled = disabled || !supported;
+          btn.hidden = !supported;
+        });
+      }
+
+      function setBusy(next) {
+        busy = next;
+        applyControls();
+      }
+
+      function setPresence(online) {
+        const prev = petOnline;
+        petOnline = online;
+        presence.className = "presence " + (online ? "online" : "offline");
+        presenceText.textContent = online ? "在线" : "离线";
+        applyControls();
+        if (!codeOk) return;
+        if (!online) {
+          setStatus("对方伙伴现在不在线，留言和动作暂时不可用。", "err");
+        } else if (!prev) {
+          setStatus("伙伴在线啦，可以留言了～", "ok");
+        }
+      }
+
+      /** Show the recipient's current character, never the sender's choice. */
+      function setCharacter(data) {
+        const characterId = data && data.characterId;
+        const known = typeof characterId === "string" && /^[a-z][a-z0-9_-]{0,39}$/.test(characterId);
+        actionIds = data && data.online && known && Array.isArray(data.actionIds)
+          ? data.actionIds
+          : [];
+        characterStatus.textContent = known && data.online
+          ? (data.characterName || (characterId === "female" ? "女生角色" : characterId === "male" ? "男生角色" : characterId))
+          : data && data.online ? "角色信息暂不可用" : "伙伴离线";
+        const row = document.getElementById("action-row");
+        const names = { idle: "待机", wave: "挥手", heart: "比心" };
+        const actions = Array.isArray(data?.actions) ? data.actions : actionIds.map((id) => ({ id, name: names[id] || id }));
+        const key = JSON.stringify(actions);
+        if (row.dataset.actions !== key) {
+          row.dataset.actions = key; row.replaceChildren();
+          for (const item of actions) {
+            if (!actionIds.includes(item.id)) continue;
+            const button = document.createElement("button");
+            button.type = "button"; button.className = "btn btn-action"; button.dataset.action = item.id; button.textContent = item.name;
+            button.addEventListener("click", sendAction); row.append(button);
+          }
+          actionButtons = Array.from(row.querySelectorAll("button"));
+        }
+      }
+
+      /** Poll current character and actions using the unchanged share code. */
+      async function refreshPresence() {
+        if (!codeOk) return;
+        presenceRequest?.abort();
+        const request = new AbortController();
+        presenceRequest = request;
+        try {
+          const response = await fetch(
+            apiBase + "/inbox/" + encodeURIComponent(code) + "/status",
+            { signal: request.signal, cache: "no-store" },
+          );
+          const json = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            throw new Error("status failed");
+          }
+          if (presenceRequest !== request) return;
+          setCharacter(json.data);
+          setPresence(!!(json.data && json.data.online));
+        } catch {
+          if (request.signal.aborted) return;
+          setCharacter(null);
+          setPresence(false);
+          setStatus("无法确认伙伴状态，请稍后再试。", "err");
+        }
+      }
+
+      if (ownerName) {
+        title.textContent = "给「" + ownerName + "」留句话";
+        subtitle.textContent =
+          "让 " + ownerName + " 的伙伴捎去你的心意～";
+      }
+
+      if (!codeOk) {
+        setStatus("链接缺少有效收件码，请使用控制面板里的分享链接。", "err");
+        presence.className = "presence offline";
+        presenceText.textContent = "无效";
+        characterStatus.textContent = "角色信息不可用";
+        applyControls();
+      } else {
+        applyControls();
+        refreshPresence();
+        setInterval(refreshPresence, 5000);
+      }
+
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (!petOnline) return;
+        const text = input.value.trim();
+        if (!text) {
+          setStatus("请先输入一句话呀～", "err");
+          return;
+        }
+
+        setBusy(true);
+        setStatus("发送中…");
+        try {
+          const response = await fetch(
+            apiBase + "/inbox/" + encodeURIComponent(code) + "/messages",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ text }),
+            },
+          );
+          const json = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            throw new Error(
+              (json.error && json.error.message) || "发送失败（" + response.status + "）",
+            );
+          }
+          input.value = "";
+          setStatus("送到啦！对方伙伴会收到～", "ok");
+        } catch (error) {
+          setStatus(error.message || "发送失败", "err");
+          refreshPresence();
+        } finally {
+          setBusy(false);
+        }
+      });
+
+      /** Send actions supplied by the recipient's published character capabilities. */
+      async function sendAction(event) {
+          const btn = event.currentTarget;
+          if (!petOnline) return;
+          const actionId = btn.getAttribute("data-action");
+          if (!actionId || !actionIds.includes(actionId)) return;
+          setBusy(true);
+          setStatus("动作发送中…");
+          try {
+            const response = await fetch(
+              apiBase + "/inbox/" + encodeURIComponent(code) + "/actions",
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ actionId }),
+              },
+            );
+            const json = await response.json().catch(() => ({}));
+            if (!response.ok) {
+              throw new Error(
+                (json.error && json.error.message) ||
+                  "动作发送失败（" + response.status + "）",
+              );
+            }
+            setStatus(actionId === "idle" ? "伙伴已切回待机～" : "动作已送达～", "ok");
+          } catch (error) {
+            setStatus(error.message || "动作发送失败", "err");
+            refreshPresence();
+          } finally {
+            setBusy(false);
+          }
+      }
+      actionButtons.forEach((btn) => btn.addEventListener("click", sendAction));
+    </script>
+  </body>
+</html>

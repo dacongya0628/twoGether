@@ -75,6 +75,19 @@ a.download-btn:hover { border-color: #c7869f; background: #fffbfd; }
 .donate-qr img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; }
 .donate-item figcaption { margin-top: 8px; font-size: 11px; color: var(--muted); }
 .foot { border-top: 1px solid var(--line); padding: 22px 0; margin: 30px 0 0; font-size: 11px; text-align: center; color: #a294a0; }
+.site-nav { margin-left: auto; display: flex; gap: 24px; font-size: 13px; }
+.site-nav a, .developer-section a, .product-link a { color: var(--accent); text-underline-offset: 4px; }
+.developer-section { margin-top: 36px; border-top: 1px solid var(--line); padding-top: 26px; }
+.developer-section h2 { margin: 0 0 12px; font-size: 16px; }
+.developer-section .hint { overflow-wrap: anywhere; }
+.contact-codes { display: flex; flex-wrap: wrap; gap: 24px; }
+.contact-codes figure { margin: 0; text-align: center; }
+.contact-codes img { display: block; width: 144px; height: 144px; object-fit: contain; border: 1px solid var(--line); background: #fff; padding: 6px; }
+.contact-codes figcaption { margin-top: 8px; color: var(--muted); font-size: 12px; }
+.rights-notice { color: var(--muted); font-size: 12px; line-height: 1.8; margin: 20px 0 0; }
+.product-link { margin: 24px 0 0; font-size: 12px; }
+.message-page .shell { max-width: 720px; }
+.message-page .page-layout { grid-template-columns: minmax(0, 1fr); }
 .home-intro, .home-details { display: none; }
 .home-page .message-area { display: none; }
 .home-page .home-intro { display: block; padding: 32px 0 24px; text-align: center; }
@@ -103,6 +116,7 @@ a.download-btn:hover { border-color: #c7869f; background: #fffbfd; }
   .brand { min-height: 94px; }
   .logo { width: 42px; height: 56px; }
   .brand-text strong { font-size: 21px; }
+  .site-nav { gap: 12px; font-size: 12px; }
   .page-layout { grid-template-columns: minmax(0, 1fr); padding-top: 28px; }
   h1 { font-size: 26px; }
   .download-card { margin-top: 28px; }

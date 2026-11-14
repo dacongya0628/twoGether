@@ -8,11 +8,12 @@
   <link rel="icon" href="../logo.png" />
   <link rel="stylesheet" href="./admin.css?v=01412" />
   <script src="./fflate.js?v=014" defer></script>
-  <script src="./admin.js?v=01414" defer></script>
+  <script src="./admin.js?v=01416" defer></script>
 </head>
 <body>
   <div id="notice" role="status" aria-live="polite"></div><progress id="progress" max="100" hidden></progress>
-  <main id="login-view" class="login-view">
+  <main id="session-view" class="login-view" role="status">正在恢复登录…</main>
+  <main id="login-view" class="login-view" hidden>
     <form id="login-form" class="login-form">
       <img src="../logo.png" alt="TwoGether" /><p class="login-brand">TwoGether</p><h1>欢迎回来</h1>
       <label>管理员账号<input name="username" autocomplete="username" required value="admin" maxlength="80" /></label>
@@ -28,6 +29,7 @@
         <button type="button" data-tab="characters" class="active" aria-current="page" title="角色与动作"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#users" /></svg><span>角色与动作</span></button>
         <button type="button" data-tab="releases" title="安装包与更新"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#package" /></svg><span>安装包与更新</span></button>
         <button type="button" data-tab="instructions" title="安装说明"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#document" /></svg><span>安装说明</span></button>
+        <button type="button" data-tab="developer" title="开发者信息"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#users" /></svg><span>开发者信息</span></button>
         <button type="button" data-tab="account" title="账号设置"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#users" /></svg><span>账号设置</span></button>
       </nav>
       <div class="app-commands"><span id="admin-username">管理员</span><a class="icon" href="/" target="_blank" rel="noopener" title="查看网站" aria-label="查看网站"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#external" /></svg></a><button id="logout" class="icon" type="button" title="退出登录" aria-label="退出登录" hidden><svg class="glyph" aria-hidden="true"><use href="./icons.svg#logout" /></svg></button></div>
@@ -70,6 +72,17 @@
       <section id="instructions" class="view" hidden>
         <div class="page-title"><h2>下载页安装说明</h2><button class="primary" type="submit" form="instructions-form"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#save" /></svg>保存并发布</button></div>
         <form id="instructions-form" class="page-body"><label>安装说明<textarea name="instructions" rows="16" maxlength="12000" placeholder="填写安装步骤、系统要求和注意事项"></textarea></label></form>
+      </section>
+      <section id="developer" class="view" hidden>
+        <div class="page-title"><h2>开发者信息</h2><button class="primary" type="submit" form="developer-form"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#save" /></svg>保存并发布</button></div>
+        <form id="developer-form" class="page-body">
+          <div class="fields">
+            <label>开发者名称<input name="name" maxlength="80" required /></label>
+            <label>联系邮箱<input name="email" type="email" maxlength="254" /></label>
+            <label>微信联系二维码<input name="wechatQr" type="file" accept=".png,.jpg,.jpeg" /><img id="developer-wechatQr" alt="微信联系二维码" width="144" height="144" style="object-fit:contain" hidden /><span class="check"><input name="removewechatQr" type="checkbox" />移除微信二维码</span></label>
+            <label>QQ 联系二维码<input name="qqQr" type="file" accept=".png,.jpg,.jpeg" /><img id="developer-qqQr" alt="QQ 联系二维码" width="144" height="144" style="object-fit:contain" hidden /><span class="check"><input name="removeqqQr" type="checkbox" />移除 QQ 二维码</span></label>
+          </div>
+        </form>
       </section>
       <section id="account" class="view" hidden>
         <div class="page-title"><h2>账号设置</h2><button class="primary" type="submit" form="account-form"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#save" /></svg>保存并重新登录</button></div>

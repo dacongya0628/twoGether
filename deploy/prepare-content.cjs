@@ -17,6 +17,7 @@ const labels = { idle: "待机", wave: "挥手", heart: "比心" };
 for (const gender of ["male", "female"]) {
   const character = { id: gender, name: gender === "male" ? "男生" : "女生", gender, enabled: true, actions: [] };
   for (const actionId of fs.readdirSync(path.join(assets, gender)).sort()) {
+    if (actionId === "wave" || (gender === "male" && actionId === "heart")) continue;
     const directory = path.join(assets, gender, actionId);
     if (!fs.statSync(directory).isDirectory()) continue;
     const names = fs.readdirSync(directory).filter((name) => name.endsWith(".png")).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));

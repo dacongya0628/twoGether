@@ -55,9 +55,12 @@ async function run(callback) {
   buttons.forEach((button) => { button.disabled = true; });
   try { await callback(); } catch (error) { notify(error.message, true); }
   finally {
+    $("#session-view").hidden = true;
+    if ($("#workspace").hidden) $("#login-view").hidden = false;
     working = false; buttons.forEach((button) => { button.disabled = false; });
     $("#new-action").disabled = !state?.characters.some((item) => item.id === selectedId);
     $("#preview-toggle").disabled = !previewUrls.length;
+    $("#publish-content").disabled = !state || !hasDraft();
     if (!$("#action-form").hidden) {
       const form = $("#action-form");
       form.elements.isDefault.disabled = !!editingAction && editingAction === (selectedCharacter()?.defaultActionId ?? "idle");
@@ -74,6 +77,7 @@ function logout() {
   sessionStorage.removeItem("twogether-admin");
   document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());
   $("#workspace").hidden = true;
+  $("#session-view").hidden = true;
   $("#login-view").hidden = false;
   $("#logout").hidden = true;
 }
@@ -110,7 +114,8 @@ function selectedCharacter() { return state.characters.find((item) => item.id ==
 /** Compare only published character data when reporting pending resource changes. */
 function hasDraft() {
   const characters = state.characters.filter((item) => item.enabled).map((item) => ({ ...item, actions: item.actions.filter((action) => action.enabled) }));
-  return JSON.stringify(characters) !== JSON.stringify(state.catalog.characters);
+  const fields = ["id", "name", "gender", "enabled", "defaultActionId", "actions", "fps", "loop", "sha256", "url", "preview", "frameCount"];
+  return JSON.stringify(characters, fields) !== JSON.stringify(state.catalog.characters, fields);
 }
 
 /** Fetch a fresh management snapshot after every successful mutation. */
@@ -132,6 +137,7 @@ function render() {
   $("#published-at").textContent = `已发布 ${state.catalog.characters.length} 个角色`;
   $("#draft-status").textContent = hasDraft() ? "有未发布修改" : "已与发布内容同步";
   $("#draft-status").className = `badge${hasDraft() ? " draft" : ""}`;
+  $("#publish-content").disabled = !hasDraft();
   const list = $("#character-list");
   list.replaceChildren();
   for (const character of state.characters) {
@@ -212,6 +218,14 @@ function render() {
     row.append(meta, copy, commands); releases.append(row);
   }
   $("#instructions-form").elements.instructions.value = state.instructions;
+  const developerForm = $("#developer-form");
+  developerForm.elements.name.value = state.developer.name;
+  developerForm.elements.email.value = state.developer.email;
+  for (const field of ["wechatQr", "qqQr"]) {
+    const image = $(`#developer-${field}`);
+    image.hidden = !state.developer[field];
+    if (state.developer[field]) image.src = state.developer[field];
+  }
 }
 
 /** Stop preview playback and release temporary image URLs. */
@@ -233,6 +247,7 @@ function tickPreview() {
   $("#action-preview").src = previewUrls[previewIndex];
   const form = $("#action-form");
   if (previewIndex === previewUrls.length - 1 && !form.elements.loop.checked) {
+    previewIndex = 0;
     previewRunning = false; $(".play-icon").classList.remove("paused"); return;
   }
   previewIndex = (previewIndex + 1) % previewUrls.length;
@@ -291,9 +306,14 @@ function openAction(action) {
     item.classList.toggle("active", active); item.setAttribute("aria-pressed", String(active));
   });
   if (action) {
-    $("#action-preview").src = action.preview; $("#action-preview").hidden = false; $("#preview-empty").hidden = true;
+    $("#action-preview").src = action.preview; $("#action-preview").hidden = true;
+    $("#preview-empty").hidden = false; $("#preview-empty").textContent = "正在加载动作…";
     const requestId = previewRequest;
-    fetch(action.url).then((response) => { if (!response.ok) throw new Error("预览下载失败"); return response.arrayBuffer(); }).then((bytes) => loadPreview(bytes, requestId)).catch((error) => { if (requestId === previewRequest) notify(error.message, true); });
+    fetch(action.url).then((response) => { if (!response.ok) throw new Error("预览下载失败"); return response.arrayBuffer(); }).then((bytes) => loadPreview(bytes, requestId)).catch((error) => {
+      if (requestId !== previewRequest) return;
+      $("#preview-empty").hidden = false; $("#preview-empty").textContent = "动作加载失败，请重新选择";
+      notify(error.message, true);
+    });
   }
 }
 
@@ -430,7 +450,8 @@ $("#action-form").addEventListener("submit", (event) => { event.preventDefault()
   editingAction = id; await refresh(); notify("动作已保存，发布后生效");
 }); });
 $("#publish-content").addEventListener("click", () => run(async () => {
-  if (!confirm("发布当前角色和动作？在线桌面端将在10分钟内自动同步，也可手动同步。")) return;
+  if (!hasDraft()) return;
+  if (!confirm("发布有修改的角色和动作？在线桌面端将收到通知并自动同步所选角色。")) return;
   await request("/publish", "POST"); await refresh(); notify("角色资源已发布");
 }));
 $("#new-release").addEventListener("click", () => openRelease());
@@ -463,4 +484,15 @@ $("#release-form").addEventListener("submit", (event) => { event.preventDefault(
 $("#instructions-form").addEventListener("submit", (event) => { event.preventDefault(); const instructions = event.currentTarget.elements.instructions.value; run(async () => {
   await request("/instructions", "PUT", { instructions }); await refresh(); notify("安装说明已发布");
 }); });
+$("#developer-form").addEventListener("submit", (event) => { event.preventDefault(); const form = event.currentTarget; run(async () => {
+  const data = new FormData(form);
+  for (const field of ["wechatQr", "qqQr"]) {
+    const file = form.elements[field].files[0];
+    if (!file) data.delete(field);
+    else if (file.size > 1024 * 1024) throw new Error("联系二维码不能超过1MB");
+    data.set(`remove${field}`, String(form.elements[`remove${field}`].checked));
+  }
+  await upload("/developer", data); form.reset(); await refresh(); notify("开发者信息已发布");
+}); });
 if (token) run(refresh);
+else { $("#session-view").hidden = true; $("#login-view").hidden = false; }

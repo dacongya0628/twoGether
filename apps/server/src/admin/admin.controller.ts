@@ -1,4 +1,6 @@
-import { BadRequestException, Body, Controller, Delete, Get, Header, Param, Post, Put, Res, UploadedFile, UploadedFiles, UseGuards, UseInterceptors } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, Header, Param, Post, Put, Res, Sse, UploadedFile, UploadedFiles, UseGuards, UseInterceptors } from "@nestjs/common";
+import type { MessageEvent } from "@nestjs/common";
+import { defer, interval, map, merge, of, type Observable } from "rxjs";
 import { FileFieldsInterceptor, FileInterceptor } from "@nestjs/platform-express";
 import type { Response } from "express";
 import { diskStorage } from "multer";
@@ -64,17 +66,41 @@ export class AdminController {
 
   /** Save public installation instructions. */
   @Put("instructions") instructions(@Body() body: Record<string, unknown>) { return { data: this.content.putInstructions(body) }; }
+
+  /** Publish developer contacts without changing character or installer versions. */
+  @Post("developer")
+  @UseInterceptors(FileFieldsInterceptor([{ name: "wechatQr", maxCount: 1 }, { name: "qqQr", maxCount: 1 }], { storage, limits: { fileSize: 1024 * 1024, fields: 4, fieldSize: 1024, files: 2 } }))
+  developer(@Body() body: Record<string, unknown>, @UploadedFiles() files?: { wechatQr?: Express.Multer.File[]; qqQr?: Express.Multer.File[] }) {
+    try { return { data: this.content.putDeveloper(body, files) }; }
+    finally { for (const file of Object.values(files || {}).flat()) rmSync(file.path, { force: true }); }
+  }
 }
 
 @Controller("content")
 export class PublicContentController {
   constructor(private readonly content: ContentService) {}
 
+  /** Push committed revisions and reconnect snapshots; heartbeats keep the proxy connection open. */
+  @Sse("events")
+  @Header("X-Accel-Buffering", "no")
+  events(): Observable<MessageEvent> {
+    return merge(
+      defer(() => of({ data: { revision: this.content.catalog().revision, characterIds: [] } })),
+      this.content.updates.pipe(map((data) => ({ data }))),
+      interval(25_000).pipe(map(() => ({ type: "heartbeat", data: "" }))),
+    );
+  }
+
   /** Return the published resource catalog for desktop synchronization. */
   @Get("catalog") catalog() { return { data: this.content.catalog() }; }
 
   /** Return public installer links, notes and installation instructions. */
   @Get("download") download() { return { data: this.content.downloadInfo() }; }
+
+  /** Return the same public developer contacts for the website and desktop panel. */
+  @Get("developer")
+  @Header("Cache-Control", "no-store")
+  developer() { return { data: this.content.developerInfo() }; }
 
   /** Return a Tauri manifest with this deployment's package URLs, or 204 before a release. */
   @Get("update")

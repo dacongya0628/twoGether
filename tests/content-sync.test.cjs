@@ -60,18 +60,24 @@ function selectionFixture() {
   const exports = {};
   let objectId = 0;
   let offline = false;
+  const revoked = [], streams = [];
+  let decodes = 0;
   class ResourceURL extends URL {
     static createObjectURL() { return `blob:test-${++objectId}`; }
-    static revokeObjectURL() {}
+    static revokeObjectURL(url) { revoked.push(url); }
   }
   class Image {
     naturalWidth = 32;
     naturalHeight = 32;
-    async decode() {}
+    async decode() { decodes++; }
+  }
+  class EventSource {
+    constructor(url) { this.url = url; streams.push(this); }
+    close() { this.closed = true; }
   }
   const source = fs.readFileSync(path.join(desktop, "src/character/content.ts"), "utf8").replaceAll("import.meta.env", "environment");
   vm.runInNewContext(compile(source) + "\nread = cacheRead; write = cacheWrite;", {
-    exports, environment: {}, URL: ResourceURL, Image, Blob, Uint8Array, AbortSignal, crypto: webcrypto,
+    exports, environment: {}, URL: ResourceURL, Image, Blob, Uint8Array, AbortSignal, EventSource, crypto: webcrypto,
     cacheRead: async (store, key) => cache[store].get(key),
     cacheWrite: async (store, key, value) => { cache[store].set(key, structuredClone(value)); },
     require: name => name === "../api/client" ? { apiBaseUrl: () => "https://example.test/api/v1" } : name === "./animations" ? modules : { unzip },
@@ -83,7 +89,7 @@ function selectionFixture() {
       return bytes ? new Response(bytes) : new Response(null, { status: 404 });
     },
   });
-  return { ...exports, ...modules, catalog, cache, archives, requests, setOffline: value => { offline = value; } };
+  return { ...exports, ...modules, catalog, cache, archives, requests, revoked, streams, decodes: () => decodes, setOffline: value => { offline = value; } };
 }
 
 test("synchronizing one character retains every choice without downloading other characters", async () => {
@@ -158,4 +164,66 @@ test("an unselected character exposes its default-action first frame without a p
   assert.equal(f.getCharacters()[0].preview, `https://example.test/downloads/content/${character.actions[0].sha256}.png`);
   assert.equal(f.getActions(character.id)[0].frames.length, 0);
   assert.equal(f.requests.filter(url => url.includes("/downloads/")).length, 0);
+});
+
+test("publishing another character preserves selected frames and does not decode or download them again", async () => {
+  const f = selectionFixture();
+  await f.syncContent("male");
+  const frames = f.getActions("male")[0].frames;
+  const revision = f.contentRevision.value;
+  const decodes = f.decodes();
+  f.catalog.revision = "v2";
+  f.catalog.characters[1].name = "Renamed";
+  await f.syncContent("male");
+  assert.equal(f.contentRevision.value, revision);
+  assert.equal(f.getActions("male")[0].frames, frames);
+  assert.equal(f.decodes(), decodes);
+  assert.equal(f.revoked.length, 0);
+  assert.equal(f.requests.filter(url => url.includes("/downloads/")).length, 1);
+  f.catalog.revision = "v3";
+  f.catalog.characters[0].actions[0].fps = 30;
+  await f.syncContent("male");
+  assert.notEqual(f.contentRevision.value, revision);
+  assert.equal(f.getActions("male")[0].fps, 30);
+  assert.equal(f.getActions("male")[0].frames, frames);
+});
+
+test("failed updates never revoke reused frames from the current working selection", async () => {
+  const f = selectionFixture();
+  await f.syncContent("male");
+  const frames = f.getActions("male")[0].frames;
+  f.catalog.revision = "v2";
+  f.catalog.characters[0].actions.push({ ...f.catalog.characters[0].actions[0], id: "missing", sha256: "0".repeat(64), url: `/downloads/content/${"0".repeat(64)}.zip` });
+  await assert.rejects(f.syncContent("male"), /资源下载失败/);
+  assert.equal(f.getActions("male")[0].frames, frames);
+  assert.equal(f.revoked.length, 0);
+});
+
+test("SSE serializes publications, deduplicates reconnects and retries failed synchronization", async () => {
+  const f = selectionFixture();
+  let checks = 0, release;
+  const close = f.subscribeContent(async () => {
+    checks++;
+    if (checks === 1) await new Promise((resolve) => { release = resolve; });
+    if (checks === 3) throw new Error("offline");
+  });
+  const source = f.streams[0];
+  assert(source.url.endsWith("/content/events"));
+  const send = (revision) => source.onmessage({ data: JSON.stringify({ revision }) });
+  send("v1"); send("v2"); send("v2");
+  await new Promise(setImmediate);
+  assert.equal(checks, 1);
+  release();
+  await new Promise(setImmediate);
+  assert.equal(checks, 2);
+  send("v3");
+  await new Promise(setImmediate);
+  send("v3");
+  await new Promise(setImmediate);
+  assert.equal(checks, 4);
+  source.onmessage({ data: "invalid JSON" });
+  close(); send("v4");
+  await new Promise(setImmediate);
+  assert.equal(checks, 4);
+  assert.equal(source.closed, true);
 });

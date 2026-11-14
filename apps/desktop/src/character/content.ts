@@ -1,6 +1,6 @@
 import { unzip } from "fflate";
 import { apiBaseUrl } from "../api/client";
-import { applyCharacterCatalog, contentRevision, type AnimationConfig } from "./animations";
+import { applyCharacterCatalog, getActions, type AnimationConfig } from "./animations";
 
 interface RemoteAction {
   id: string;
@@ -22,6 +22,8 @@ const activeUrls: string[] = [];
 let pending: Promise<void> | undefined;
 let pendingCharacterId: string | undefined;
 let database: Promise<IDBDatabase> | undefined;
+let loadedRevision = "";
+let activeCharacter: Catalog["characters"][number] | undefined;
 
 /** Open persistent resource storage shared by the panel and pet windows. */
 function db(): Promise<IDBDatabase> {
@@ -107,7 +109,7 @@ async function activate(catalog: Catalog, online: boolean, characterId: string) 
   validate(catalog);
   const selected = catalog.characters.find((item) => item.id === characterId);
   const revision = JSON.stringify([catalog.revision, selected?.id ?? ""]);
-  if (revision === contentRevision.value) return;
+  if (revision === loadedRevision) return;
   const urls: string[] = [];
   try {
     const characters: { id: string; name: string; preview?: string; defaultActionId?: string; actions: AnimationConfig[] }[] = [];
@@ -119,6 +121,12 @@ async function activate(catalog: Catalog, online: boolean, characterId: string) 
       // Bound archive and image concurrency to avoid serial waits and excessive memory use.
       for (let start = 0; start < selectedActions.length; start += 3) {
         const batch = await Promise.allSettled(selectedActions.slice(start, start + 3).map(async (action) => {
+          const previous = activeCharacter?.id === character.id ? activeCharacter.actions.find((item) => item.id === action.id) : undefined;
+          const cached = previous?.sha256 === action.sha256 ? getActions(character.id).find((item) => item.actionId === action.id) : undefined;
+          if (cached?.frames.length) {
+            urls.push(...cached.frames);
+            return { ...cached, label: action.name, fps: action.fps, loop: action.loop };
+          }
           const bytes = online ? await fetchPack(action) : await read<ArrayBuffer>("packs", action.sha256);
           if (!bytes) throw new Error("本地资源不完整");
           const files = await expand(new Uint8Array(bytes));
@@ -152,10 +160,14 @@ async function activate(catalog: Catalog, online: boolean, characterId: string) 
     }
     if (online) await write("settings", "catalog", catalog);
     const previous = activeUrls.splice(0, activeUrls.length, ...urls);
-    applyCharacterCatalog(revision, characters);
-    previous.forEach((url) => URL.revokeObjectURL(url));
+    activeCharacter = selected;
+    loadedRevision = revision;
+    applyCharacterCatalog(JSON.stringify([selected?.id ?? "", selected]), characters);
+    const retained = new Set(urls);
+    previous.filter((url) => !retained.has(url)).forEach((url) => URL.revokeObjectURL(url));
   } catch (error) {
-    urls.forEach((url) => URL.revokeObjectURL(url));
+    const retained = new Set(activeUrls);
+    urls.filter((url) => !retained.has(url)).forEach((url) => URL.revokeObjectURL(url));
     throw error;
   }
 }
@@ -182,4 +194,23 @@ export function syncContent(characterId: string): Promise<void> {
     const json = await response.json();
     await activate(validate(json.data), true, characterId);
   })().finally(() => { pending = undefined; });
+}
+
+/** Listen for published revisions, including missed changes on reconnect, without polling. */
+export function subscribeContent(onUpdate: () => Promise<void>): () => void {
+  const source = new EventSource(`${apiBaseUrl()}/content/events`);
+  let handled = "", closed = false;
+  let pendingUpdate = Promise.resolve();
+  source.onmessage = (event) => {
+    try {
+      const { revision } = JSON.parse(event.data);
+      if (typeof revision !== "string" || !revision) return;
+      pendingUpdate = pendingUpdate.then(async () => {
+        if (closed || revision === handled) return;
+        await onUpdate();
+        handled = revision;
+      }).catch(() => {});
+    } catch { /* Ignore malformed events; the next reconnect snapshot can recover missed updates. */ }
+  };
+  return () => { closed = true; source.close(); };
 }

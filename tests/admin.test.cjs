@@ -36,6 +36,9 @@ test("administrator publication, dynamic capabilities and installer signatures",
   app.useGlobalFilters(new AllExceptionsFilter());
   await app.listen(0, "127.0.0.1");
   const base = await app.getUrl();
+  const streamController = new AbortController();
+  const updates = [];
+  const subscription = app.get(ContentService).updates.subscribe((update) => updates.push(update));
   let token = "";
   const call = async (route, method = "GET", body, authenticated = true) => {
     const response = await fetch(`${base}/api/v1/${route}`, {
@@ -52,14 +55,64 @@ test("administrator publication, dynamic capabilities and installer signatures",
     assert.equal((await call("admin/login", "POST", { username: "admin", password: "wrong" }, false)).status, 401);
     const login = await call("admin/login", "POST", { username: "admin", password: process.env.ADMIN_PASSWORD }, false);
     assert.equal(login.status, 200); token = login.data.token;
+    const stream = await fetch(`${base}/api/v1/content/events`, { signal: streamController.signal });
+    assert.match(stream.headers.get("content-type"), /text\/event-stream/);
+    assert.equal(stream.headers.get("x-accel-buffering"), "no");
+    const reader = stream.body.getReader(), decoder = new TextDecoder();
+    let buffered = "";
+    // Read actual SSE messages across arbitrary HTTP chunk boundaries.
+    const nextUpdate = async () => {
+      for (;;) {
+        const boundary = buffered.indexOf("\n\n");
+        if (boundary >= 0) {
+          const message = buffered.slice(0, boundary); buffered = buffered.slice(boundary + 2);
+          const data = message.split("\n").find((line) => line.startsWith("data: "));
+          if (data && !message.includes("event: heartbeat")) return JSON.parse(data.slice(6));
+        } else {
+          const chunk = await reader.read();
+          assert.equal(chunk.done, false);
+          buffered += decoder.decode(chunk.value, { stream: true });
+        }
+      }
+    };
+    assert.equal((await nextUpdate()).revision, "builtin");
     assert.equal((await call("admin/characters/panda", "PUT", { name: "新伙伴", gender: "female", enabled: true })).status, 200);
     assert.equal((await call("admin/publish", "POST")).status, 400);
     const png = fs.readFileSync(path.resolve(__dirname, "../apps/desktop/src/assets/characters/female/idle/frame_0001.png"));
-    const upload = async (action, entries) => {
+    // Publish contacts independently, retaining previous images when no replacement is uploaded.
+    const developer = new FormData();
+    developer.set("name", "开发者测试"); developer.set("email", "developer@example.com");
+    developer.set("wechatQr", new Blob([png]), "wechat.png");
+    developer.set("qqQr", new Blob([png]), "qq.png");
+    assert.equal((await call("admin/developer", "POST", developer, false)).status, 401);
+    const contacts = await call("admin/developer", "POST", developer);
+    assert.equal(contacts.status, 201);
+    assert.equal(contacts.data.name, "开发者测试");
+    assert.match(contacts.data.wechatQr, /^https:\/\/twogether\.dacongya\.cn\/downloads\/contact-[a-f0-9]{64}\.png$/);
+    assert.deepEqual((await call("content/developer", "GET", undefined, false)).data, contacts.data);
+    assert.equal(fs.readFileSync(path.join(process.env.DOWNLOADS_DIR, path.basename(contacts.data.wechatQr))).compare(png), 0);
+    assert.equal(new ContentService().developerInfo().email, "developer@example.com");
+    const invalidContact = new FormData();
+    invalidContact.set("name", "开发者测试"); invalidContact.set("email", "wrong");
+    assert.equal((await call("admin/developer", "POST", invalidContact)).status, 400);
+    invalidContact.set("email", "");
+    invalidContact.set("qqQr", new Blob(["<svg/>"]), "code.png");
+    assert.equal((await call("admin/developer", "POST", invalidContact)).status, 400);
+    assert.deepEqual((await call("content/developer")).data, contacts.data);
+    const removeContact = new FormData();
+    removeContact.set("name", "更新名称"); removeContact.set("email", "");
+    removeContact.set("removewechatQr", "true");
+    assert.equal((await call("admin/developer", "POST", removeContact)).status, 201);
+    const removedContact = (await call("content/developer")).data;
+    assert.equal(removedContact.wechatQr, "");
+    assert.equal(removedContact.qqQr, contacts.data.qqQr);
+    assert.equal(removedContact.email, "");
+    assert.equal((await call("content/catalog")).data.revision, "builtin");
+    const upload = async (action, entries, character = "panda") => {
       const form = new FormData();
       form.set("name", action); form.set("fps", "24"); form.set("loop", action === "idle" ? "true" : "false"); form.set("enabled", "true");
       form.set("file", new Blob([zipSync(entries)]), "frames.zip");
-      return call(`admin/characters/panda/actions/${action}/upload`, "POST", form);
+      return call(`admin/characters/${character}/actions/${action}/upload`, "POST", form);
     };
     assert.equal((await upload("idle", { "frame_1.png": png })).status, 201);
     assert.equal((await upload("dance", { "nested/frame_1.png": png })).status, 201);
@@ -68,7 +121,23 @@ test("administrator publication, dynamic capabilities and installer signatures",
     assert.equal(publication.status, 201);
     assert.equal(publication.data.characters[0].actions.length, 2);
     const revision = publication.data.revision;
+    assert.deepEqual(await nextUpdate(), { revision, characterIds: ["panda"] });
+    assert.equal((await call("admin/publish", "POST")).data.revision, revision);
+    assert.equal(updates.length, 1);
+    assert.equal((await upload("idle", { "frame_1.png": png })).status, 201);
+    assert.equal((await call("admin/publish", "POST")).data.revision, revision);
+    assert.equal(updates.length, 1);
+    assert.deepEqual((await call("admin/state")).data.characters[0].actions.map((item) => item.id), ["idle", "dance"]);
     assert.equal((await call("content/catalog")).data.revision, revision);
+    const unchanged = publication.data.characters[0];
+    await call("admin/characters/other", "PUT", { name: "另一个伙伴", gender: "male", enabled: true });
+    await upload("idle", { "frame_1.png": png }, "other");
+    const added = await call("admin/publish", "POST");
+    assert.deepEqual(updates.at(-1).characterIds, ["other"]);
+    assert.deepEqual(added.data.characters.find((item) => item.id === "panda"), unchanged);
+    await call("admin/characters/other", "DELETE");
+    await call("admin/publish", "POST");
+    assert.deepEqual(updates.at(-1).characterIds, ["other"]);
     const hub = new InboxHub(app.get(ContentService));
     hub.subscribe("ABCDEF", { write() {} }, "panda", ["idle", "dance", "unknown"]);
     assert.deepEqual(hub.status("ABCDEF").actionIds, ["idle", "dance"]);
@@ -97,6 +166,10 @@ test("administrator publication, dynamic capabilities and installer signatures",
     const published = await call(`admin/releases/${release.data.id}/publish`, "POST");
     assert.equal(published.status, 201);
     assert(published.data.notes.includes("测试更新\n\n更新备注"));
+    assert.deepEqual((await call(`admin/releases/${release.data.id}/publish`, "POST")).data, published.data);
+    const invalidCopy = await call(`admin/releases/${release.data.id}`, "PUT", { title: "invalid edit", notes: "x".repeat(12_001) });
+    assert.equal(invalidCopy.status, 400);
+    assert.equal((await call("admin/state")).data.releases[0].title, "测试更新");
     assert(published.data.platforms["windows-x86_64"].url.startsWith("https://twogether.dacongya.cn/downloads/"));
     const restored = new ContentService();
     assert.equal(restored.catalog().characters[0].id, "panda");
@@ -194,6 +267,8 @@ test("administrator publication, dynamic capabilities and installer signatures",
     fs.writeFileSync(accountFile, "invalid json");
     assert.equal((await call("admin/login", "POST", { username: process.env.ADMIN_USERNAME, password: process.env.ADMIN_PASSWORD }, false)).status, 503);
   } finally {
+    streamController.abort();
+    subscription.unsubscribe();
     await app.close();
     fs.rmSync(temp, { recursive: true, force: true });
   }

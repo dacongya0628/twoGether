@@ -2,8 +2,8 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
 import { getVersion } from "@tauri-apps/api/app";
-import { emit, emitTo } from "@tauri-apps/api/event";
-import { Bell, Check, Copy, Eye, EyeOff, Hand, Heart, Inbox, MessageCircle, Plus, RefreshCw, Send, Settings, Smile, Trash2, Users } from "lucide-vue-next";
+import { emit, emitTo, listen } from "@tauri-apps/api/event";
+import { Bell, Check, Copy, Eye, EyeOff, Hand, Heart, Inbox, Info, MessageCircle, Plus, RefreshCw, Send, Settings, Smile, Trash2, Users } from "lucide-vue-next";
 import { CHARACTER_FPS, getActions, getCharacters, type ActionId, type CharacterId } from "../character/animations";
 import { restoreContent, syncContent } from "../character/content";
 import WeekdayPicker from "../components/WeekdayPicker.vue";
@@ -61,6 +61,9 @@ const scheduledWeekdays = ref(REMINDER_WEEKDAYS.map((day) => day.value));
 const scheduledError = ref("");
 const mails = ref<InboxMail[]>([]);
 const statistics = ref<{ downloads: number; installs: number } | null>(null);
+const developer = ref<{ name: string; email: string; wechatQr: string; qqQr: string } | null>(null);
+const developerStatus = ref("");
+const developerEmailCopied = ref(false);
 const feedbackText = ref("");
 const feedbackStatus = ref("");
 const feedbackBusy = ref(false);
@@ -71,7 +74,7 @@ const updateStatus = ref("");
 const updateBusy = ref(false);
 const contentStatus = ref("");
 const contentBusy = ref(false);
-let contentTimer: number | undefined;
+let unlistenContent: (() => void) | undefined;
 let unlistenMail: (() => void) | undefined;
 const activeTab = ref("pet");
 const tabs = [
@@ -79,6 +82,7 @@ const tabs = [
   { id: "reminders", label: "贴心提醒", icon: Bell },
   { id: "inbox", label: "留言信箱", icon: Inbox },
   { id: "settings", label: "偏好设置", icon: Settings },
+  { id: "about", label: "关于与联系", icon: Info },
 ];
 const availableActions = computed(() => getActions(characterId.value));
 const unreadCount = computed(() => mails.value.filter((item) => !item.read).length);
@@ -119,7 +123,7 @@ const shareUrl = computed(() => {
   const params = new URLSearchParams({ code: inboxCode.value });
   const name = ownerName.value.trim();
   if (name) params.set("name", name);
-  return `${base}/?${params.toString()}`;
+  return `${base}/message.html?${params.toString()}`;
 });
 
 async function refreshMails() {
@@ -133,6 +137,27 @@ async function refreshStatistics() {
   } catch {
     statistics.value = null;
   }
+}
+
+/** Read public developer contacts when opening the panel or contact page. */
+async function refreshDeveloper() {
+  developerStatus.value = "正在加载联系信息…";
+  try {
+    developer.value = await apiRequest("/content/developer");
+    developerStatus.value = "";
+  } catch {
+    developerStatus.value = "联系信息暂不可用，请稍后重试。";
+  }
+}
+
+/** Copy the configured email without requiring an external mail application. */
+async function copyDeveloperEmail() {
+  if (!developer.value?.email) return;
+  try {
+    await navigator.clipboard.writeText(developer.value.email);
+    developerEmailCopied.value = true;
+    window.setTimeout(() => { developerEmailCopied.value = false; }, 1500);
+  } catch { developerStatus.value = "复制失败，请手动复制邮箱。"; }
 }
 
 function formatMailTime(at: number): string {
@@ -149,6 +174,7 @@ async function onClearMails() {
 
 onMounted(async () => {
   void refreshStatistics();
+  void refreshDeveloper();
   const state = await loadPetState();
   characterId.value = state.characterId;
   scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
@@ -175,11 +201,16 @@ onMounted(async () => {
   }).catch(() => {
     contentStatus.value = "角色列表加载失败，请稍后重试";
   });
-  contentTimer = window.setInterval(() => { void refreshContent(); }, 10 * 60_000);
+  unlistenContent = await listen<{ updated: boolean }>("twogether://content/updated", async ({ payload }) => {
+    await restoreContent("");
+    failedPreviews.value = {};
+    if (characterId.value && !getCharacters().some((item) => item.id === characterId.value)) characterId.value = "";
+    contentStatus.value = characterId.value ? payload.updated ? "伙伴资源已更新" : "所选角色已同步" : "请选择一个角色";
+  });
 });
 
 onUnmounted(() => {
-  window.clearInterval(contentTimer);
+  unlistenContent?.();
   unlistenMail?.();
 });
 
@@ -397,7 +428,7 @@ async function copyShareUrl() {
         <span><strong>TwoGether</strong><small>你的小小陪伴</small></span>
       </a>
       <nav aria-label="控制面板分区">
-        <button v-for="tab in tabs" :key="tab.id" type="button" :class="{ selected: activeTab === tab.id }" :aria-current="activeTab === tab.id ? 'page' : undefined" :aria-label="tab.label" :title="tab.label" @click="activeTab = tab.id">
+        <button v-for="tab in tabs" :key="tab.id" type="button" :class="{ selected: activeTab === tab.id }" :aria-current="activeTab === tab.id ? 'page' : undefined" :aria-label="tab.label" :title="tab.label" @click="activeTab = tab.id; if (tab.id === 'about') refreshDeveloper()">
           <component :is="tab.icon" :size="18" aria-hidden="true" />
           <span>{{ tab.label }}</span>
           <em v-if="tab.id === 'inbox' && unreadCount">{{ unreadCount }}</em>
@@ -563,6 +594,24 @@ async function copyShareUrl() {
           <div class="donate-grid"><figure><img :src="donateWechatUrl" alt="微信收款码" /><figcaption>微信支付</figcaption></figure><figure><img :src="donateAlipayUrl" alt="支付宝收款码" /><figcaption>支付宝</figcaption></figure></div>
         </section>
       </div>
+      <div v-show="activeTab === 'about'" class="page-content">
+        <section class="section">
+          <div class="section-heading"><h2>联系开发者</h2><button type="button" class="icon-button" title="刷新联系信息" aria-label="刷新联系信息" @click="refreshDeveloper"><RefreshCw :size="16" /></button></div>
+          <p v-if="developerStatus" class="status" role="status">{{ developerStatus }}</p>
+          <template v-if="developer">
+            <p class="developer-name">{{ developer.name }}</p>
+            <div v-if="developer.email" class="developer-email"><span>{{ developer.email }}</span><button type="button" class="icon-button" :title="developerEmailCopied ? '已复制' : '复制邮箱'" :aria-label="developerEmailCopied ? '已复制' : '复制邮箱'" @click="copyDeveloperEmail"><Check v-if="developerEmailCopied" :size="16" /><Copy v-else :size="16" /></button></div>
+            <div class="contact-codes">
+              <figure v-if="developer.wechatQr"><img :src="developer.wechatQr" alt="微信联系二维码" /><figcaption>微信联系</figcaption></figure>
+              <figure v-if="developer.qqQr"><img :src="developer.qqQr" alt="QQ 联系二维码" /><figcaption>QQ 联系</figcaption></figure>
+            </div>
+          </template>
+        </section>
+        <section class="section">
+          <div class="section-heading"><h2>素材与权益</h2></div>
+          <p class="rights-notice">角色素材权利归原作者所有。如您认为相关内容侵犯了您的权益，请联系开发者并提供相关说明，我们会及时核实，删除或调整相关内容。</p>
+        </section>
+      </div>
     </div>
   </main>
 </template>
@@ -688,6 +737,14 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
 .donate-grid figure { margin: 0; text-align: center; }
 .donate-grid img { display: block; width: 120px; height: 120px; object-fit: cover; border: 1px solid #eee8ed; border-radius: 6px; }
 .donate-grid figcaption { margin-top: 9px; color: #8f818c; font-size: 11px; }
+.developer-name { font-weight: 600; margin: 0 0 12px; overflow-wrap: anywhere; }
+.developer-email { display: flex; align-items: center; gap: 10px; color: var(--muted); overflow-wrap: anywhere; }
+.developer-email > span { min-width: 0; }
+.contact-codes { display: flex; flex-wrap: wrap; gap: 24px; margin-top: 20px; }
+.contact-codes figure { margin: 0; text-align: center; }
+.contact-codes img { display: block; width: 144px; height: 144px; object-fit: contain; border: 1px solid var(--line); padding: 6px; }
+.contact-codes figcaption { margin-top: 8px; color: var(--muted); font-size: 12px; }
+.rights-notice { margin: 0; color: var(--muted); line-height: 1.9; }
 .spinning { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (max-width: 660px) {

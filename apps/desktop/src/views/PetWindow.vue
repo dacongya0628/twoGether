@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emitTo, listen } from "@tauri-apps/api/event";
 import CharacterView from "../character/CharacterView.vue";
 import { CHARACTER_FPS, getAction, getActions, getCharacters, getDefaultAction, contentRevision, type ActionId, type CharacterId } from "../character/animations";
-import { restoreContent, syncContent } from "../character/content";
+import { restoreContent, subscribeContent, syncContent } from "../character/content";
 import {
   getWindowPosition,
   openPanelWindow,
@@ -63,7 +63,7 @@ let activityLoading = false;
 let menuTimer: number | undefined;
 let bubbleTimer: number | undefined;
 let closeInbox: (() => void) | undefined;
-let contentTimer: number | undefined;
+let closeContent: (() => void) | undefined;
 let installationReported = false;
 let reminderRunner: ReminderRunner | undefined;
 let hitRegionObserver: MutationObserver | undefined;
@@ -314,7 +314,6 @@ onMounted(async () => {
     connectInbox(inboxCode);
   }));
   unsubscribers.push(await listen("twogether://content/sync", () => { void restoreContent(characterId.value); }));
-  contentTimer = window.setInterval(() => { if (characterId.value) void syncContent(characterId.value).catch(() => {}); }, 10 * 60_000);
 
   reminderRunner = new ReminderRunner(showBubble);
   reminderRunner.restart(state.reminders);
@@ -371,16 +370,26 @@ onMounted(async () => {
       todayMailCount.value = totalToday;
     }),
   );
-  if (characterId.value) {
-    void restoreContent(characterId.value).then(() => syncContent(characterId.value)).catch(() => {});
-  }
+  await restoreContent(characterId.value);
+  closeContent = subscribeContent(async () => {
+    const previous = contentRevision.value;
+    try {
+      await syncContent(characterId.value);
+      const updated = !!previous && previous !== contentRevision.value;
+      if (updated && characterId.value) showBubble("伙伴资源已更新");
+      await emitTo("panel", "twogether://content/updated", { updated });
+    } catch (error) {
+      if (characterId.value) showBubble("资源同步失败，请在控制面板重试");
+      throw error;
+    }
+  });
   void checkForUpdate(state.updateMode).catch(() => {
     // A failed startup check must not interrupt the pet window.
   });
 });
 
 onUnmounted(() => {
-  window.clearInterval(contentTimer);
+  closeContent?.();
   hideActivity();
   if (menuTimer) window.clearTimeout(menuTimer);
   if (bubbleTimer) window.clearTimeout(bubbleTimer);

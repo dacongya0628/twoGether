@@ -37,10 +37,18 @@ export interface Release {
   publishedAt?: string;
 }
 
+export interface DeveloperInfo {
+  name: string;
+  email: string;
+  wechatQr: string;
+  qqQr: string;
+}
+
 export interface AdminState {
   characters: ContentCharacter[];
   catalog: ContentCatalog;
   releases: Release[];
   instructions: string;
+  developer: DeveloperInfo;
   latest: { version: string; notes: string; title?: string; pub_date: string; platforms: Record<string, { url: string; signature: string }>; installers?: Record<string, { url: string }> } | null;
 }
