@@ -1,4 +1,5 @@
 import { unzip } from "fflate";
+import { shallowRef } from "vue";
 import { apiBaseUrl } from "../api/client";
 import { applyCharacterCatalog, getActions, type AnimationConfig } from "./animations";
 
@@ -16,6 +17,15 @@ interface Catalog {
   revision: string;
   characters: { id: string; name: string; defaultActionId?: string; actions: RemoteAction[] }[];
 }
+
+export interface ContentProgress {
+  characterId: string;
+  completed: number;
+  total: number;
+  percent: number;
+  detail: string;
+}
+export const contentProgress = shallowRef<ContentProgress | null>(null);
 
 const ID = /^[a-z][a-z0-9_-]{0,39}$/;
 const activeUrls: string[] = [];
@@ -89,13 +99,37 @@ function expand(bytes: Uint8Array): Promise<Record<string, Uint8Array>> {
 }
 
 /** Fetch immutable archives from the configured public website serving downloads. */
-async function fetchPack(action: RemoteAction): Promise<ArrayBuffer> {
+async function fetchPack(action: RemoteAction, onDownload?: (loaded: number, total: number) => void): Promise<ArrayBuffer> {
   const cached = await read<ArrayBuffer>("packs", action.sha256);
   if (cached) return cached;
   const url = new URL(action.url, import.meta.env.VITE_SAY_PAGE_URL ?? apiBaseUrl());
   const response = await fetch(url, { signal: AbortSignal.timeout(15 * 60_000) });
   if (!response.ok || Number(response.headers.get("content-length")) > 270 * 1024 * 1024) throw new Error("资源下载失败或超出大小限制");
-  const bytes = await response.arrayBuffer();
+  const total = Number(response.headers.get("content-length")) || 0;
+  const reader = response.body?.getReader();
+  let bytes: ArrayBuffer;
+  if (reader) {
+    const chunks: Uint8Array[] = [];
+    let loaded = 0;
+    let reportedAt = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        loaded += value.byteLength;
+        if (loaded > 270 * 1024 * 1024) throw new Error("资源包过大");
+        chunks.push(value);
+        if (Date.now() - reportedAt >= 100 || loaded === total) {
+          onDownload?.(loaded, total);
+          reportedAt = Date.now();
+        }
+      }
+      bytes = await new Blob(chunks as BlobPart[]).arrayBuffer();
+    } catch (error) {
+      await reader.cancel().catch(() => {});
+      throw error;
+    } finally { reader.releaseLock(); }
+  } else bytes = await response.arrayBuffer();
   if (bytes.byteLength > 270 * 1024 * 1024) throw new Error("资源包过大");
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -110,6 +144,15 @@ async function activate(catalog: Catalog, online: boolean, characterId: string) 
   const selected = catalog.characters.find((item) => item.id === characterId);
   const revision = JSON.stringify([catalog.revision, selected?.id ?? ""]);
   if (revision === loadedRevision) return;
+  const fractions = new Map<string, number>();
+  let completed = 0;
+  /** Report actual download and frame-validation work across concurrent actions. */
+  const report = (action: RemoteAction, fraction: number, detail: string) => {
+    if (!online) return;
+    fractions.set(action.id, fraction);
+    const percent = selected ? Math.min(99, Math.floor([...fractions.values()].reduce((sum, value) => sum + value, 0) / selected.actions.length * 100)) : 0;
+    contentProgress.value = { characterId, completed, total: selected?.actions.length ?? 0, percent, detail };
+  };
   const urls: string[] = [];
   try {
     const characters: { id: string; name: string; preview?: string; defaultActionId?: string; actions: AnimationConfig[] }[] = [];
@@ -125,10 +168,17 @@ async function activate(catalog: Catalog, online: boolean, characterId: string) 
           const cached = previous?.sha256 === action.sha256 ? getActions(character.id).find((item) => item.actionId === action.id) : undefined;
           if (cached?.frames.length) {
             urls.push(...cached.frames);
+            completed++;
+            report(action, 1, `已读取缓存：${action.name}`);
             return { ...cached, label: action.name, fps: action.fps, loop: action.loop };
           }
-          const bytes = online ? await fetchPack(action) : await read<ArrayBuffer>("packs", action.sha256);
+          report(action, 0, `正在读取：${action.name}`);
+          const bytes = online ? await fetchPack(action, (loaded, total) => {
+            const size = `${(loaded / 1024 / 1024).toFixed(1)} MB${total ? ` / ${(total / 1024 / 1024).toFixed(1)} MB` : ""}`;
+            report(action, total ? Math.min(.8, loaded / total * .8) : 0, `正在下载：${action.name} · ${size}`);
+          }) : await read<ArrayBuffer>("packs", action.sha256);
           if (!bytes) throw new Error("本地资源不完整");
+          report(action, .8, `正在解压：${action.name}`);
           const files = await expand(new Uint8Array(bytes));
           const names = Object.keys(files).sort();
           if (names.length !== action.frameCount) throw new Error("资源帧数不一致");
@@ -145,7 +195,10 @@ async function activate(catalog: Catalog, online: boolean, characterId: string) 
               await image.decode();
               if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth > 2048 || image.naturalHeight > 2048) throw new Error("图片尺寸不正确");
             }));
+            report(action, .8 + .2 * Math.min(index + 8, frames.length) / frames.length, `正在校验：${action.name}`);
           }
+          completed++;
+          report(action, 1, `已就绪：${action.name}`);
           return { actionId: action.id, label: action.name, fps: action.fps, loop: action.loop, durationMs: 0, frames };
         }));
         for (const result of batch) {
@@ -188,12 +241,13 @@ export async function restoreContent(characterId: string): Promise<boolean> {
 export function syncContent(characterId: string): Promise<void> {
   if (pending) return pendingCharacterId === characterId ? pending : pending.catch(() => {}).then(() => syncContent(characterId));
   pendingCharacterId = characterId;
+  contentProgress.value = { characterId, completed: 0, total: 0, percent: 0, detail: "正在获取角色目录…" };
   return pending = (async () => {
     const response = await fetch(`${apiBaseUrl()}/content/catalog`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
     if (!response.ok) throw new Error("无法获取角色目录");
     const json = await response.json();
     await activate(validate(json.data), true, characterId);
-  })().finally(() => { pending = undefined; });
+  })().finally(() => { pending = undefined; contentProgress.value = null; });
 }
 
 /** Listen for published revisions, including missed changes on reconnect, without polling. */

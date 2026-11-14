@@ -191,14 +191,16 @@ function render() {
   for (const [platform, name] of Object.entries(platformNames)) {
     if (platform === "darwin-aarch64" || platform === "darwin-x86_64") continue;
     const item = node("div", undefined, "platform-item");
-    const copy = node("div");
+    const copy = node("div", undefined, "platform-copy");
     const published = platform === "darwin-universal" ? state.latest?.installers?.[platform] : state.latest?.platforms[platform];
     const pending = state.releases.some((release) => release.platform === platform && !release.publishedAt);
     copy.append(node("strong", name), node("span", published ? `已发布 v${state.latest.version}` : pending ? "待发布" : "未上传", `badge${published ? "" : pending ? " draft" : " neutral"}`));
-    if (published) { const link = node("a", "下载安装包"); link.href = published.url; link.setAttribute("download", ""); copy.append(link); }
+    const commands = node("div", undefined, "commands");
+    if (published) { const link = node("a", "下载安装包", "button"); link.prepend(icon("download")); link.href = published.url; link.setAttribute("download", ""); commands.append(link); }
     const target = platform === "darwin-universal" ? "darwin-aarch64" : platform;
     const current = state.releases.find((release) => release.platform === platform && release.version === state.latest?.version && state.latest.platforms[target]?.url.endsWith(release.url));
-    if (current) copy.append(command("替换安装包", () => openRelease(current, true), "", "upload"));
+    if (current) commands.append(command("替换安装包", () => openRelease(current, true), "", "upload"));
+    if (commands.childElementCount) copy.append(commands);
     item.append(icon(platform.startsWith("windows") ? "monitor" : "laptop"), copy); platforms.append(item);
   }
   $("#release-count").textContent = `${state.releases.length} 条`;
@@ -216,7 +218,7 @@ function render() {
       if (!confirm(`发布 v${release.version}（${release.platform}）？桌面端将按用户设置提示或自动安装。`)) return;
       await request(`/releases/${release.id}/publish`, "POST"); await refresh(); notify("版本更新已发布");
     }), "primary", "upload"));
-    const link = node("a", release.platform.startsWith("darwin") && !release.installerUrl ? "下载更新包" : "下载安装包"); link.prepend(icon("download")); link.href = release.installerUrl || release.url; link.setAttribute("download", ""); commands.append(link);
+    const link = node("a", release.platform.startsWith("darwin") && !release.installerUrl ? "下载更新包" : "下载安装包", "button"); link.prepend(icon("download")); link.href = release.installerUrl || release.url; link.setAttribute("download", ""); commands.append(link);
     row.append(meta, copy, commands); releases.append(row);
   }
   $("#instructions-form").elements.instructions.value = state.instructions;

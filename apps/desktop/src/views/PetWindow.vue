@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import CharacterView from "../character/CharacterView.vue";
 import { CHARACTER_FPS, getAction, getActions, getCharacters, getDefaultAction, contentRevision, type ActionId, type CharacterId } from "../character/animations";
-import { restoreContent, subscribeContent, syncContent } from "../character/content";
+import { contentProgress, restoreContent, subscribeContent, syncContent } from "../character/content";
 import {
   getWindowPosition,
   openPanelWindow,
@@ -68,6 +68,11 @@ let installationReported = false;
 let reminderRunner: ReminderRunner | undefined;
 let hitRegionObserver: MutationObserver | undefined;
 const unsubscribers: Array<() => void> = [];
+
+// Mirror automatic resource synchronization to the control panel.
+watch(contentProgress, (progress) => {
+  void emitTo("panel", "twogether://content/progress", progress).catch(() => {});
+}, { flush: "sync" });
 /** How long a bubble stays before auto-hiding. */
 const BUBBLE_MS = 5000;
 /** Bubble shows at most 2 lines × 15 chars so it won't cover the head. */

@@ -5,7 +5,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { emit, emitTo, listen } from "@tauri-apps/api/event";
 import { Bell, Check, Copy, Eye, EyeOff, Hand, Heart, Inbox, Info, MessageCircle, Plus, RefreshCw, Send, Settings, Smile, Trash2, Users } from "lucide-vue-next";
 import { CHARACTER_FPS, getActions, getCharacters, type ActionId, type CharacterId } from "../character/animations";
-import { restoreContent, syncContent } from "../character/content";
+import { contentProgress, restoreContent, syncContent, type ContentProgress } from "../character/content";
 import WeekdayPicker from "../components/WeekdayPicker.vue";
 import { ensureInboxCode, loadPetState, savePetState } from "../desktop/storage";
 import {
@@ -75,6 +75,9 @@ const updateBusy = ref(false);
 const contentStatus = ref("");
 const contentBusy = ref(false);
 let unlistenContent: (() => void) | undefined;
+let unlistenProgress: (() => void) | undefined;
+const remoteContentProgress = ref<ContentProgress | null>(null);
+const syncProgress = computed(() => contentProgress.value ?? remoteContentProgress.value);
 let unlistenMail: (() => void) | undefined;
 const activeTab = ref("pet");
 const tabs = [
@@ -196,6 +199,9 @@ onMounted(async () => {
     autoStart.value = false;
   }
   await restoreContent("");
+  unlistenProgress = await listen<ContentProgress | null>("twogether://content/progress", ({ payload }) => {
+    remoteContentProgress.value = payload?.characterId === characterId.value ? payload : null;
+  });
   void syncContent("").then(() => {
     contentStatus.value = characterId.value ? "" : "请选择一个角色";
   }).catch(() => {
@@ -211,6 +217,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   unlistenContent?.();
+  unlistenProgress?.();
   unlistenMail?.();
 });
 
@@ -451,12 +458,17 @@ async function copyShareUrl() {
 
       <div v-show="activeTab === 'pet'" class="page-content">
         <section class="section">
-          <div class="section-heading"><h2>选择你的伙伴</h2><button type="button" class="icon-button" :title="characterId ? '同步所选角色' : '刷新角色列表'" :aria-label="characterId ? '同步所选角色' : '刷新角色列表'" :disabled="contentBusy" @click="refreshContent()"><RefreshCw :size="16" :class="{ spinning: contentBusy }" /></button></div>
-          <p v-if="contentStatus" class="status character-status" role="status">{{ contentStatus }}</p>
+          <div class="section-heading"><h2>选择你的伙伴</h2><button type="button" class="icon-button" :title="characterId ? '同步所选角色' : '刷新角色列表'" :aria-label="characterId ? '同步所选角色' : '刷新角色列表'" :disabled="contentBusy || !!syncProgress" @click="refreshContent()"><RefreshCw :size="16" :class="{ spinning: contentBusy || !!syncProgress }" /></button></div>
+          <div v-if="syncProgress" class="content-progress" role="status" aria-live="polite">
+            <div><span>{{ syncProgress.total ? `已就绪 ${syncProgress.completed} / ${syncProgress.total} 个动作` : '正在加载角色列表' }}</span><strong v-if="syncProgress.total">{{ syncProgress.percent }}%</strong></div>
+            <progress :value="syncProgress.total ? syncProgress.percent : undefined" max="100" aria-label="角色同步进度"></progress>
+            <p>{{ syncProgress.detail }}</p>
+          </div>
+          <p v-else-if="contentStatus" class="status character-status" role="status">{{ contentStatus }}</p>
           <p v-if="!characterChoices.length" class="status character-status" role="status">暂无可用角色</p>
           <div class="character-options" role="group" aria-label="角色选择">
             <label v-for="choice in characterChoices" :key="choice.id" class="character-option" :class="[choice.id, { selected: characterId === choice.id }]">
-              <input v-model="characterId" type="radio" name="character" :value="choice.id" :disabled="contentBusy" @change="onCharacterChange" />
+              <input v-model="characterId" type="radio" name="character" :value="choice.id" :disabled="contentBusy || !!syncProgress" @change="onCharacterChange" />
               <div class="portrait"><img v-if="choice.preview && !failedPreviews[choice.preview]" :src="choice.preview" :alt="`${choice.label}默认动作第一帧`" loading="lazy" @error="failedPreviews[choice.preview] = true" /><span v-else class="preview-unavailable">预览暂不可用</span></div>
               <div class="character-caption"><span>{{ choice.label }}</span><Check v-if="characterId === choice.id" :size="16" /></div>
             </label>
@@ -717,6 +729,12 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
 .button.primary:hover { background: #a95675; }
 .status { margin: 10px 0 0; color: #91818c; line-height: 1.6; font-size: 11px; overflow-wrap: anywhere; }
 .status.character-status { margin: 0 0 14px; }
+.content-progress { display: grid; gap: 8px; margin: 0 0 16px; padding: 12px; border: 1px solid #e9e7ed; border-radius: 6px; background: #f9fafc; font-size: 12px; }
+.content-progress > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.content-progress progress { display: block; width: 100%; height: 6px; border: 0; border-radius: 3px; overflow: hidden; accent-color: var(--accent); }
+.content-progress progress::-webkit-progress-bar { background: #e9e7ed; }
+.content-progress progress::-webkit-progress-value { background: var(--accent); }
+.content-progress p { margin: 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .status.error { color: #b34a62; }
 .segmented { display: grid; grid-template-columns: 1fr 1fr; background: #f6f3f7; padding: 4px; border-radius: 7px; gap: 4px; }
 .segmented label { position: relative; display: grid; place-items: center; min-height: 34px; border-radius: 5px; color: #8e808f; font-size: 12px; cursor: pointer; }

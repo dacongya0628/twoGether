@@ -18,8 +18,8 @@ function fixture(website, api) {
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
   const exports = {};
   vm.runInNewContext(code + "\nread = async () => undefined; write = async () => {}; exports.fetchPack = fetchPack;", {
-    exports, environment: { VITE_SAY_PAGE_URL: website }, URL, AbortSignal, crypto: webcrypto, Uint8Array,
-    require: name => name === "../api/client" ? { apiBaseUrl: () => api } : {},
+    exports, environment: { VITE_SAY_PAGE_URL: website }, URL, AbortSignal, crypto: webcrypto, Uint8Array, Blob,
+    require: name => name === "../api/client" ? { apiBaseUrl: () => api } : name === "vue" ? createRequire(path.join(desktop, "package.json"))("vue") : {},
     fetch: async url => { requests.push(url.href); return new Response(bytes); },
   });
   return { requests, action, fetchPack: exports.fetchPack };
@@ -80,7 +80,7 @@ function selectionFixture() {
     exports, environment: {}, URL: ResourceURL, Image, Blob, Uint8Array, AbortSignal, EventSource, crypto: webcrypto,
     cacheRead: async (store, key) => cache[store].get(key),
     cacheWrite: async (store, key, value) => { cache[store].set(key, structuredClone(value)); },
-    require: name => name === "../api/client" ? { apiBaseUrl: () => "https://example.test/api/v1" } : name === "./animations" ? modules : { unzip },
+    require: name => name === "../api/client" ? { apiBaseUrl: () => "https://example.test/api/v1" } : name === "./animations" ? modules : name === "vue" ? local("vue") : { unzip },
     fetch: async url => {
       requests.push(String(url));
       if (offline) throw new Error("offline");
@@ -89,8 +89,36 @@ function selectionFixture() {
       return bytes ? new Response(bytes) : new Response(null, { status: 404 });
     },
   });
-  return { ...exports, ...modules, catalog, cache, archives, requests, revoked, streams, decodes: () => decodes, setOffline: value => { offline = value; } };
+  const progress = [];
+  local("vue").watch(exports.contentProgress, value => progress.push(value ? { ...value } : null), { flush: "sync" });
+  return { ...exports, ...modules, catalog, cache, archives, requests, revoked, streams, progress, decodes: () => decodes, setOffline: value => { offline = value; } };
 }
+
+test("streaming downloads report received bytes without requiring a content-length header", async () => {
+  const f = fixture(undefined, "https://example.test/api/v1");
+  const received = [];
+  const bytes = await f.fetchPack(f.action, (loaded, total) => received.push({ loaded, total }));
+  assert.equal(received.at(-1).loaded, bytes.byteLength);
+  assert.equal(received.at(-1).total, 0);
+});
+
+test("synchronization exposes download, unpack and validation progress then clears on success and failure", async () => {
+  const f = selectionFixture();
+  await f.syncContent("male");
+  const progress = f.progress.filter(Boolean);
+  assert.match(progress[0].detail, /角色目录/);
+  assert.ok(progress.some(item => /正在下载/.test(item.detail) && /MB/.test(item.detail)));
+  assert.ok(progress.some(item => /正在解压/.test(item.detail)));
+  assert.ok(progress.some(item => /正在校验/.test(item.detail)));
+  assert.equal(progress.at(-1).completed, 1);
+  assert.equal(progress.at(-1).total, 1);
+  assert.ok(progress.every((item, index) => !index || item.percent >= progress[index - 1].percent));
+  assert.equal(f.contentProgress.value, null);
+  f.archives.delete(f.catalog.characters[1].actions[0].url);
+  await assert.rejects(f.syncContent("female"), /资源下载失败/);
+  assert.equal(f.contentProgress.value, null);
+  assert.equal(f.getActions("male")[0].frames.length, 1);
+});
 
 test("synchronizing one character retains every choice without downloading other characters", async () => {
   const f = selectionFixture();
