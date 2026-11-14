@@ -92,7 +92,7 @@ test("synchronizing one character retains every choice without downloading other
   await f.syncContent("male");
   assert.deepEqual(Array.from(f.getCharacters(), item => item.id), ["male", "female"]);
   assert.equal(f.getActions("male")[0].frames.length, 1);
-  assert.equal(f.getActions("female").length, 0);
+  assert.equal(f.getActions("female")[0].frames.length, 0);
   assert.equal(f.requests.filter(url => url.includes("/downloads/")).length, 1);
 });
 
@@ -103,7 +103,7 @@ test("switching characters at the same revision loads only the new selection and
   await f.syncContent("female");
   assert.notEqual(f.contentRevision.value, firstRevision);
   assert.equal(f.getActions("female")[0].frames.length, 1);
-  assert.equal(f.getActions("male").length, 0);
+  assert.equal(f.getActions("male")[0].frames.length, 0);
   await f.syncContent("male");
   assert.equal(f.requests.filter(url => url.includes("/downloads/")).length, 2);
 });
@@ -137,14 +137,25 @@ test("concurrent checks deduplicate the same selection and complete a different 
   assert.equal(f.requests.filter(url => url.includes("/downloads/")).length, 2);
 });
 
-test("a removed selection falls back to the first published character and an empty catalog downloads nothing", async () => {
+test("a removed selection and an empty catalog never automatically download another character", async () => {
   const f = selectionFixture();
   await f.syncContent("deleted");
-  assert.equal(f.getActions("male")[0].frames.length, 1);
-  assert.equal(f.requests.filter(url => url.includes("/downloads/")).length, 1);
+  assert.equal(f.getActions("male")[0].frames.length, 0);
+  assert.equal(f.requests.filter(url => url.includes("/downloads/")).length, 0);
   f.catalog.revision = "v2";
   f.catalog.characters = [];
   await f.syncContent("male");
   assert.equal(f.getCharacters().length, 0);
-  assert.equal(f.requests.filter(url => url.includes("/downloads/")).length, 1);
+  assert.equal(f.requests.filter(url => url.includes("/downloads/")).length, 0);
+});
+
+test("an unselected character exposes its default-action first frame without a preview field or archive download", async () => {
+  const f = selectionFixture();
+  const character = f.catalog.characters[0];
+  character.actions[0].id = "rest";
+  character.defaultActionId = "rest";
+  await f.syncContent("");
+  assert.equal(f.getCharacters()[0].preview, `https://example.test/downloads/content/${character.actions[0].sha256}.png`);
+  assert.equal(f.getActions(character.id)[0].frames.length, 0);
+  assert.equal(f.requests.filter(url => url.includes("/downloads/")).length, 0);
 });

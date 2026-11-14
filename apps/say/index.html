@@ -3,7 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>TwoGether</title>
+    <title>TwoGether · 桌面陪伴与下载</title>
+    <meta name="description" content="TwoGether，让喜欢的角色陪你度过每一天。选择你的桌面伙伴，接收朋友的留言，安排贴心提醒。免费下载 Windows 和 macOS 版本。" />
     <link rel="icon" type="image/png" href="./logo.png" />
     <link rel="apple-touch-icon" href="./logo.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -12,7 +13,10 @@
       href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;800&family=ZCOOL+KuaiLe&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./say.css?v=0145" />
+    <link rel="stylesheet" href="./say.css?v=0146" />
+    <script>
+      document.documentElement.classList.add(new URLSearchParams(location.search).has("code") ? "message-page" : "home-page");
+    </script>
   </head>
   <body>
     <div class="shell">
@@ -29,17 +33,24 @@
           </div>
         </header>
 
+        <section class="home-intro" aria-labelledby="home-title">
+          <p class="eyebrow">你的桌面，有人陪伴</p>
+          <h1 id="home-title">TwoGether</h1>
+          <p class="lead">让喜欢的角色，陪你度过每个平凡的日子。</p>
+          <div id="companion-gallery" class="companion-gallery" aria-label="可选择的伙伴"></div>
+          <p class="home-note">自由选择伙伴 · 朋友留言实时送达 · 日常与定时提醒</p>
+        </section>
         <div class="page-layout">
         <div class="message-area">
         <p class="eyebrow">一封小小的心意</p>
-        <h1 id="title">给桌宠留句话</h1>
+        <h1 id="title">给伙伴留句话</h1>
         <p id="subtitle" class="lead">
-          写一句想对桌宠说的话～
+          写一句想对伙伴说的话～
         </p>
 
         <section class="section">
           <h2 class="section-title">写留言</h2>
-          <p class="hint">最多 100 字，发送后会出现在对方桌宠身边</p>
+          <p class="hint">最多 100 字，发送后会出现在对方伙伴身边</p>
           <form id="say-form">
             <label class="field-label" for="text">想说的话</label>
             <textarea
@@ -55,7 +66,7 @@
         </section>
 
         <section class="section">
-          <h2 class="section-title">桌宠动作</h2>
+          <h2 class="section-title">伙伴动作</h2>
           <p id="character-status" class="hint" aria-live="polite">正在获取角色</p>
           <div class="action-row" id="action-row">
             <button type="button" class="btn btn-action" data-action="idle" disabled hidden>待机</button>
@@ -71,7 +82,7 @@
           <div class="download-head">
             <div>
               <h2>下载桌面端</h2>
-              <p>把小家伙装到电脑上，留言和动作会实时出现在桌宠身边～</p>
+              <p>把陪伴带到桌面，朋友的心意随时送达。</p>
             </div>
             <span class="version-pill">暂未发布</span>
           </div>
@@ -97,13 +108,19 @@
             <span>下载 <strong id="download-count">—</strong> 次</span>
             <span>安装 <strong id="install-count">—</strong> 次</span>
           </p>
+          <p id="download-status" class="status" role="status" aria-live="polite"></p>
+        </section>
+        <section class="home-details" aria-label="桌面陪伴">
+          <div><h2>选一个喜欢的伙伴</h2><p>选择角色后同步，让熟悉的身影陪在桌面一角。</p></div>
+          <div><h2>收到朋友的小小心意</h2><p>分享专属留言链接，问候会出现在伙伴身边。</p></div>
+          <div><h2>一起照顾好每一天</h2><p>喝水、休息，或重要的约定，让伙伴轻轻提醒你。</p></div>
         </section>
 
         <section class="donate-card">
           <div class="donate-head">
             <div>
               <h2>请喝杯奶茶</h2>
-              <p>TwoGether 免费开放使用。如果这个小桌宠让你觉得有趣，欢迎随意支持一下～</p>
+              <p>TwoGether 免费开放使用。如果这份陪伴让你感到温暖，欢迎随意支持一下～</p>
             </div>
           </div>
           <div class="donate-grid">
@@ -147,7 +164,7 @@
       const form = document.getElementById("say-form");
       const input = document.getElementById("text");
       const button = document.getElementById("submit");
-      const status = document.getElementById("status");
+      const status = document.getElementById(params.has("code") ? "status" : "download-status");
       const title = document.getElementById("title");
       const subtitle = document.getElementById("subtitle");
       const presence = document.getElementById("presence");
@@ -164,6 +181,7 @@
       const feedbackButton = document.getElementById("feedback-submit");
       const feedbackStatus = document.getElementById("feedback-status");
       const codeOk = /^[A-Z0-9]{6}$/.test(code);
+      const homePage = !params.has("code");
       let busy = false;
       let petOnline = false;
       let actionIds = [];
@@ -270,6 +288,30 @@
       }
       void refreshDownloads();
 
+      /** Show published default-action first frames without downloading animation archives. */
+      async function refreshCompanions() {
+        try {
+          const response = await fetch(apiBase + "/content/catalog", { cache: "no-store" });
+          if (!response.ok) return;
+          const { data } = await response.json();
+          const gallery = document.getElementById("companion-gallery");
+          for (const character of data.characters || []) {
+            const action = character.actions.find((item) => item.id === (character.defaultActionId || "idle"));
+            if (!action || !/^[a-f0-9]{64}$/.test(action.sha256)) continue;
+            const figure = document.createElement("figure");
+            const image = document.createElement("img");
+            image.src = "/downloads/content/" + action.sha256 + ".png";
+            image.alt = character.name + "默认动作第一帧";
+            image.addEventListener("error", () => figure.remove(), { once: true });
+            const caption = document.createElement("figcaption");
+            caption.textContent = character.name;
+            figure.append(image, caption);
+            gallery.append(figure);
+          }
+        } catch { /* Downloads remain available when the character catalog is unavailable. */ }
+      }
+      if (homePage) void refreshCompanions();
+
       /** Sync input/action disabled state from code / online / busy. */
       function applyControls() {
         const disabled = busy || !codeOk || !petOnline;
@@ -295,9 +337,9 @@
         applyControls();
         if (!codeOk) return;
         if (!online) {
-          setStatus("对方桌宠现在不在线，留言和动作暂时不可用。", "err");
+          setStatus("对方伙伴现在不在线，留言和动作暂时不可用。", "err");
         } else if (!prev) {
-          setStatus("桌宠在线啦，可以留言了～", "ok");
+          setStatus("伙伴在线啦，可以留言了～", "ok");
         }
       }
 
@@ -310,7 +352,7 @@
           : [];
         characterStatus.textContent = known && data.online
           ? (data.characterName || (characterId === "female" ? "女生角色" : characterId === "male" ? "男生角色" : characterId))
-          : data && data.online ? "角色信息暂不可用" : "桌宠离线";
+          : data && data.online ? "角色信息暂不可用" : "伙伴离线";
         const row = document.getElementById("action-row");
         const names = { idle: "待机", wave: "挥手", heart: "比心" };
         const actions = Array.isArray(data?.actions) ? data.actions : actionIds.map((id) => ({ id, name: names[id] || id }));
@@ -349,17 +391,20 @@
           if (request.signal.aborted) return;
           setCharacter(null);
           setPresence(false);
-          setStatus("无法确认桌宠状态，请稍后再试。", "err");
+          setStatus("无法确认伙伴状态，请稍后再试。", "err");
         }
       }
 
       if (ownerName) {
         title.textContent = "给「" + ownerName + "」留句话";
         subtitle.textContent =
-          "写给 " + ownerName + " 的桌宠～";
+          "让 " + ownerName + " 的伙伴捎去你的心意～";
       }
 
-      if (!codeOk) {
+      if (homePage) {
+        presence.hidden = true;
+        applyControls();
+      } else if (!codeOk) {
         setStatus("链接缺少有效收件码，请使用控制面板里的分享链接。", "err");
         presence.className = "presence offline";
         presenceText.textContent = "无效";
@@ -398,7 +443,7 @@
             );
           }
           input.value = "";
-          setStatus("送到啦！对方桌宠会看到～", "ok");
+          setStatus("送到啦！对方伙伴会收到～", "ok");
         } catch (error) {
           setStatus(error.message || "发送失败", "err");
           refreshPresence();
@@ -459,7 +504,7 @@
                   "动作发送失败（" + response.status + "）",
               );
             }
-            setStatus(actionId === "idle" ? "桌宠已切回待机～" : "动作已送达～", "ok");
+            setStatus(actionId === "idle" ? "伙伴已切回待机～" : "动作已送达～", "ok");
           } catch (error) {
             setStatus(error.message || "动作发送失败", "err");
             refreshPresence();

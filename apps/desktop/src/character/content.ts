@@ -146,8 +146,8 @@ async function activate(catalog: Catalog, online: boolean, characterId: string) 
         }
       }
       const defaultAction = character.actions.find((item) => item.id === (character.defaultActionId ?? "idle"));
-      const preview = defaultAction?.preview === `/downloads/content/${defaultAction?.sha256}.png`
-        ? new URL(defaultAction.preview, import.meta.env.VITE_SAY_PAGE_URL ?? apiBaseUrl()).href : undefined;
+      const preview = defaultAction
+        ? new URL(`/downloads/content/${defaultAction.sha256}.png`, import.meta.env.VITE_SAY_PAGE_URL ?? apiBaseUrl()).href : undefined;
       characters.push({ id: character.id, name: character.name, preview, defaultActionId: character.defaultActionId ?? "idle", actions });
     }
     if (online) await write("settings", "catalog", catalog);

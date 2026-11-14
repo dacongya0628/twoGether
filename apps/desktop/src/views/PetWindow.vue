@@ -19,6 +19,7 @@ import { ensureInboxCode, ensureInstallId, loadPetState, savePetState } from "..
 import { apiRequest } from "../api/client";
 import {
   emitInboxMail,
+  EVENT_OWNER_NAME,
   onAction,
   onAlwaysOnTop,
   onCharacter,
@@ -319,6 +320,10 @@ onMounted(async () => {
   reminderRunner.restart(state.reminders);
 
   unsubscribers.push(await onAction(playAction));
+  unsubscribers.push(await listen<{ name: string }>(EVENT_OWNER_NAME, ({ payload }) => {
+    const name = payload.name.trim().slice(0, 20);
+    if (name) showBubble(`${name}，今天也要加油哦！`);
+  }));
   unsubscribers.push(
     await onCharacter(async (nextCharacter) => {
       if (!await restoreContent(nextCharacter) && nextCharacter) {

@@ -2,8 +2,8 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
 import { getVersion } from "@tauri-apps/api/app";
-import { emit } from "@tauri-apps/api/event";
-import { Bell, Check, Copy, Eye, EyeOff, Hand, Heart, Inbox, MessageCircle, PawPrint, Plus, RefreshCw, Send, Settings, Trash2 } from "lucide-vue-next";
+import { emit, emitTo } from "@tauri-apps/api/event";
+import { Bell, Check, Copy, Eye, EyeOff, Hand, Heart, Inbox, MessageCircle, Plus, RefreshCw, Send, Settings, Smile, Trash2, Users } from "lucide-vue-next";
 import { CHARACTER_FPS, getActions, getCharacters, type ActionId, type CharacterId } from "../character/animations";
 import { restoreContent, syncContent } from "../character/content";
 import WeekdayPicker from "../components/WeekdayPicker.vue";
@@ -17,6 +17,7 @@ import {
   emitInboxMail,
   emitReminders,
   emitScale,
+  EVENT_OWNER_NAME,
   onInboxMail,
 } from "../desktop/events";
 import { setPetVisible } from "../desktop/window";
@@ -74,7 +75,7 @@ let contentTimer: number | undefined;
 let unlistenMail: (() => void) | undefined;
 const activeTab = ref("pet");
 const tabs = [
-  { id: "pet", label: "我的桌宠", icon: PawPrint },
+  { id: "pet", label: "我的伙伴", icon: Users },
   { id: "reminders", label: "贴心提醒", icon: Bell },
   { id: "inbox", label: "留言信箱", icon: Inbox },
   { id: "settings", label: "偏好设置", icon: Settings },
@@ -82,11 +83,13 @@ const tabs = [
 const availableActions = computed(() => getActions(characterId.value));
 const unreadCount = computed(() => mails.value.filter((item) => !item.read).length);
 const characterChoices = computed(getCharacters);
+const failedPreviews = ref<Record<string, boolean>>({});
 
 /** Refresh published artwork while retaining the current offline resources on failure. */
 async function refreshContent(notify = true) {
   if (contentBusy.value) return false;
   contentBusy.value = true;
+  failedPreviews.value = {};
   contentStatus.value = characterId.value ? "正在同步所选角色…" : "正在加载角色列表…";
   try {
     await syncContent(characterId.value);
@@ -180,10 +183,13 @@ onUnmounted(() => {
   unlistenMail?.();
 });
 
+/** Greet by the saved name only after a nonempty name changes. */
 async function onOwnerNameChange() {
   const name = ownerName.value.trim().slice(0, 20);
+  const previous = (await loadPetState()).ownerName;
   ownerName.value = name;
   await savePetState({ ownerName: name });
+  if (name && name !== previous) await emitTo("pet", EVENT_OWNER_NAME, { name });
 }
 
 async function triggerAction(actionId: ActionId) {
@@ -407,7 +413,7 @@ async function copyShareUrl() {
     <div class="workspace">
       <header class="page-header">
         <div><p>TwoGether / 控制面板</p><h1>{{ tabs.find((tab) => tab.id === activeTab)?.label }}</h1></div>
-        <button type="button" class="icon-button visibility" :title="petVisible ? '隐藏桌宠' : '显示桌宠'" :aria-label="petVisible ? '隐藏桌宠' : '显示桌宠'" @click="togglePetVisible">
+        <button type="button" class="icon-button visibility" :title="petVisible ? '隐藏伙伴' : '显示伙伴'" :aria-label="petVisible ? '隐藏伙伴' : '显示伙伴'" @click="togglePetVisible">
           <Eye v-if="petVisible" :size="19" /><EyeOff v-else :size="19" />
         </button>
       </header>
@@ -415,12 +421,12 @@ async function copyShareUrl() {
       <div v-show="activeTab === 'pet'" class="page-content">
         <section class="section">
           <div class="section-heading"><h2>选择你的伙伴</h2><button type="button" class="icon-button" :title="characterId ? '同步所选角色' : '刷新角色列表'" :aria-label="characterId ? '同步所选角色' : '刷新角色列表'" :disabled="contentBusy" @click="refreshContent()"><RefreshCw :size="16" :class="{ spinning: contentBusy }" /></button></div>
-          <p v-if="contentStatus" class="status" role="status">{{ contentStatus }}</p>
-          <p v-if="!characterChoices.length" class="status" role="status">暂无可用角色</p>
+          <p v-if="contentStatus" class="status character-status" role="status">{{ contentStatus }}</p>
+          <p v-if="!characterChoices.length" class="status character-status" role="status">暂无可用角色</p>
           <div class="character-options" role="group" aria-label="角色选择">
             <label v-for="choice in characterChoices" :key="choice.id" class="character-option" :class="[choice.id, { selected: characterId === choice.id }]">
               <input v-model="characterId" type="radio" name="character" :value="choice.id" :disabled="contentBusy" @change="onCharacterChange" />
-              <div class="portrait"><img v-if="choice.preview" :src="choice.preview" :alt="choice.label" loading="lazy" /><PawPrint v-else :size="32" aria-hidden="true" /></div>
+              <div class="portrait"><img v-if="choice.preview && !failedPreviews[choice.preview]" :src="choice.preview" :alt="`${choice.label}默认动作第一帧`" loading="lazy" @error="failedPreviews[choice.preview] = true" /><span v-else class="preview-unavailable">预览暂不可用</span></div>
               <div class="character-caption"><span>{{ choice.label }}</span><Check v-if="characterId === choice.id" :size="16" /></div>
             </label>
           </div>
@@ -431,7 +437,7 @@ async function copyShareUrl() {
             <button v-for="item in availableActions" :key="item.actionId" type="button" class="action-button" @click="triggerAction(item.actionId)">
               <Hand v-if="item.actionId === 'wave'" :size="20" />
               <Heart v-else-if="item.actionId === 'heart'" :size="20" />
-              <PawPrint v-else :size="20" />
+              <Smile v-else :size="20" />
               <span>{{ item.label }}</span>
             </button>
           </div>
@@ -521,7 +527,7 @@ async function copyShareUrl() {
       <div v-show="activeTab === 'inbox'" class="page-content">
         <section class="section">
           <div class="section-heading"><h2>我的留言入口</h2><span class="tag mint">{{ inboxCode || "加载中" }}</span></div>
-          <label class="field">主人名字<input v-model="ownerName" type="text" maxlength="20" placeholder="你的名字" @change="onOwnerNameChange" /></label>
+          <label class="field">你的名字<input v-model="ownerName" type="text" maxlength="20" placeholder="希望伙伴怎么称呼你" @change="onOwnerNameChange" /></label>
           <div class="share"><input :value="shareUrl" aria-label="留言链接" readonly /><button type="button" class="icon-button" :title="copied ? '已复制' : '复制链接'" :aria-label="copied ? '已复制' : '复制链接'" @click="copyShareUrl"><Check v-if="copied" :size="18" /><Copy v-else :size="18" /></button></div>
           <p v-if="copied" class="status" role="status">链接已复制</p>
         </section>
@@ -617,11 +623,12 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
 .character-option > input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .portrait { height: 100px; padding: 8px 0 0; display: flex; align-items: flex-end; justify-content: center; }
 .portrait img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: center bottom; }
+.preview-unavailable { align-self: center; color: var(--muted); font-size: 11px; padding: 8px; text-align: center; }
 .character-caption { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 32px; padding: 6px 8px; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; background: rgba(255,255,255,.75); }
 .character-caption span { min-width: 0; }
 .character-caption svg { flex-shrink: 0; }
 .character-caption svg { color: var(--accent); }
-.action-list { display: flex; gap: 10px; }
+.action-list { display: flex; flex-wrap: wrap; gap: 10px; }
 .action-button { display: flex; align-items: center; justify-content: center; gap: 9px; min-width: 0; flex: 1; height: 46px; padding: 0 9px; border: 1px solid #e9e5e9; border-radius: 7px; background: #fff; }
 .action-button:hover { background: #fff5f8; border-color: #dda0b5; }
 .action-button svg { color: #b66b83; }
@@ -660,6 +667,7 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
 .button.primary { border-color: #bb6887; background: #bb6887; color: #fff; }
 .button.primary:hover { background: #a95675; }
 .status { margin: 10px 0 0; color: #91818c; line-height: 1.6; font-size: 11px; overflow-wrap: anywhere; }
+.status.character-status { margin: 0 0 14px; }
 .status.error { color: #b34a62; }
 .segmented { display: grid; grid-template-columns: 1fr 1fr; background: #f6f3f7; padding: 4px; border-radius: 7px; gap: 4px; }
 .segmented label { position: relative; display: grid; place-items: center; min-height: 34px; border-radius: 5px; color: #8e808f; font-size: 12px; cursor: pointer; }
