@@ -100,8 +100,8 @@ async function refreshContent(notify = true) {
     return true;
   } catch (error) {
     if (await restoreContent(characterId.value)) {
-      contentStatus.value = "已加载本地缓存的角色资源";
-      return true;
+      contentStatus.value = characterId.value ? "已加载本地缓存的角色资源" : "角色列表加载失败，已加载本地角色列表";
+      return !!characterId.value;
     }
     const detail = error instanceof Error ? error.message : String(error);
     contentStatus.value = `${getCharacters().length ? "同步失败，继续使用已缓存的发布资源" : "同步失败，暂无可用的角色资源"}：${detail}`;
