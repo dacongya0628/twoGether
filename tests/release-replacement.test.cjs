@@ -8,9 +8,10 @@ const { createRequire } = require("node:module");
 
 const server = createRequire(path.resolve(__dirname, "../apps/server/package.json"));
 server("reflect-metadata");
-const { ContentService } = server("./dist/admin/content.service");
+const { database, databaseTest } = require("./helpers/database.cjs");
 
-test("same-version uploads replace published installers and updater links", () => {
+test("same-version uploads replace published installers and updater links", databaseTest, async () => {
+  const db = await database();
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "twogether-release-test-"));
   process.env.ADMIN_DATA_DIR = path.join(temp, "data");
   process.env.DOWNLOADS_DIR = path.join(temp, "downloads");
@@ -36,48 +37,51 @@ test("same-version uploads replace published installers and updater links", () =
   const dmg = Buffer.alloc(1024); dmg.write("koly", 512);
   const newDmg = Buffer.alloc(1024, 1); newDmg.write("koly", 512);
   try {
-    const content = new ContentService();
+    const content = await db.content();
     fs.writeFileSync(source, first);
-    const windows = content.uploadRelease({ version: "0.1.3", platform: "windows-x86_64", title: "Windows", notes: "", signature: firstSignature }, source, "setup.exe");
-    content.publishRelease(windows.id);
-    assert.throws(() => {
+    const windows = await content.uploadRelease({ version: "0.1.3", platform: "windows-x86_64", title: "Windows", notes: "", signature: firstSignature }, source, "setup.exe");
+    await content.publishRelease(windows.id);
+    await assert.rejects(async () => {
       fs.writeFileSync(source, second);
-      content.uploadRelease({ version: "0.1.3", platform: "windows-x86_64", title: "Windows", notes: "", signature: firstSignature }, source, "setup.exe");
+      await content.uploadRelease({ version: "0.1.3", platform: "windows-x86_64", title: "Windows", notes: "", signature: firstSignature }, source, "setup.exe");
     }, /签名校验失败/);
     assert(fs.existsSync(filePath(windows.url)));
-    const replacedWindows = content.uploadRelease({ version: "0.1.3", platform: "windows-x86_64", title: "Windows 2", notes: "", signature: secondSignature }, source, "setup.exe");
+    const replacedWindows = await content.uploadRelease({ version: "0.1.3", platform: "windows-x86_64", title: "Windows 2", notes: "", signature: secondSignature }, source, "setup.exe");
     assert.equal(replacedWindows.id, windows.id);
     assert.notEqual(replacedWindows.url, windows.url);
-    assert.equal(content.snapshot().releases.length, 1);
+    assert.equal((await content.snapshot()).releases.length, 1);
     assert.equal(fs.existsSync(filePath(windows.url)), false);
     assert.deepEqual(fs.readFileSync(filePath(replacedWindows.url)), second);
-    assert(content.updateInfo().platforms["windows-x86_64"].url.endsWith(replacedWindows.url));
-    assert.equal(content.updateInfo().platforms["windows-x86_64"].signature, secondSignature);
+    assert((await content.updateInfo()).platforms["windows-x86_64"].url.endsWith(replacedWindows.url));
+    assert.equal((await content.updateInfo()).platforms["windows-x86_64"].signature, secondSignature);
 
     fs.writeFileSync(source, first);
     fs.writeFileSync(dmgPath, dmg);
-    const mac = content.uploadRelease({ version: "0.1.3", platform: "darwin-universal", title: "Mac", notes: "", signature: firstSignature }, source, "TwoGether.app.tar.gz", { path: dmgPath, originalname: "TwoGether.dmg" });
-    content.publishRelease(mac.id);
+    const mac = await content.uploadRelease({ version: "0.1.3", platform: "darwin-universal", title: "Mac", notes: "", signature: firstSignature }, source, "TwoGether.app.tar.gz", { path: dmgPath, originalname: "TwoGether.dmg" });
+    await content.publishRelease(mac.id);
     fs.writeFileSync(source, second);
     fs.writeFileSync(dmgPath, newDmg);
-    const replacedMac = content.uploadRelease({ version: "0.1.3", platform: "darwin-universal", title: "Mac 2", notes: "", signature: secondSignature }, source, "TwoGether.app.tar.gz", { path: dmgPath, originalname: "TwoGether.dmg" });
+    const replacedMac = await content.uploadRelease({ version: "0.1.3", platform: "darwin-universal", title: "Mac 2", notes: "", signature: secondSignature }, source, "TwoGether.app.tar.gz", { path: dmgPath, originalname: "TwoGether.dmg" });
     assert.equal(replacedMac.id, mac.id);
-    assert.equal(content.snapshot().releases.length, 2);
+    assert.equal((await content.snapshot()).releases.length, 2);
     assert.equal(fs.existsSync(filePath(mac.url)), false);
     assert.equal(fs.existsSync(filePath(mac.installerUrl)), false);
     assert.deepEqual(fs.readFileSync(filePath(replacedMac.installerUrl)), newDmg);
-    const latest = content.updateInfo();
+    const latest = await content.updateInfo();
     assert(latest.platforms["darwin-aarch64"].url.endsWith(replacedMac.url));
     assert.deepEqual(latest.platforms["darwin-aarch64"], latest.platforms["darwin-x86_64"]);
     assert(latest.installers["darwin-universal"].url.endsWith(replacedMac.installerUrl));
     assert(latest.platforms["windows-x86_64"].url.endsWith(replacedWindows.url));
-    assert.equal(new ContentService().updateInfo().platforms["darwin-aarch64"].signature, secondSignature);
+    assert.equal((await (await db.content()).updateInfo()).platforms["darwin-aarch64"].signature, secondSignature);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
+    await db.close();
   }
 });
 
-test("published manifests restore missing history and remain replaceable after restart", () => {
+test("published manifests restore missing history and remain replaceable after restart", databaseTest, async () => {
+  const db = await database();
+  let legacyDb;
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "twogether-release-recovery-"));
   process.env.ADMIN_DATA_DIR = path.join(temp, "data");
   process.env.DOWNLOADS_DIR = path.join(temp, "downloads");
@@ -103,8 +107,8 @@ test("published manifests restore missing history and remain replaceable after r
     fs.mkdirSync(process.env.DOWNLOADS_DIR, { recursive: true });
     fs.writeFileSync(path.join(process.env.DOWNLOADS_DIR, "latest.json"), JSON.stringify(latest));
     fs.writeFileSync(path.join(process.env.DOWNLOADS_DIR, "original.exe"), "old artifact");
-    const content = new ContentService();
-    const restored = content.snapshot();
+    const content = await db.content();
+    const restored = await content.snapshot();
     assert.equal(restored.releases.length, 3);
     const windows = restored.releases.find(item => item.platform === "windows-x86_64");
     const mac = restored.releases.find(item => item.platform === "darwin-universal");
@@ -114,38 +118,49 @@ test("published manifests restore missing history and remain replaceable after r
     assert.equal(mac.installerUrl, "/downloads/original.dmg");
     // Missing artifacts still get a record so administrators can replace them.
     assert(restored.releases.some(item => item.platform === "linux-x86_64"));
-    assert.deepEqual(new ContentService().snapshot().releases, restored.releases);
+    assert.deepEqual((await (await db.content()).snapshot()).releases, restored.releases);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(process.env.DOWNLOADS_DIR, "latest.json"), "utf8")), latest);
 
-    // Preserve drafts and edited copy when only part of the management history is missing.
+    // Existing database edits survive restarts, ignoring stale legacy files.
     windows.title = "Edited title";
     restored.releases = [windows, mac, { ...windows, id: "draft", url: "/downloads/draft.exe", publishedAt: undefined }];
+    fs.mkdirSync(process.env.ADMIN_DATA_DIR, { recursive: true });
     fs.writeFileSync(path.join(process.env.ADMIN_DATA_DIR, "state.json"), JSON.stringify(restored));
-    const restarted = new ContentService();
-    assert.equal(restarted.snapshot().releases.length, 4);
-    assert.equal(restarted.snapshot().releases.find(item => item.id === windows.id).title, "Edited title");
-    assert(restarted.snapshot().releases.some(item => item.id === "draft" && !item.publishedAt));
+    await db.prisma.desktopRelease.update({ where: { id: windows.id }, data: { title: "Edited title" } });
+    const restarted = await db.content();
+    assert.equal((await restarted.snapshot()).releases.length, 3);
+    assert.equal((await restarted.snapshot()).releases.find(item => item.id === windows.id).title, "Edited title");
+    // A new database imports missing history and keeps unpublished uploads intact.
+    legacyDb = await database();
+    const imported = await legacyDb.content();
+    assert.equal((await imported.snapshot()).releases.length, 4);
+    assert.equal((await imported.snapshot()).releases.find(item => item.id === windows.id).title, "Edited title");
+    assert((await imported.snapshot()).releases.some(item => item.id === "draft" && !item.publishedAt));
     const source = path.join(temp, "replacement.exe");
     fs.writeFileSync(source, bytes);
-    const replacement = restarted.uploadRelease({ version: "0.0.1", platform: "windows-x86_64", title: "Replacement", notes: "New notes", signature }, source, "replacement.exe");
+    const replacement = await restarted.uploadRelease({ version: "0.0.1", platform: "windows-x86_64", title: "Replacement", notes: "New notes", signature }, source, "replacement.exe");
     assert.equal(replacement.id, windows.id);
     assert(replacement.publishedAt);
-    assert(restarted.updateInfo().platforms["windows-x86_64"].url.endsWith(replacement.url));
-    assert.equal(restarted.updateInfo().platforms["windows-x86_64"].signature, signature);
+    assert((await restarted.updateInfo()).platforms["windows-x86_64"].url.endsWith(replacement.url));
+    assert.equal((await restarted.updateInfo()).platforms["windows-x86_64"].signature, signature);
     assert.equal(fs.existsSync(path.join(process.env.DOWNLOADS_DIR, "original.exe")), false);
-    assert.deepEqual(restarted.updateInfo().platforms["darwin-aarch64"], { ...latest.platforms["darwin-aarch64"], url: "https://twogether.dacongya.cn/downloads/original.app.tar.gz" });
-    assert.deepEqual(new ContentService().snapshot().releases, restarted.snapshot().releases);
+    assert.deepEqual((await restarted.updateInfo()).platforms["darwin-aarch64"], { ...latest.platforms["darwin-aarch64"], url: "https://twogether.dacongya.cn/downloads/original.app.tar.gz" });
+    assert.deepEqual((await (await db.content()).snapshot()).releases, (await restarted.snapshot()).releases);
 
     // Recover legacy architecture-specific Mac uploads as separate releases.
     latest.platforms["darwin-x86_64"].url = "/downloads/intel.app.tar.gz";
     fs.writeFileSync(path.join(process.env.DOWNLOADS_DIR, "latest.json"), JSON.stringify(latest));
     fs.rmSync(path.join(process.env.ADMIN_DATA_DIR, "state.json"));
-    const legacy = new ContentService().snapshot().releases;
+    await legacyDb.close();
+    legacyDb = await database();
+    const legacy = (await (await legacyDb.content()).snapshot()).releases;
     assert.equal(legacy.length, 4);
     assert(legacy.some(item => item.platform === "darwin-aarch64"));
     assert(legacy.some(item => item.platform === "darwin-x86_64"));
     assert(!legacy.some(item => item.platform === "darwin-universal"));
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
+    await db.close();
+    if (legacyDb) await legacyDb.close();
   }
 });

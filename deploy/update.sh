@@ -40,6 +40,12 @@ cp -p -- .env "$backup_dir/.env"
 "${compose[@]}" exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump --single-transaction --routines --triggers -uroot "$MYSQL_DATABASE"' > "$backup_dir/database.sql"
 test -s "$backup_dir/database.sql"
 
+# Preserve legacy management files before the first automatic database import.
+server_container=$("${compose[@]}" ps --all -q server)
+if [[ -n "$server_container" ]]; then
+  docker cp "$server_container:/var/lib/twogether/admin" "$backup_dir/admin-data"
+fi
+
 # The container entrypoint runs prisma migrate deploy before starting NestJS.
 "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 server
 curl --fail --silent --show-error http://127.0.0.1:9424/api/v1/health

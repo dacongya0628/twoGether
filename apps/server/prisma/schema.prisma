@@ -177,3 +177,112 @@ model Installation {
   deviceId  String   @id @db.VarChar(36)
   createdAt DateTime @default(now())
 }
+
+model AdminAccount {
+  id           Int      @id
+  username     String   @unique @db.VarChar(80)
+  passwordHash String   @db.VarChar(64)
+  salt         String   @db.VarChar(128)
+  updatedAt    DateTime @updatedAt
+}
+
+model SiteSettings {
+  id              Int     @id
+  initialized     Boolean @default(false)
+  contentRevision String  @default("builtin")
+  instructions    String  @db.Text
+  developerName   String  @db.VarChar(80)
+  developerEmail  String  @db.VarChar(254)
+  wechatQr        String  @db.Text
+  qqQr            String  @db.Text
+}
+
+model ContentCharacter {
+  stage           String          @db.VarChar(16)
+  id              String          @db.VarChar(40)
+  name            String          @db.VarChar(40)
+  gender          String          @db.VarChar(16)
+  enabled         Boolean
+  defaultActionId String?         @db.VarChar(40)
+  sortOrder       Int
+  actions         ContentAction[]
+
+  @@id([stage, id])
+}
+
+model ContentAction {
+  stage       String           @db.VarChar(16)
+  characterId String           @db.VarChar(40)
+  id          String           @db.VarChar(40)
+  name        String           @db.VarChar(40)
+  fps         Int
+  loop        Boolean
+  enabled     Boolean
+  sha256      String           @db.VarChar(64)
+  url         String           @db.Text
+  preview     String           @db.Text
+  frameCount  Int
+  sortOrder   Int
+  character   ContentCharacter @relation(fields: [stage, characterId], references: [stage, id], onDelete: Cascade)
+
+  @@id([stage, characterId, id])
+}
+
+model DesktopRelease {
+  id           String    @id @db.VarChar(64)
+  version      String    @db.VarChar(30)
+  platform     String    @db.VarChar(40)
+  title        String    @db.VarChar(120)
+  notes        String    @db.Text
+  url          String    @db.Text
+  signature    String    @db.Text
+  installerUrl String?   @db.Text
+  createdAt    DateTime
+  publishedAt  DateTime?
+  sortOrder    Int
+
+  @@index([version, platform])
+}
+
+model DesktopUpdate {
+  id          Int                     @id
+  version     String                  @db.VarChar(30)
+  title       String?                 @db.VarChar(120)
+  notes       String                  @db.Text
+  publishedAt DateTime
+  artifacts   DesktopUpdateArtifact[]
+}
+
+model DesktopUpdateArtifact {
+  updateId  Int
+  kind      String        @db.VarChar(16)
+  platform  String        @db.VarChar(40)
+  url       String        @db.Text
+  signature String?       @db.Text
+  update    DesktopUpdate @relation(fields: [updateId], references: [id], onDelete: Cascade)
+
+  @@id([updateId, kind, platform])
+}
+
+model InboxEvent {
+  id           String   @id @default(cuid())
+  code         String   @db.VarChar(6)
+  type         String   @db.VarChar(16)
+  text         String?  @db.VarChar(500)
+  actionId     String?  @db.VarChar(40)
+  status       String   @default("pending") @db.VarChar(16)
+  delivered    Int      @default(0)
+  createdAt    DateTime @default(now())
+  dispatchedAt DateTime?
+
+  @@index([code, createdAt])
+}
+
+model Feedback {
+  id         String    @id @default(cuid())
+  text       String    @db.Text
+  source     String    @db.VarChar(16)
+  mailStatus String    @default("pending") @db.VarChar(16)
+  createdAt  DateTime  @default(now())
+  mailedAt   DateTime?
+}

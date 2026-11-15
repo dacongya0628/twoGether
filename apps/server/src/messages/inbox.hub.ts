@@ -2,7 +2,7 @@ import { Injectable, Optional } from "@nestjs/common";
 import type { Response } from "express";
 import { ContentService } from "../admin/content.service";
 
-/** In-memory SSE fan-out; payloads are not stored. */
+/** Keep live response handles in memory; business event records are stored in MySQL. */
 @Injectable()
 export class InboxHub {
   private readonly clients = new Map<string, Map<Response, { characterId: string; actionIds: string[] }>>();
@@ -10,14 +10,15 @@ export class InboxHub {
   constructor(@Optional() private readonly content?: ContentService) {}
 
   /** Register an SSE client for a short code. */
-  subscribe(code: string, res: Response, characterId: string = "male", actionIds = ["idle"]): void {
+  async subscribe(code: string, res: Response, characterId: string = "male", actionIds = ["idle"]): Promise<void> {
+    const character = (await this.content?.catalog())?.characters.find((item) => item.id === characterId);
+    if (res.destroyed) return;
     const key = code.toUpperCase();
     let set = this.clients.get(key);
     if (!set) {
       set = new Map();
       this.clients.set(key, set);
     }
-    const character = this.content?.catalog().characters.find((item) => item.id === characterId);
     const supported = character?.actions.map((item) => item.id) ?? (characterId === "male" ? ["idle", "wave", "heart"] : characterId === "female" ? ["idle", "wave"] : []);
     set.set(res, { characterId, actionIds: supported.filter((id) => actionIds.includes(id)) });
   }
@@ -32,11 +33,12 @@ export class InboxHub {
   }
 
   /** Report the latest connected pet's selected character and supported actions. */
-  status(code: string) {
+  async status(code: string) {
+    const catalog = await this.content?.catalog();
     const set = this.clients.get(code.toUpperCase());
     const client = set ? [...set.values()].pop() : undefined;
     const characterId = client?.characterId ?? null;
-    const character = this.content?.catalog().characters.find((item) => item.id === characterId);
+    const character = catalog?.characters.find((item) => item.id === characterId);
     const names: Record<string, string> = { idle: "待机", wave: "挥手", heart: "比心" };
     return {
       online: characterId !== null,

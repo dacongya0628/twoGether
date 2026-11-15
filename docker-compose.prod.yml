@@ -1,5 +1,9 @@
 services:
-  # mysql/redis stay on Docker network only — no host 3306/6379 (avoids BT MySQL conflict).
+  # Navicat connects through SSH; MySQL is only published on server loopback.
+  mysql:
+    ports:
+      - "127.0.0.1:${MYSQL_LOCAL_PORT:-13306}:3306"
+
   server:
     environment:
       NODE_ENV: production

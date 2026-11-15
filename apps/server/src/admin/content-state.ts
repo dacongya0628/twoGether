@@ -1,0 +1,368 @@
+import { BadRequestException, NotFoundException } from "@nestjs/common";
+import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
+import { closeSync, copyFileSync, existsSync, fstatSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
+import { resolve, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { unzipSync, zipSync } from "fflate";
+import { imageSize } from "image-size";
+import type { AdminState, ContentAction, ContentCatalog, ContentCharacter, DeveloperInfo, Release } from "./content.types";
+
+const ID = /^[a-z][a-z0-9_-]{0,39}$/;
+const PLATFORMS = ["windows-x86_64", "darwin-universal", "darwin-x86_64", "darwin-aarch64", "linux-x86_64"];
+const REMOVED_BUILTIN_ACTIONS: Record<string, string> = {
+  "male/heart": "406aba2eed3b31f2b5980b464a0c36e625a06d9f7c5171f88686e6a0d17a29cc",
+  "male/wave": "eb792ef9e320d3bd06aa9f2e62e4bc5759dfcc4e7d6dd5fd15c48e2deeda3c0b",
+  "female/wave": "c6cb623d7da59b003649cc67b9170c8ac97b7a10adf5ca065f35caabe3ea6580",
+};
+export const DEFAULT_INSTRUCTIONS = "Windows：下载安装包后双击安装。\nmacOS：下载通用版 DMG，打开后将 TwoGether 拖入应用程序文件夹，适用于 Intel 和苹果 M 系列芯片。";
+const PUBLIC_KEY = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDcxOEFFOEU3RUIwMjFGMEUKUldRT0h3THI1K2lLY1NJb241RlcyZWRjdlp3L0UwcGRqUHp6OFgrSFV0WERuSm1idkhudmRVdnkK";
+
+/** Reject malformed management input before it reaches persisted state. */
+function text(value: unknown, max: number, required = true): string {
+  if (typeof value !== "string" || value.length > max || (required && !value.trim())) throw new BadRequestException("字段内容或长度不正确");
+  return value.trim();
+}
+
+/** Validate IDs used by desktop messages and public resource manifests. */
+function id(value: unknown): string {
+  const result = text(value, 40);
+  if (!ID.test(result)) throw new BadRequestException("标识须以小写字母开头，仅含字母、数字、下划线和短横线");
+  return result;
+}
+
+/** Apply existing content validation to a single database transaction's detached state. */
+export class ContentState {
+  readonly downloads = resolve(process.env.DOWNLOADS_DIR || "../say/downloads");
+  readonly obsoleteFiles: string[] = [];
+
+  constructor(private readonly state: AdminState) {}
+
+  /** Repair legacy content once while importing it into the database. */
+  prepareLegacy() {
+    this.state.developer ??= { name: "TwoGether 开发者", email: "605756936@qq.com", wechatQr: "", qqQr: "" };
+    this.restorePublishedReleases();
+    // Update only the old built-in copy, preserving administrator-edited instructions.
+    if (["Windows：下载安装包后双击安装。\nmacOS：下载对应芯片版本，将 TwoGether 拖入应用程序文件夹。", "Windows：下载安装包后双击安装。\nmacOS：安装包发布后，下载对应芯片版本，将 TwoGether 拖入应用程序文件夹。"].includes(this.state.instructions)) this.state.instructions = DEFAULT_INSTRUCTIONS;
+    // Existing characters keep idle as their default without changing published artwork.
+    for (const character of [...this.state.characters, ...this.state.catalog.characters]) {
+      if (!character.defaultActionId && character.actions.some((action) => action.id === "idle")) character.defaultActionId = "idle";
+    }
+    this.removeBuiltinActions();
+  }
+
+  /** Retire the three original animations while preserving administrator-uploaded replacements. */
+  private removeBuiltinActions() {
+    for (const characters of [this.state.characters, this.state.catalog.characters]) {
+      for (const character of characters) {
+        const actions = character.actions.filter((action) => REMOVED_BUILTIN_ACTIONS[`${character.id}/${action.id}`] !== action.sha256);
+        if (actions.length === character.actions.length) continue;
+        character.actions = actions;
+        if (!actions.some((action) => action.id === (character.defaultActionId ?? "idle"))) {
+          const fallback = actions.find((action) => action.id === "idle" && action.enabled) ?? actions.find((action) => action.enabled);
+          character.defaultActionId = fallback?.id;
+          if (fallback) fallback.loop = true;
+        }
+        if (characters === this.state.catalog.characters) this.state.catalog.revision = randomUUID();
+      }
+    }
+  }
+
+  /** Recover current releases when downloads survived a reset of management data. */
+  private restorePublishedReleases() {
+    const latest = this.state.latest;
+    if (!latest) return;
+    const mac = latest.platforms["darwin-aarch64"], intel = latest.platforms["darwin-x86_64"];
+    const universal = mac && intel && mac.url === intel.url && mac.signature === intel.signature;
+    for (const [target, artifact] of Object.entries(latest.platforms)) {
+      if (!PLATFORMS.includes(target) || (universal && target === "darwin-x86_64")) continue;
+      const platform = universal && target === "darwin-aarch64" ? "darwin-universal" : target;
+      const url = new URL(artifact.url, "https://twogether.dacongya.cn").pathname;
+      if (!/^\/downloads\/[^/\\]+$/.test(url)) continue;
+      const existing = this.state.releases.find((item) => item.version === latest.version && item.platform === platform && (item.url === url || item.url === artifact.url));
+      if (existing) { existing.publishedAt ||= latest.pub_date; continue; }
+      const title = latest.title || "";
+      const notes = title && latest.notes.startsWith(`${title}\n\n`) ? latest.notes.slice(title.length + 2) : latest.notes;
+      const release: Release = { id: randomUUID(), version: latest.version, platform, title, notes, url, signature: artifact.signature, createdAt: latest.pub_date, publishedAt: latest.pub_date };
+      const installer = latest.installers?.[platform];
+      if (installer) {
+        const installerUrl = new URL(installer.url, "https://twogether.dacongya.cn").pathname;
+        if (/^\/downloads\/[^/\\]+$/.test(installerUrl)) release.installerUrl = installerUrl;
+      }
+      this.state.releases.unshift(release);
+    }
+  }
+
+  /** Return a detached snapshot to avoid accidental mutations by request handlers. */
+  snapshot(): AdminState { return { ...structuredClone(this.state), latest: this.updateInfo() }; }
+
+  /** Expose only the last published content to public clients. */
+  catalog(): ContentCatalog { return structuredClone(this.state.catalog); }
+
+  /** Return current download links and installation copy for the public website. */
+  downloadInfo() { return { latest: this.updateInfo(), instructions: this.state.instructions }; }
+
+  /** Share contact details with all clients using this deployment's image URLs. */
+  developerInfo(): DeveloperInfo {
+    const developer = { ...this.state.developer };
+    for (const field of ["wechatQr", "qqQr"] as const) if (developer[field]) developer[field] = this.publicUrl(developer[field]);
+    return developer;
+  }
+
+  /** Save contact details and optional immutable PNG/JPEG contact codes. */
+  putDeveloper(body: Record<string, unknown>, files: Partial<Record<"wechatQr" | "qqQr", Express.Multer.File[]>> = {}) {
+    const developer = { ...this.state.developer, name: text(body.name, 80), email: text(body.email, 254, false) };
+    if (developer.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(developer.email)) throw new BadRequestException("联系邮箱格式不正确");
+    const images: { path: string; bytes: Buffer }[] = [];
+    for (const field of ["wechatQr", "qqQr"] as const) {
+      if (body[`remove${field}`] === "true") developer[field] = "";
+      const file = files[field]?.[0];
+      if (!file) continue;
+      const bytes = readFileSync(file.path);
+      const label = field === "wechatQr" ? "微信联系二维码" : "QQ 联系二维码";
+      let image: ReturnType<typeof imageSize>;
+      try { image = imageSize(bytes); }
+      catch { throw new BadRequestException(`${label}：无法识别图片，请上传有效的 JPG 或 PNG 文件`); }
+      if (image.type !== "png" && image.type !== "jpg") throw new BadRequestException(`${label}：实际格式为 ${image.type?.toUpperCase() || "未知"}，请上传 JPG 或 PNG 文件`);
+      if (!image.width || !image.height || image.width > 2048 || image.height > 2048) throw new BadRequestException(`${label}：当前尺寸 ${image.width}×${image.height}px，宽高均不能超过2048px`);
+      const hash = createHash("sha256").update(bytes).digest("hex");
+      const filename = `contact-${hash}.${image.type}`;
+      images.push({ path: join(this.downloads, filename), bytes });
+      developer[field] = `/downloads/${filename}`;
+    }
+    for (const image of images) if (!existsSync(image.path)) writeFileSync(image.path, image.bytes);
+    this.state.developer = developer;
+    return this.developerInfo();
+  }
+
+  /** Serve package URLs from this deployment even when imported metadata names another origin. */
+  updateInfo(): AdminState["latest"] {
+    const latest = structuredClone(this.state.latest);
+    if (!latest) return null;
+    for (const item of [...Object.values(latest.platforms), ...Object.values(latest.installers || {})]) item.url = this.publicUrl(item.url);
+    return latest;
+  }
+
+  /** Resolve published download paths against the configured local or production website. */
+  private publicUrl(value: string): string {
+    const origin = new URL(process.env.PUBLIC_ORIGIN || "https://twogether.dacongya.cn").origin;
+    const url = new URL(value, origin);
+    if (!url.pathname.startsWith("/downloads/")) throw new BadRequestException("无效的安装包下载地址");
+    return origin + url.pathname;
+  }
+
+  /** Find an editable character by stable identifier. */
+  private character(characterId: string): ContentCharacter {
+    const character = this.state.characters.find((item) => item.id === characterId);
+    if (!character) throw new NotFoundException("角色不存在");
+    return character;
+  }
+
+  /** Create or update a character without replacing its uploaded actions. */
+  putCharacter(characterId: string, body: Record<string, unknown>) {
+    id(characterId);
+    const name = text(body.name, 40);
+    if (!["male", "female"].includes(String(body.gender)) || typeof body.enabled !== "boolean") throw new BadRequestException("角色性别或启用状态不正确");
+    let character = this.state.characters.find((item) => item.id === characterId);
+    if (!character) {
+      if (this.state.characters.length >= 40) throw new BadRequestException("角色数量上限为40");
+      character = { id: characterId, name, gender: body.gender as "male" | "female", enabled: body.enabled, actions: [] };
+      this.state.characters.push(character);
+    } else Object.assign(character, { name, gender: body.gender, enabled: body.enabled });
+    return character;
+  }
+
+  /** Delete a draft character; published clients retain it until the next publish. */
+  deleteCharacter(characterId: string) {
+    this.character(characterId);
+    this.state.characters = this.state.characters.filter((item) => item.id !== characterId);
+  }
+
+  /** Validate PNG frames and write an immutable, content-addressed animation archive. */
+  uploadAction(characterId: string, actionId: string, body: Record<string, unknown>, path: string) {
+    const character = this.character(characterId);
+    id(actionId);
+    if (character.actions.length >= 30 && !character.actions.some((item) => item.id === actionId)) throw new BadRequestException("每个角色最多30个动作");
+    const isDefault = body.isDefault === true || body.isDefault === "true" || (character.defaultActionId ?? "idle") === actionId;
+    const metadata = this.actionMetadata(body, isDefault);
+    let files: Record<string, Uint8Array>;
+    try {
+      let total = 0, count = 0;
+      files = unzipSync(readFileSync(path), { filter: (entry) => {
+        if (entry.name.startsWith("__MACOSX/") || entry.name.endsWith("/")) return false;
+        if (entry.name.includes("..") || entry.name.includes("\\") || entry.name.startsWith("/")) throw new Error("path");
+        if (!/\.png$/i.test(entry.name)) return false;
+        total += entry.originalSize;
+        if (++count > 512 || entry.originalSize > 20 * 1024 * 1024 || total > 512 * 1024 * 1024) throw new Error("size");
+        return true;
+      } });
+    } catch { throw new BadRequestException("ZIP 无效，最多512帧、单帧20MB、解压后512MB"); }
+    const names = Object.keys(files).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+    if (!names.length) throw new BadRequestException("ZIP 中没有 PNG 图片");
+    const frames: Record<string, Uint8Array> = {};
+    let dimensions = "";
+    names.forEach((name, index) => {
+      const png = Buffer.from(files[name]);
+      if (png.length < 33 || png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a" || png.subarray(12, 16).toString() !== "IHDR") throw new BadRequestException("文件不是有效的 PNG 图片");
+      const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
+      if (!width || !height || width > 2048 || height > 2048) throw new BadRequestException("图片宽高须在1至2048之间");
+      const size = `${width}x${height}`;
+      if (dimensions && dimensions !== size) throw new BadRequestException("同一个动作的所有图片尺寸必须一致");
+      dimensions = size;
+      frames[`frame_${String(index + 1).padStart(4, "0")}.png`] = png;
+    });
+    const archive = zipSync(frames, { level: 0, mtime: new Date("2020-01-01T00:00:00Z") });
+    const sha256 = createHash("sha256").update(archive).digest("hex");
+    if (!existsSync(join(this.downloads, "content", `${sha256}.zip`))) writeFileSync(join(this.downloads, "content", `${sha256}.zip`), archive);
+    if (!existsSync(join(this.downloads, "content", `${sha256}.png`))) writeFileSync(join(this.downloads, "content", `${sha256}.png`), files[names[0]]);
+    const action: ContentAction = { id: actionId, ...metadata, sha256, frameCount: names.length, url: `/downloads/content/${sha256}.zip`, preview: `/downloads/content/${sha256}.png` };
+    const index = character.actions.findIndex((item) => item.id === actionId);
+    if (isDeepStrictEqual(character.actions[index], action) && (!isDefault || character.defaultActionId === actionId)) return character.actions[index];
+    if (index < 0) character.actions.push(action);
+    else character.actions[index] = action;
+    if (isDefault) character.defaultActionId = actionId;
+    return action;
+  }
+
+  /** Validate playback metadata shared by uploads and metadata-only changes. */
+  private actionMetadata(body: Record<string, unknown>, isDefault = false) {
+    const fps = Number(body.fps);
+    if (!Number.isInteger(fps) || fps < 4 || fps > 30) throw new BadRequestException("帧率范围为4至30");
+    if (![true, false, "true", "false"].includes(body.loop as boolean) || ![true, false, "true", "false"].includes(body.enabled as boolean)) throw new BadRequestException("循环或启用状态不正确");
+    if (body.isDefault !== undefined && ![true, false, "true", "false"].includes(body.isDefault as boolean)) throw new BadRequestException("默认动作设置不正确");
+    return { name: text(body.name, 40), fps, loop: isDefault || body.loop === true || body.loop === "true", enabled: isDefault || body.enabled === true || body.enabled === "true" };
+  }
+
+  /** Change action labels and playback without reuploading artwork. */
+  putAction(characterId: string, actionId: string, body: Record<string, unknown>) {
+    const character = this.character(characterId);
+    const action = character.actions.find((item) => item.id === actionId);
+    if (!action) throw new NotFoundException("动作不存在");
+    const isDefault = body.isDefault === true || body.isDefault === "true" || (character.defaultActionId ?? "idle") === actionId;
+    Object.assign(action, this.actionMetadata(body, isDefault));
+    if (isDefault) character.defaultActionId = actionId;
+    return action;
+  }
+
+  /** Remove an action from the draft while keeping immutable published archives. */
+  deleteAction(characterId: string, actionId: string) {
+    const character = this.character(characterId);
+    character.actions = character.actions.filter((item) => item.id !== actionId);
+    if ((character.defaultActionId ?? "idle") === actionId) {
+      const fallback = character.actions.find((item) => item.enabled && item.id === "idle") ?? character.actions.find((item) => item.enabled);
+      character.defaultActionId = fallback?.id;
+      if (fallback) fallback.loop = true;
+    }
+  }
+
+  /** Publish a complete character snapshot with an enabled looping default action. */
+  publish() {
+    const characters = structuredClone(this.state.characters).filter((item) => item.enabled);
+    for (const character of characters) {
+      character.actions = character.actions.filter((item) => item.enabled);
+      if (!character.actions.some((item) => item.id === (character.defaultActionId ?? "idle") && item.loop)) throw new BadRequestException(`${character.name} 需要设置一个已启用、循环播放的默认动作`);
+    }
+    const previous = this.state.catalog.characters;
+    if (isDeepStrictEqual(previous, characters)) return this.catalog();
+    this.state.catalog = { revision: randomUUID(), characters };
+    return this.catalog();
+  }
+
+  /** Verify the Tauri Minisign artifact signature against the client's public key. */
+  private verifyInstaller(path: string, signature: string) {
+    try {
+      const pub = Buffer.from(Buffer.from(process.env.UPDATER_PUBLIC_KEY || PUBLIC_KEY, "base64").toString().trim().split(/\r?\n/)[1], "base64");
+      const sig = Buffer.from(Buffer.from(signature, "base64").toString().trim().split(/\r?\n/)[1], "base64");
+      if (pub.length !== 42 || sig.length !== 74 || !pub.subarray(2, 10).equals(sig.subarray(2, 10))) throw new Error();
+      const key = createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), pub.subarray(10)]), format: "der", type: "spki" });
+      const bytes = readFileSync(path);
+      const algorithm = sig.subarray(0, 2).toString();
+      if (algorithm !== "Ed" && algorithm !== "ED") throw new Error();
+      const message = algorithm === "ED" ? createHash("blake2b512").update(bytes).digest() : bytes;
+      if (!verify(null, message, key, sig.subarray(10))) throw new Error();
+    } catch { throw new BadRequestException("安装包签名校验失败，请使用本项目签名的安装包和对应 .sig 内容"); }
+  }
+
+  /** Store a signed installer, replacing a matching version and platform if present. */
+  uploadRelease(body: Record<string, unknown>, path: string, originalName: string, installer?: { path: string; originalname: string }) {
+    const version = text(body.version, 30);
+    if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) throw new BadRequestException("版本号格式为 0.1.4");
+    const platform = text(body.platform, 40);
+    if (!PLATFORMS.includes(platform)) throw new BadRequestException("不支持的平台");
+    const title = text(body.title, 120, false), notes = text(body.notes, 12_000, false);
+    const signature = text(body.signature, 4096);
+    const extension = platform.startsWith("windows") ? ".exe" : platform.startsWith("darwin") ? ".app.tar.gz" : ".AppImage.tar.gz";
+    if (!originalName.endsWith(extension)) throw new BadRequestException(`该平台需要 ${extension} 更新包`);
+    if (platform === "darwin-universal" && !installer) throw new BadRequestException("请选择 macOS 通用版 DMG 安装包");
+    if (installer) {
+      if (platform !== "darwin-universal" || !installer.originalname.endsWith(".dmg")) throw new BadRequestException("仅 macOS 通用版可上传 DMG 安装包");
+      const descriptor = openSync(installer.path, "r");
+      try {
+        const size = fstatSync(descriptor).size, trailer = Buffer.alloc(4);
+        if (size < 512 || readSync(descriptor, trailer, 0, 4, size - 512) !== 4 || trailer.toString() !== "koly") throw new BadRequestException("请选择有效的 DMG 安装包");
+      } finally { closeSync(descriptor); }
+    }
+    this.verifyInstaller(path, signature);
+    const target = platform === "darwin-universal" ? "darwin-aarch64" : platform;
+    const current = this.state.latest?.version === version ? this.state.latest.platforms[target]?.url : undefined;
+    const matching = (item: Release) => item.version === version && item.platform === platform;
+    const existing = this.state.releases.find((item) => matching(item) && current?.endsWith(item.url))
+      ?? this.state.releases.find(matching);
+    const wasCurrent = !!existing && !!current?.endsWith(existing.url);
+    const releaseId = existing?.id ?? randomUUID();
+    const filename = `TwoGether_${version}_${platform}_${randomUUID()}${extension}`;
+    // Uploads and downloads can be on different Docker filesystems.
+    copyFileSync(path, join(this.downloads, filename));
+    const release: Release = { id: releaseId, version, platform, title, notes, signature, url: `/downloads/${filename}`, createdAt: new Date().toISOString(), publishedAt: existing?.publishedAt };
+    if (installer) {
+      const installerName = `TwoGether_${version}_universal_${randomUUID()}.dmg`;
+      copyFileSync(installer.path, join(this.downloads, installerName));
+      release.installerUrl = `/downloads/${installerName}`;
+    }
+    if (existing) this.state.releases.splice(this.state.releases.indexOf(existing), 1);
+    this.state.releases.unshift(release);
+    if (wasCurrent) this.publishRelease(release.id);
+    if (existing) {
+      for (const url of [existing.url, existing.installerUrl]) {
+        if (url && /^\/downloads\/[^/\\]+$/.test(url)) this.obsoleteFiles.push(join(this.downloads, url.slice("/downloads/".length)));
+      }
+    }
+    return release;
+  }
+
+  /** Update release copy before or after publication; publishing applies it to clients. */
+  putRelease(releaseId: string, body: Record<string, unknown>) {
+    const release = this.state.releases.find((item) => item.id === releaseId);
+    if (!release) throw new NotFoundException("版本不存在");
+    const title = text(body.title, 120, false), notes = text(body.notes, 12_000, false);
+    if (release.title === title && release.notes === notes) return release;
+    Object.assign(release, { title, notes });
+    return release;
+  }
+
+  /** Atomically publish updater metadata while retaining other platforms of the same version. */
+  publishRelease(releaseId: string) {
+    const release = this.state.releases.find((item) => item.id === releaseId);
+    if (!release) throw new NotFoundException("版本不存在");
+    const platforms = this.state.latest?.version === release.version ? { ...this.state.latest.platforms } : {};
+    const installers = this.state.latest?.version === release.version ? { ...this.state.latest.installers } : {};
+    const targets = release.platform === "darwin-universal" ? ["darwin-aarch64", "darwin-x86_64"] : [release.platform];
+    for (const platform of targets) platforms[platform] = { url: this.publicUrl(release.url), signature: release.signature };
+    if (release.installerUrl) installers[release.platform] = { url: this.publicUrl(release.installerUrl) };
+    const next = { version: release.version, title: release.title, notes: [release.title, release.notes].filter(Boolean).join("\n\n"), platforms, installers };
+    const current = this.updateInfo();
+    if (current) {
+      const { pub_date: _publishedAt, ...metadata } = current;
+      if (isDeepStrictEqual(metadata, next)) return current;
+    }
+    release.publishedAt = new Date().toISOString();
+    this.state.latest = { ...next, pub_date: release.publishedAt };
+    this.state.latest = this.updateInfo();
+    return this.state.latest;
+  }
+
+  /** Save installation instructions independently of program release versions. */
+  putInstructions(body: Record<string, unknown>) {
+    this.state.instructions = text(body.instructions, 12_000, false);
+    return this.state.instructions;
+  }
+}

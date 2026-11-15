@@ -12,6 +12,7 @@ import {
 import { IsIn, IsString, MaxLength } from "class-validator";
 import type { Request } from "express";
 import nodemailer from "nodemailer";
+import { PrismaService } from "../common/prisma/prisma.service";
 
 class SendFeedbackDto {
   @IsString()
@@ -27,7 +28,9 @@ export class FeedbackController {
   private readonly sentAt = new Map<string, number>();
   private lastGlobalAt = 0;
 
-  /** Send public feedback to the fixed mailbox without exposing SMTP credentials. */
+  constructor(private readonly prisma: PrismaService) {}
+
+  /** Persist feedback independently of the SMTP notification outcome. */
   @Post()
   @HttpCode(200)
   async send(@Body() dto: SendFeedbackDto, @Req() req: Request) {
@@ -36,7 +39,6 @@ export class FeedbackController {
 
     const user = process.env.SMTP_USER;
     const pass = process.env.SMTP_AUTH_CODE;
-    if (!user || !pass) throw new ServiceUnavailableException("反馈暂不可用");
 
     const remote = req.socket.remoteAddress ?? "";
     const fromProxy = remote === "127.0.0.1" || remote === "::1"
@@ -54,7 +56,9 @@ export class FeedbackController {
     this.sentAt.set(ip, now);
     this.lastGlobalAt = now;
 
+    const feedback = await this.prisma.feedback.create({ data: { text, source: dto.source } });
     try {
+      if (!user || !pass) throw new Error("SMTP is not configured");
       await nodemailer.createTransport({
         host: "smtp.qq.com",
         port: 465,
@@ -66,8 +70,10 @@ export class FeedbackController {
         subject: `TwoGether 反馈（${dto.source === "web" ? "网页" : "控制面板"}）`,
         text,
       });
+      await this.prisma.feedback.update({ where: { id: feedback.id }, data: { mailStatus: "sent", mailedAt: new Date() } });
       return { data: { ok: true } };
     } catch {
+      await this.prisma.feedback.update({ where: { id: feedback.id }, data: { mailStatus: "failed" } });
       this.sentAt.delete(ip);
       if (this.lastGlobalAt === now) this.lastGlobalAt = 0;
       throw new ServiceUnavailableException("反馈发送失败，请稍后重试");

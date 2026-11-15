@@ -15,23 +15,24 @@ import type { Request, Response } from "express";
 import { InboxHub } from "./inbox.hub";
 import { SendInboxActionDto } from "./dto/send-inbox-action.dto";
 import { SendInboxMessageDto } from "./dto/send-inbox-message.dto";
+import { PrismaService } from "../common/prisma/prisma.service";
 
 const CODE_RE = /^[A-Za-z0-9]{6}$/;
 
 @Controller("inbox")
 export class MessagesController {
-  constructor(private readonly hub: InboxHub) {}
+  constructor(private readonly hub: InboxHub, private readonly prisma: PrismaService) {}
 
   /** Public webpage checks whether the desktop pet is listening. */
   @Get(":code/status")
-  status(@Param("code") code: string) {
+  async status(@Param("code") code: string) {
     this.assertCode(code);
-    return { data: this.hub.status(code) };
+    return { data: await this.hub.status(code) };
   }
 
   /** Desktop keeps this SSE open to receive live say-messages. */
   @Get(":code/stream")
-  stream(
+  async stream(
     @Param("code") code: string,
     @Query("characterId") characterId: string = "male",
     @Query("actionIds") actionIds: string = "idle",
@@ -45,25 +46,26 @@ export class MessagesController {
         message: "Invalid character",
       });
     }
+    const onClose = () => {
+      this.hub.unsubscribe(code, res);
+      req.off("close", onClose);
+    };
+    req.on("close", onClose);
+    try { await this.hub.subscribe(code, res, characterId, actionIds.split(",")); }
+    catch (error) { req.off("close", onClose); throw error; }
+    if (res.destroyed) return;
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
     res.setHeader("Cache-Control", "no-cache, no-transform");
     res.setHeader("Connection", "keep-alive");
     res.setHeader("X-Accel-Buffering", "no");
     res.flushHeaders();
     res.write(": connected\n\n");
-
-    this.hub.subscribe(code, res, characterId, actionIds.split(","));
-    const onClose = () => {
-      this.hub.unsubscribe(code, res);
-      req.off("close", onClose);
-    };
-    req.on("close", onClose);
   }
 
-  /** Public webpage posts here; not persisted. */
+  /** Persist a message before attempting live delivery. */
   @Post(":code/messages")
   @HttpCode(200)
-  send(@Param("code") code: string, @Body() dto: SendInboxMessageDto) {
+  async send(@Param("code") code: string, @Body() dto: SendInboxMessageDto) {
     this.assertCode(code);
     const text = dto.text.trim();
     if (!text) {
@@ -73,7 +75,7 @@ export class MessagesController {
       });
     }
 
-    const delivered = this.hub.publish(code, { type: "message", text });
+    const delivered = await this.dispatch(code, { type: "message", text });
     if (delivered === 0) {
       throw new NotFoundException({
         code: "INBOX_OFFLINE",
@@ -84,16 +86,16 @@ export class MessagesController {
     return { data: { ok: true, delivered } };
   }
 
-  /** Public webpage triggers a pet action here; not persisted. */
+  /** Persist an action request before attempting live delivery. */
   @Post(":code/actions")
   @HttpCode(200)
-  sendAction(@Param("code") code: string, @Body() dto: SendInboxActionDto) {
+  async sendAction(@Param("code") code: string, @Body() dto: SendInboxActionDto) {
     this.assertCode(code);
-    const status = this.hub.status(code);
+    const status = await this.hub.status(code);
     if (status.online && !status.actionIds.includes(dto.actionId)) {
       throw new BadRequestException({ code: "UNSUPPORTED_ACTION", message: "Character does not support this action" });
     }
-    const delivered = this.hub.publish(code, {
+    const delivered = await this.dispatch(code, {
       type: "action",
       actionId: dto.actionId,
     });
@@ -107,6 +109,17 @@ export class MessagesController {
     return { data: { ok: true, delivered } };
   }
 
+  /** Record both successful and offline dispatches without changing the live-only delivery contract. */
+  private async dispatch(code: string, payload: { type: string; text?: string; actionId?: string }): Promise<number> {
+    const event = await this.prisma.inboxEvent.create({ data: { code: code.toUpperCase(), ...payload } });
+    const delivered = this.hub.publish(code, payload);
+    await this.prisma.inboxEvent.update({
+      where: { id: event.id }, data: { delivered, status: delivered ? "dispatched" : "offline", dispatchedAt: new Date() },
+    });
+    return delivered;
+  }
+
+  /** Reject malformed public inbox codes before database or stream access. */
   private assertCode(code: string) {
     if (!CODE_RE.test(code)) {
       throw new NotFoundException({

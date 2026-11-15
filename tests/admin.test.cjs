@@ -25,11 +25,13 @@ const { InboxHub } = server("./dist/messages/inbox.hub");
 const { ContentService } = server("./dist/admin/content.service");
 const { AllExceptionsFilter } = server("./dist/common/filters/http-exception.filter");
 const { zipSync } = server("fflate");
+const { database, databaseTest } = require("./helpers/database.cjs");
 
-// Exercise real HTTP guards, multipart uploads and persisted publication without the production database.
-test("administrator publication, dynamic capabilities and installer signatures", async () => {
+// Exercise HTTP guards, multipart uploads and MySQL persistence in a disposable database.
+test("administrator publication, dynamic capabilities and installer signatures", databaseTest, async () => {
+  const db = await database();
   class FixtureModule {}
-  Module({ imports: [AdminModule] })(FixtureModule);
+  Module({ imports: [db.module, AdminModule] })(FixtureModule);
   const app = await NestFactory.create(FixtureModule, { logger: false });
   app.setGlobalPrefix("api/v1");
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
@@ -103,7 +105,7 @@ test("administrator publication, dynamic capabilities and installer signatures",
     assert.match(contacts.data.wechatQr, /^https:\/\/twogether\.dacongya\.cn\/downloads\/contact-[a-f0-9]{64}\.png$/);
     assert.deepEqual((await call("content/developer", "GET", undefined, false)).data, contacts.data);
     assert.equal(fs.readFileSync(path.join(process.env.DOWNLOADS_DIR, path.basename(contacts.data.wechatQr))).compare(png), 0);
-    assert.equal(new ContentService().developerInfo().email, "developer@example.com");
+    assert.equal((await (await db.content()).developerInfo()).email, "developer@example.com");
     // Reject unsupported, malformed and oversized images without altering published contacts.
     const oversizedPng = Buffer.from(png); oversizedPng.writeUInt32BE(2049, 16);
     const oversizedJpg = Buffer.from(jpg);
@@ -171,9 +173,9 @@ test("administrator publication, dynamic capabilities and installer signatures",
     await call("admin/publish", "POST");
     assert.deepEqual(updates.at(-1).characterIds, ["other"]);
     const hub = new InboxHub(app.get(ContentService));
-    hub.subscribe("ABCDEF", { write() {} }, "panda", ["idle", "dance", "unknown"]);
-    assert.deepEqual(hub.status("ABCDEF").actionIds, ["idle", "dance"]);
-    assert.equal(hub.status("ABCDEF").characterName, "新伙伴");
+    await hub.subscribe("ABCDEF", { write() {} }, "panda", ["idle", "dance", "unknown"]);
+    assert.deepEqual((await hub.status("ABCDEF")).actionIds, ["idle", "dance"]);
+    assert.equal((await hub.status("ABCDEF")).characterName, "新伙伴");
     assert.equal((await upload("broken", { "a.png": Buffer.from("invalid png") })).status, 400);
     assert.equal((await upload("escape", { "../a.png": png })).status, 400);
     assert.equal((await call("admin/characters/panda/actions/dance", "PUT", { name: "跳舞", fps: 30, loop: true, enabled: true })).status, 200);
@@ -203,9 +205,9 @@ test("administrator publication, dynamic capabilities and installer signatures",
     assert.equal(invalidCopy.status, 400);
     assert.equal((await call("admin/state")).data.releases[0].title, "测试更新");
     assert(published.data.platforms["windows-x86_64"].url.startsWith("https://twogether.dacongya.cn/downloads/"));
-    const restored = new ContentService();
-    assert.equal(restored.catalog().characters[0].id, "panda");
-    assert.equal(restored.downloadInfo().instructions, "测试安装说明");
+    const restored = await db.content();
+    assert.equal((await restored.catalog()).characters[0].id, "panda");
+    assert.equal((await restored.downloadInfo()).instructions, "测试安装说明");
     await call("admin/characters/panda/actions/idle", "DELETE");
     const fallbackPublication = await call("admin/publish", "POST");
     assert.equal(fallbackPublication.status, 201);
@@ -213,7 +215,7 @@ test("administrator publication, dynamic capabilities and installer signatures",
     assert.equal(fallbackPublication.data.characters[0].actions[0].loop, true);
     await call("admin/characters/panda/actions/dance", "DELETE");
     assert.equal((await call("admin/publish", "POST")).status, 400);
-    assert(restored.catalog().characters[0].actions.some((action) => action.id === "idle"));
+    assert((await restored.catalog()).characters[0].actions.every((action) => action.id !== "idle"));
     // One universal Mac release exposes one DMG and the same signed update to both architectures.
     form.set("platform", "darwin-universal");
     form.set("file", new Blob([installer]), "TwoGether.app.tar.gz");
@@ -244,8 +246,8 @@ test("administrator publication, dynamic capabilities and installer signatures",
     assert((await call("content/download")).data.latest.installers["darwin-universal"].url.startsWith("http://127.0.0.1:5926/"));
     assert((await call("admin/state")).data.latest.platforms["windows-x86_64"].url.startsWith("http://127.0.0.1:5926/"));
     assert.equal(fs.readFileSync(path.join(process.env.DOWNLOADS_DIR, "latest.json"), "utf8"), savedManifest);
-    const localRestored = new ContentService();
-    assert(localRestored.updateInfo().platforms["darwin-aarch64"].url.startsWith("http://127.0.0.1:5926/"));
+    const localRestored = await db.content();
+    assert((await localRestored.updateInfo()).platforms["darwin-aarch64"].url.startsWith("http://127.0.0.1:5926/"));
     delete process.env.PUBLIC_ORIGIN;
     // Check account edits, persistence and session revocation through the guarded API.
     assert.equal((await call("admin/account", "GET", undefined, false)).status, 401);
@@ -273,17 +275,17 @@ test("administrator publication, dynamic capabilities and installer signatures",
     assert.equal((await call("admin/login", "POST", { username: "admin", password: edit.newPassword }, false)).status, 401);
     const updated = await call("admin/login", "POST", { username: "owner", password: edit.newPassword }, false);
     assert.equal(updated.status, 200); token = updated.data.token;
-    const saved = JSON.parse(fs.readFileSync(accountFile, "utf8"));
-    assert.deepEqual(Object.keys(saved).sort(), ["passwordHash", "salt", "username"]);
+    const saved = await db.prisma.adminAccount.findUniqueOrThrow({ where: { id: 1 } });
+    assert.equal(fs.existsSync(accountFile), false);
     assert.equal(saved.passwordHash, crypto.scryptSync(edit.newPassword, saved.salt, 32).toString("hex"));
     assert(!JSON.stringify(saved).includes(edit.newPassword));
-    assert.equal(fs.readdirSync(process.env.ADMIN_DATA_DIR).some((file) => file.endsWith(".tmp")), false);
     process.env.ADMIN_USERNAME = "bootstrap-changed";
     process.env.ADMIN_PASSWORD = "bootstrap-password-changed";
     const { AdminAuthController } = server("./dist/admin/admin-auth");
     const { JwtService } = server("@nestjs/jwt");
-    const restarted = new AdminAuthController(new JwtService());
-    assert(restarted.login({ username: "owner", password: edit.newPassword }, { ip: "restart-test" }).data.token);
+    const { AdminAccountService } = server("./dist/admin/admin-account.service");
+    const restarted = new AdminAuthController(new JwtService(), new AdminAccountService(db.prisma));
+    assert((await restarted.login({ username: "owner", password: edit.newPassword }, { ip: "restart-test" })).data.token);
     assert.deepEqual((await call("admin/account")).data, { username: "owner" });
     const snapshot = await call("admin/state");
     assert.equal(snapshot.status, 200);
@@ -295,13 +297,15 @@ test("administrator publication, dynamic capabilities and installer signatures",
     assert.equal(limited.status, 400);
     assert(limited.error.message.includes("频繁"));
     assert.equal((await call("admin/login", "POST", { username: "owner", password: edit.newPassword }, false)).status, 401);
-    assert.deepEqual(JSON.parse(fs.readFileSync(accountFile, "utf8")), saved);
+    assert.deepEqual(await db.prisma.adminAccount.findUniqueOrThrow({ where: { id: 1 } }), saved);
+    fs.mkdirSync(process.env.ADMIN_DATA_DIR, { recursive: true });
     fs.writeFileSync(accountFile, "invalid json");
-    assert.equal((await call("admin/login", "POST", { username: process.env.ADMIN_USERNAME, password: process.env.ADMIN_PASSWORD }, false)).status, 503);
+    assert((await restarted.login({ username: "owner", password: edit.newPassword }, { ip: "another-restart" })).data.token);
   } finally {
     streamController.abort();
     subscription.unsubscribe();
     await app.close();
+    await db.close();
     fs.rmSync(temp, { recursive: true, force: true });
   }
 });

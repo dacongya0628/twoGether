@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Delete, Get, Header, Param, Post, Put, Res, Sse, UploadedFile, UploadedFiles, UseGuards, UseInterceptors } from "@nestjs/common";
 import type { MessageEvent } from "@nestjs/common";
-import { defer, interval, map, merge, of, type Observable } from "rxjs";
+import { defer, interval, map, merge, type Observable } from "rxjs";
 import { FileFieldsInterceptor, FileInterceptor } from "@nestjs/platform-express";
 import type { Response } from "express";
 import { diskStorage } from "multer";
@@ -21,57 +21,57 @@ export class AdminController {
   constructor(private readonly content: ContentService) {}
 
   /** Load editable content and release history. */
-  @Get("state") state() { return { data: this.content.snapshot() }; }
+  @Get("state") async state() { return { data: await this.content.snapshot() }; }
 
   /** Save one character's metadata. */
-  @Put("characters/:id") character(@Param("id") id: string, @Body() body: Record<string, unknown>) { return { data: this.content.putCharacter(id, body) }; }
+  @Put("characters/:id") async character(@Param("id") id: string, @Body() body: Record<string, unknown>) { return { data: await this.content.putCharacter(id, body) }; }
 
   /** Remove a character from the editable list. */
-  @Delete("characters/:id") deleteCharacter(@Param("id") id: string) { this.content.deleteCharacter(id); return { data: { ok: true } }; }
+  @Delete("characters/:id") async deleteCharacter(@Param("id") id: string) { await this.content.deleteCharacter(id); return { data: { ok: true } }; }
 
   /** Upload or replace one action's frame archive. */
   @Post("characters/:id/actions/:action/upload")
   @UseInterceptors(FileInterceptor("file", { storage, limits: { fileSize: 256 * 1024 * 1024, fields: 8, fieldSize: 16_384, files: 1 } }))
-  uploadAction(@Param("id") id: string, @Param("action") action: string, @Body() body: Record<string, unknown>, @UploadedFile() file?: Express.Multer.File) {
+  async uploadAction(@Param("id") id: string, @Param("action") action: string, @Body() body: Record<string, unknown>, @UploadedFile() file?: Express.Multer.File) {
     if (!file) throw new BadRequestException("请选择 PNG 帧序列 ZIP");
-    try { return { data: this.content.uploadAction(id, action, body, file.path) }; }
+    try { return { data: await this.content.uploadAction(id, action, body, file.path) }; }
     finally { rmSync(file.path, { force: true }); }
   }
 
   /** Save an existing action's playback settings. */
-  @Put("characters/:id/actions/:action") action(@Param("id") id: string, @Param("action") action: string, @Body() body: Record<string, unknown>) { return { data: this.content.putAction(id, action, body) }; }
+  @Put("characters/:id/actions/:action") async action(@Param("id") id: string, @Param("action") action: string, @Body() body: Record<string, unknown>) { return { data: await this.content.putAction(id, action, body) }; }
 
   /** Remove an action from the editable list. */
-  @Delete("characters/:id/actions/:action") deleteAction(@Param("id") id: string, @Param("action") action: string) { this.content.deleteAction(id, action); return { data: { ok: true } }; }
+  @Delete("characters/:id/actions/:action") async deleteAction(@Param("id") id: string, @Param("action") action: string) { await this.content.deleteAction(id, action); return { data: { ok: true } }; }
 
   /** Publish the edited character catalog. */
-  @Post("publish") publish() { return { data: this.content.publish() }; }
+  @Post("publish") async publish() { return { data: await this.content.publish() }; }
 
   /** Upload an installer together with its matching updater signature. */
   @Post("releases")
   @UseInterceptors(FileFieldsInterceptor([{ name: "file", maxCount: 1 }, { name: "installer", maxCount: 1 }], { storage, limits: { fileSize: 512 * 1024 * 1024, fields: 8, fieldSize: 16_384, files: 2 } }))
-  uploadRelease(@Body() body: Record<string, unknown>, @UploadedFiles() files?: { file?: Express.Multer.File[]; installer?: Express.Multer.File[] }) {
+  async uploadRelease(@Body() body: Record<string, unknown>, @UploadedFiles() files?: { file?: Express.Multer.File[]; installer?: Express.Multer.File[] }) {
     const file = files?.file?.[0];
     try {
       if (!file) throw new BadRequestException("请选择安装包或更新包");
-      return { data: this.content.uploadRelease(body, file.path, file.originalname, files?.installer?.[0]) };
+      return { data: await this.content.uploadRelease(body, file.path, file.originalname, files?.installer?.[0]) };
     } finally { for (const uploaded of Object.values(files || {}).flat()) rmSync(uploaded.path, { force: true }); }
   }
 
   /** Save update titles and release notes. */
-  @Put("releases/:id") release(@Param("id") id: string, @Body() body: Record<string, unknown>) { return { data: this.content.putRelease(id, body) }; }
+  @Put("releases/:id") async release(@Param("id") id: string, @Body() body: Record<string, unknown>) { return { data: await this.content.putRelease(id, body) }; }
 
   /** Make an uploaded release available to automatic update checks. */
-  @Post("releases/:id/publish") publishRelease(@Param("id") id: string) { return { data: this.content.publishRelease(id) }; }
+  @Post("releases/:id/publish") async publishRelease(@Param("id") id: string) { return { data: await this.content.publishRelease(id) }; }
 
   /** Save public installation instructions. */
-  @Put("instructions") instructions(@Body() body: Record<string, unknown>) { return { data: this.content.putInstructions(body) }; }
+  @Put("instructions") async instructions(@Body() body: Record<string, unknown>) { return { data: await this.content.putInstructions(body) }; }
 
   /** Publish developer contacts without changing character or installer versions. */
   @Post("developer")
   @UseInterceptors(FileFieldsInterceptor([{ name: "wechatQr", maxCount: 1 }, { name: "qqQr", maxCount: 1 }], { storage, limits: { fileSize: 1024 * 1024, fields: 4, fieldSize: 1024, files: 2 } }))
-  developer(@Body() body: Record<string, unknown>, @UploadedFiles() files?: { wechatQr?: Express.Multer.File[]; qqQr?: Express.Multer.File[] }) {
-    try { return { data: this.content.putDeveloper(body, files) }; }
+  async developer(@Body() body: Record<string, unknown>, @UploadedFiles() files?: { wechatQr?: Express.Multer.File[]; qqQr?: Express.Multer.File[] }) {
+    try { return { data: await this.content.putDeveloper(body, files) }; }
     finally { for (const file of Object.values(files || {}).flat()) rmSync(file.path, { force: true }); }
   }
 }
@@ -85,28 +85,28 @@ export class PublicContentController {
   @Header("X-Accel-Buffering", "no")
   events(): Observable<MessageEvent> {
     return merge(
-      defer(() => of({ data: { revision: this.content.catalog().revision, characterIds: [] } })),
+      defer(async () => ({ data: { revision: (await this.content.catalog()).revision, characterIds: [] } })),
       this.content.updates.pipe(map((data) => ({ data }))),
       interval(25_000).pipe(map(() => ({ type: "heartbeat", data: "" }))),
     );
   }
 
   /** Return the published resource catalog for desktop synchronization. */
-  @Get("catalog") catalog() { return { data: this.content.catalog() }; }
+  @Get("catalog") async catalog() { return { data: await this.content.catalog() }; }
 
   /** Return public installer links, notes and installation instructions. */
-  @Get("download") download() { return { data: this.content.downloadInfo() }; }
+  @Get("download") async download() { return { data: await this.content.downloadInfo() }; }
 
   /** Return the same public developer contacts for the website and desktop panel. */
   @Get("developer")
   @Header("Cache-Control", "no-store")
-  developer() { return { data: this.content.developerInfo() }; }
+  async developer() { return { data: await this.content.developerInfo() }; }
 
   /** Return a Tauri manifest with this deployment's package URLs, or 204 before a release. */
   @Get("update")
   @Header("Cache-Control", "no-store")
-  update(@Res({ passthrough: true }) res: Response) {
-    const latest = this.content.updateInfo();
+  async update(@Res({ passthrough: true }) res: Response) {
+    const latest = await this.content.updateInfo();
     if (!latest) res.status(204);
     return latest ?? undefined;
   }
