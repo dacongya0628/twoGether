@@ -24,7 +24,9 @@ import { setPetVisible } from "../desktop/window";
 import { createInboxCode } from "../desktop/inbox";
 import { apiRequest } from "../api/client";
 import { clearMails, loadMails, type InboxMail } from "../desktop/inbox-mail";
-import { checkForUpdate, type UpdateMode } from "../desktop/updater";
+import { EMPTY_UPDATE_PROGRESS, EVENT_UPDATE_PROGRESS, EVENT_UPDATE_QUERY, EVENT_UPDATE_REQUEST, type UpdateMode, type UpdateProgress } from "../desktop/updater";
+import { isQuietTime, normalizeQuietHours } from "../desktop/quiet-hours";
+import { loadNotices, EVENT_NOTICE_QUEUE, type NoticeState } from "../desktop/notice-queue";
 import {
   clampInterval,
   createReminderId,
@@ -49,6 +51,13 @@ const autoStart = ref(false);
 const petVisible = ref(true);
 const inboxCode = ref("");
 const ownerName = ref("");
+const onboardingComplete = ref(true);
+const selfTestStage = ref<"idle" | "sending" | "waiting" | "received" | "error">("idle");
+const selfTestStatus = ref("");
+const selfTestBusy = computed(() => selfTestStage.value === "sending" || selfTestStage.value === "waiting");
+let selfTestText = "";
+let selfTestTimer: number | undefined;
+let selfTestRequest: AbortController | undefined;
 const copied = ref(false);
 const reminders = ref<ReminderSettings>(normalizeReminders(DEFAULT_REMINDERS));
 const customDraft = ref("");
@@ -70,10 +79,25 @@ const feedbackBusy = ref(false);
 const feedbackError = ref(false);
 const updateMode = ref<UpdateMode>("confirm");
 const appVersion = ref("");
-const updateStatus = ref("");
-const updateBusy = ref(false);
+const updateProgress = ref<UpdateProgress>({ ...EMPTY_UPDATE_PROGRESS });
+const updateBusy = computed(() => ["checking", "confirming", "downloading", "installing", "restarting"].includes(updateProgress.value.stage));
+const updatePercent = computed(() => updateProgress.value.total ? Math.min(100, Math.floor(updateProgress.value.downloaded / updateProgress.value.total * 100)) : undefined);
+const updateStatus = computed(() => ({
+  idle: "", checking: "正在检查更新…", confirming: `发现 v${updateProgress.value.version}，等待确认`,
+  downloading: `正在下载 v${updateProgress.value.version}`, installing: "下载已校验，正在启动安装…",
+  restarting: "安装完成，正在重启…", current: "当前已是最新版本", cancelled: "已稍后安装",
+  unavailable: "请在桌面应用中检查更新", error: updateProgress.value.error,
+})[updateProgress.value.stage]);
+let unlistenUpdate: (() => void) | undefined;
 const contentStatus = ref("");
 const contentBusy = ref(false);
+const quietHours = ref(normalizeQuietHours());
+const quietSaving = ref(false);
+const quietError = ref("");
+const quietActive = ref(false);
+const notices = ref<NoticeState>({ pending: [], history: [], messages: 0, reminders: 0 });
+let quietTimer: number | undefined;
+let unlistenNotices: (() => void) | undefined;
 let unlistenContent: (() => void) | undefined;
 let unlistenProgress: (() => void) | undefined;
 const remoteContentProgress = ref<ContentProgress | null>(null);
@@ -131,6 +155,101 @@ const shareUrl = computed(() => {
 
 async function refreshMails() {
   mails.value = await loadMails();
+  if (selfTestBusy.value && mails.value.some((mail) => mail.text === selfTestText)) {
+    if (selfTestTimer) window.clearTimeout(selfTestTimer);
+    selfTestStage.value = "received";
+    selfTestStatus.value = "本机已收到测试留言";
+  }
+}
+
+/** Cancel stale attempts when the recipient or name changes, or the panel closes. */
+function resetSelfTest() {
+  if (selfTestTimer) window.clearTimeout(selfTestTimer);
+  selfTestRequest?.abort();
+  selfTestText = "";
+  selfTestStage.value = "idle";
+  selfTestStatus.value = "";
+}
+
+/** Send via the public message endpoint and require a matching locally received mail. */
+async function sendSelfTest() {
+  if (selfTestBusy.value || contentBusy.value || syncProgress.value) return;
+  if (!characterId.value || !ownerName.value.trim() || !inboxCode.value) {
+    selfTestStage.value = "error";
+    selfTestStatus.value = "请先选择并同步伙伴，填写你的名字";
+    return;
+  }
+  try {
+    await onOwnerNameChange();
+  } catch {
+    selfTestStage.value = "error";
+    selfTestStatus.value = "名字保存失败，请重试";
+    return;
+  }
+  resetSelfTest();
+  const text = `${ownerName.value.trim()}，今天也要加油哦！（测试 ${crypto.randomUUID().slice(0, 8)}）`;
+  selfTestText = text;
+  selfTestStage.value = "sending";
+  selfTestStatus.value = "正在发送测试留言…";
+  selfTestRequest = new AbortController();
+  selfTestTimer = window.setTimeout(() => {
+    if (!selfTestBusy.value) return;
+    selfTestStage.value = "error";
+    selfTestStatus.value = "本机尚未收到测试留言，请确认伙伴已同步、网络正常后重试";
+    selfTestRequest?.abort();
+  }, 12_000);
+  try {
+    await apiRequest(`/inbox/${encodeURIComponent(inboxCode.value)}/messages`, {
+      method: "POST", body: { text }, signal: selfTestRequest.signal,
+    });
+    if (selfTestText !== text || !selfTestBusy.value) return;
+    selfTestStage.value = "waiting";
+    selfTestStatus.value = "已发送，等待本机接收…";
+    await refreshMails();
+  } catch (error) {
+    if (selfTestText !== text || !selfTestBusy.value) return;
+    if (selfTestTimer) window.clearTimeout(selfTestTimer);
+    selfTestStage.value = "error";
+    selfTestStatus.value = error instanceof Error && "code" in error && error.code === "INBOX_OFFLINE"
+      ? "伙伴尚未连接留言通道，请完成同步或稍后重试"
+      : "发送失败，请检查网络后重试";
+  }
+}
+
+/** Finish only after the selected character receives this session's real test message. */
+async function finishOnboarding() {
+  if (selfTestStage.value !== "received" || !characterId.value || !ownerName.value.trim()) return;
+  try {
+    await savePetState({ onboardingComplete: true });
+    onboardingComplete.value = true;
+  } catch {
+    selfTestStatus.value = "完成状态保存失败，请重试";
+  }
+}
+
+/** Refresh cross-day quiet records after the character window commits its queue. */
+async function refreshNotices() {
+  notices.value = await loadNotices();
+  quietActive.value = isQuietTime(quietHours.value);
+}
+
+/** Persist quiet hours before asking the character window to apply the schedule. */
+async function saveQuietHours() {
+  quietSaving.value = true;
+  quietError.value = "";
+  try {
+    quietHours.value = normalizeQuietHours(quietHours.value);
+    await savePetState({ quietHours: quietHours.value });
+    await emitTo("pet", "twogether://quiet-hours/change", null);
+    await refreshNotices();
+  } catch {
+    quietError.value = "安静时段保存失败，请重试";
+  } finally { quietSaving.value = false; }
+}
+
+/** Ask the single queue owner to clear reviewed records without discarding pending notices. */
+async function clearNoticeHistory() {
+  await emitTo("pet", "twogether://notices/clear", null);
 }
 
 /** Load the public counts without blocking panel settings. */
@@ -179,12 +298,19 @@ onMounted(async () => {
   void refreshStatistics();
   void refreshDeveloper();
   const state = await loadPetState();
+  unlistenUpdate = await listen<UpdateProgress>(EVENT_UPDATE_PROGRESS, ({ payload }) => { updateProgress.value = payload; });
+  await emitTo("pet", EVENT_UPDATE_QUERY, null);
+  quietHours.value = state.quietHours;
+  unlistenNotices = await listen(EVENT_NOTICE_QUEUE, () => { void refreshNotices(); });
+  await refreshNotices();
+  quietTimer = window.setInterval(() => { quietActive.value = isQuietTime(quietHours.value); }, 1000);
   characterId.value = state.characterId;
   scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
   fps.value = state.fps ?? CHARACTER_FPS;
   clickThrough.value = state.clickThrough;
   alwaysOnTop.value = state.alwaysOnTop ?? true;
   ownerName.value = state.ownerName ?? "";
+  onboardingComplete.value = state.onboardingComplete;
   reminders.value = normalizeReminders(state.reminders);
   updateMode.value = state.updateMode;
   appVersion.value = await getVersion().catch(() => "");
@@ -216,6 +342,10 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  resetSelfTest();
+  unlistenUpdate?.();
+  unlistenNotices?.();
+  if (quietTimer) window.clearInterval(quietTimer);
   unlistenContent?.();
   unlistenProgress?.();
   unlistenMail?.();
@@ -227,7 +357,10 @@ async function onOwnerNameChange() {
   const previous = (await loadPetState()).ownerName;
   ownerName.value = name;
   await savePetState({ ownerName: name });
-  if (name && name !== previous) await emitTo("pet", EVENT_OWNER_NAME, { name });
+  if (name !== previous) {
+    resetSelfTest();
+    if (name) await emitTo("pet", EVENT_OWNER_NAME, { name });
+  }
 }
 
 async function triggerAction(actionId: ActionId) {
@@ -236,6 +369,7 @@ async function triggerAction(actionId: ActionId) {
 
 /** Load the selected character before saving it; retain the previous selection on failure. */
 async function onCharacterChange() {
+  resetSelfTest();
   const previous = (await loadPetState()).characterId;
   if (!await refreshContent(false)) {
     characterId.value = previous;
@@ -286,21 +420,17 @@ async function onUpdateModeChange() {
 /** Run a user-requested update check and show its outcome. */
 async function onCheckUpdate() {
   if (updateBusy.value) return;
-  updateBusy.value = true;
-  updateStatus.value = "正在检查更新…";
+  updateProgress.value = { ...EMPTY_UPDATE_PROGRESS, stage: "checking" };
   try {
-    const result = await checkForUpdate(updateMode.value);
-    updateStatus.value = {
-      current: "当前已是最新版本",
-      cancelled: "已稍后安装",
-      installed: "安装完成，正在重启",
-      unavailable: "请在桌面应用中检查更新",
-    }[result];
+    await emitTo("pet", EVENT_UPDATE_REQUEST, null);
   } catch {
-    updateStatus.value = "检查或安装失败，请稍后重试";
-  } finally {
-    updateBusy.value = false;
+    updateProgress.value = { ...EMPTY_UPDATE_PROGRESS, stage: "error", error: "无法启动检查，请重试" };
   }
+}
+
+/** Format real byte counts even when the update server omits its total size. */
+function updateBytes(bytes: number): string {
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 async function persistReminders() {
@@ -442,6 +572,7 @@ async function copyShareUrl() {
         </button>
       </nav>
       <div class="sidebar-bottom">
+        <button v-if="updateBusy || updateProgress.stage === 'error'" type="button" class="update-summary" @click="activeTab = 'settings'">{{ updateBusy ? updateStatus : '更新失败，点击重试' }}</button>
         <div class="online"><i /> 陪你度过今天</div>
         <p>下载 {{ statistics?.downloads ?? "—" }} · 安装 {{ statistics?.installs ?? "—" }}</p>
         <span>v{{ appVersion || "—" }}</span>
@@ -457,6 +588,23 @@ async function copyShareUrl() {
       </header>
 
       <div v-show="activeTab === 'pet'" class="page-content">
+        <section v-if="!onboardingComplete" class="section onboarding">
+          <div class="section-heading"><h2>初次见面</h2><span class="tag mint">{{ selfTestStage === 'received' ? '已收到心意' : '一起开始陪伴' }}</span></div>
+          <ol class="onboarding-steps" aria-label="首次使用进度">
+            <li :class="{ done: !!characterId && !contentBusy }"><Check v-if="characterId && !contentBusy" :size="14" /><span v-else>1</span> 选择伙伴</li>
+            <li :class="{ done: !!ownerName.trim() }"><Check v-if="ownerName.trim()" :size="14" /><span v-else>2</span> 填写名字</li>
+            <li :class="{ done: selfTestStage === 'received' }"><Check v-if="selfTestStage === 'received'" :size="14" /><span v-else>3</span> 测试留言</li>
+          </ol>
+          <p v-if="!characterId" class="status">先选一位想陪伴你的伙伴</p>
+          <template v-else>
+            <label class="field">你的名字<input v-model="ownerName" type="text" maxlength="20" placeholder="希望伙伴怎么称呼你" :disabled="selfTestBusy" @change="onOwnerNameChange" /></label>
+            <div class="onboarding-actions">
+              <button type="button" class="button" :disabled="selfTestBusy || contentBusy || !!syncProgress || !ownerName.trim() || !inboxCode" @click="sendSelfTest"><Send :size="16" />{{ selfTestBusy ? '等待留言…' : selfTestStage === 'error' ? '重试测试留言' : '给自己发测试留言' }}</button>
+              <button v-if="selfTestStage === 'received'" type="button" class="button primary" @click="finishOnboarding"><Check :size="16" /> 开始陪伴</button>
+            </div>
+            <p v-if="selfTestStatus" class="status" :class="{ error: selfTestStage === 'error' }" role="status">{{ selfTestStatus }}</p>
+          </template>
+        </section>
         <section class="section">
           <div class="section-heading"><h2>选择你的伙伴</h2><button type="button" class="icon-button" :title="characterId ? '同步所选角色' : '刷新角色列表'" :aria-label="characterId ? '同步所选角色' : '刷新角色列表'" :disabled="contentBusy || !!syncProgress" @click="refreshContent()"><RefreshCw :size="16" :class="{ spinning: contentBusy || !!syncProgress }" /></button></div>
           <div v-if="syncProgress" class="content-progress" role="status" aria-live="polite">
@@ -495,6 +643,23 @@ async function copyShareUrl() {
       </div>
 
       <div v-show="activeTab === 'reminders'" class="page-content">
+        <section class="section">
+          <div class="section-heading"><h2>安静陪伴</h2><span class="tag" :class="{ mint: !quietActive }">{{ quietActive ? '勿扰中' : '正常提醒' }}</span></div>
+          <label class="setting-row"><span>启用安静时段</span><input v-model="quietHours.enabled" class="toggle" type="checkbox" :disabled="quietSaving" @change="saveQuietHours" /></label>
+          <div class="quiet-clock">
+            <label class="field">开始时间<input v-model="quietHours.start" type="time" required :disabled="quietSaving" @change="saveQuietHours" /></label>
+            <label class="field">结束时间<input v-model="quietHours.end" type="time" required :disabled="quietSaving" @change="saveQuietHours" /></label>
+          </div>
+          <p class="status">{{ quietHours.enabled && quietHours.start === quietHours.end ? '全天勿扰' : '按本机时间生效' }} · 暂存最近100条，结束后汇总；手动操作仍会响应</p>
+          <p v-if="quietError" class="status error" role="alert">{{ quietError }}</p>
+        </section>
+        <section v-if="notices.pending.length || notices.history.length || notices.messages || notices.reminders" class="section">
+          <div class="section-heading"><h2>暂存与勿扰记录 <span class="count">{{ notices.pending.length + notices.history.length }} 条</span></h2><button v-if="notices.history.length" type="button" class="icon-button danger" title="清空已汇总记录" aria-label="清空已汇总记录" @click="clearNoticeHistory"><Trash2 :size="16" /></button></div>
+          <p v-if="notices.messages || notices.reminders" class="status">待汇总：{{ notices.messages }} 条留言、{{ notices.reminders }} 条提醒</p>
+          <ul class="mail-list notice-history">
+            <li v-for="item in [...notices.pending].reverse().concat(notices.history)" :key="item.id"><div class="mail-meta"><time>{{ formatMailTime(item.at) }}</time><span>{{ notices.pending.some(pending => pending.id === item.id) ? '待展示' : '已存档' }} · {{ item.kind === 'message' ? '留言' : '提醒' }}</span></div><p>{{ item.text }}</p></li>
+          </ul>
+        </section>
         <section class="section">
           <div class="section-heading"><h2>提醒方式</h2></div>
           <div class="notification-options">
@@ -573,6 +738,11 @@ async function copyShareUrl() {
           <label class="field">你的名字<input v-model="ownerName" type="text" maxlength="20" placeholder="希望伙伴怎么称呼你" @change="onOwnerNameChange" /></label>
           <div class="share"><input :value="shareUrl" aria-label="留言链接" readonly /><button type="button" class="icon-button" :title="copied ? '已复制' : '复制链接'" :aria-label="copied ? '已复制' : '复制链接'" @click="copyShareUrl"><Check v-if="copied" :size="18" /><Copy v-else :size="18" /></button></div>
           <p v-if="copied" class="status" role="status">链接已复制</p>
+          <div class="onboarding-actions">
+            <a class="button" :href="shareUrl" target="_blank" rel="noopener noreferrer"><MessageCircle :size="16" /> 打开留言页</a>
+            <button type="button" class="button" :disabled="selfTestBusy || contentBusy || !!syncProgress || !characterId || !ownerName.trim() || !inboxCode" @click="sendSelfTest"><Send :size="16" />{{ selfTestBusy ? '等待留言…' : selfTestStage === 'error' ? '重试测试留言' : '给自己发测试留言' }}</button>
+          </div>
+          <p v-if="selfTestStatus" class="status" :class="{ error: selfTestStage === 'error' }" role="status">{{ selfTestStatus }}</p>
         </section>
         <section class="section">
           <div class="section-heading"><h2>收到的心意 <span class="count">{{ mails.length }}</span></h2><button v-if="mails.length" type="button" class="icon-button danger" title="清空留言记录" aria-label="清空留言记录" @click="onClearMails"><Trash2 :size="17" /></button></div>
@@ -594,8 +764,13 @@ async function copyShareUrl() {
             <label :class="{ selected: updateMode === 'confirm' }"><input v-model="updateMode" type="radio" name="updateMode" value="confirm" @change="onUpdateModeChange" />确认后安装</label>
             <label :class="{ selected: updateMode === 'auto' }"><input v-model="updateMode" type="radio" name="updateMode" value="auto" @change="onUpdateModeChange" />自动安装</label>
           </div>
-          <button type="button" class="button" :disabled="updateBusy" @click="onCheckUpdate"><RefreshCw :size="16" :class="{ spinning: updateBusy }" />{{ updateBusy ? "正在检查…" : "检查更新" }}</button>
-          <p v-if="updateStatus" class="status" role="status">{{ updateStatus }}</p>
+          <button type="button" class="button" :disabled="updateBusy" @click="onCheckUpdate"><RefreshCw :size="16" :class="{ spinning: updateBusy }" />{{ updateBusy ? "更新进行中…" : updateProgress.stage === 'error' ? "重试更新" : "检查更新" }}</button>
+          <div v-if="updateProgress.stage === 'downloading'" class="content-progress update-download" role="status">
+            <div><span>{{ updateStatus }}</span><strong>{{ updatePercent === undefined ? '下载中' : `${updatePercent}%` }}</strong></div>
+            <progress :value="updatePercent" max="100" aria-label="软件更新下载进度" />
+            <p>{{ updateBytes(updateProgress.downloaded) }}{{ updateProgress.total ? ` / ${updateBytes(updateProgress.total)}` : ' · 总大小未知' }}</p>
+          </div>
+          <p v-else-if="updateStatus" class="status" :class="{ error: updateProgress.stage === 'error' }" role="status">{{ updateStatus }}</p>
         </section>
         <section class="section">
           <div class="section-heading"><h2>意见反馈</h2></div>
@@ -662,6 +837,7 @@ nav button.selected { background: #f6dfe8; color: #a44465; font-weight: 700; }
 nav em { margin-left: auto; font-size: 10px; font-style: normal; }
 .sidebar-bottom { margin-top: auto; padding: 30px 8px 0; color: #aa949e; font-size: 10px; line-height: 1.7; }
 .sidebar-bottom p { margin: 10px 0 3px; }
+.update-summary { padding: 0; margin: 0 0 12px; border: 0; background: transparent; color: var(--accent); font-size: 11px; text-align: left; overflow-wrap: anywhere; }
 .online { display: flex; gap: 6px; align-items: center; color: #7b8e85; font-size: 11px; }
 .online i { width: 6px; height: 6px; border-radius: 50%; background: #6ba58b; }
 .workspace { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -689,6 +865,12 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
 .character-caption span { min-width: 0; }
 .character-caption svg { flex-shrink: 0; }
 .character-caption svg { color: var(--accent); }
+.onboarding-steps { display: flex; flex-wrap: wrap; gap: 12px 20px; margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted); }
+.onboarding-steps li { display: inline-flex; gap: 6px; align-items: center; }
+.onboarding-steps li.done { color: #59856b; }
+.onboarding-steps li > span { display: inline-grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--line); border-radius: 50%; font-size: 10px; }
+.onboarding-actions { display: flex; flex-wrap: wrap; gap: 0 10px; }
+.onboarding-actions a { text-decoration: none; }
 .action-list { display: flex; flex-wrap: wrap; gap: 10px; }
 .action-button { display: flex; align-items: center; justify-content: center; gap: 9px; min-width: 0; flex: 1; height: 46px; padding: 0 9px; border: 1px solid #e9e5e9; border-radius: 7px; background: #fff; }
 .action-button:hover { background: #fff5f8; border-color: #dda0b5; }
@@ -722,6 +904,8 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
 .field input, .field textarea, .field select, .share input { display: block; width: 100%; min-width: 0; padding: 10px 11px; border: 1px solid #e6dfe7; border-radius: 6px; background: #fff; color: var(--ink); }
 .field textarea { min-height: 92px; resize: vertical; line-height: 1.7; }
 .schedule-fields { display: grid; grid-template-columns: minmax(0, 1fr) 118px; align-items: end; gap: 12px; }
+.quiet-clock { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.notice-history { max-height: 240px; overflow-y: auto; }
 .schedule-fields input { font-size: 11px; }
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; padding: 8px 14px; margin-top: 15px; border: 1px solid #e3dce5; border-radius: 6px; background: #fff; font-size: 12px; }
 .button:hover { border-color: #ca8ba3; }
@@ -735,6 +919,7 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
 .content-progress progress::-webkit-progress-bar { background: #e9e7ed; }
 .content-progress progress::-webkit-progress-value { background: var(--accent); }
 .content-progress p { margin: 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.content-progress.update-download { margin: 14px 0 0; }
 .status.error { color: #b34a62; }
 .segmented { display: grid; grid-template-columns: 1fr 1fr; background: #f6f3f7; padding: 4px; border-radius: 7px; gap: 4px; }
 .segmented label { position: relative; display: grid; place-items: center; min-height: 34px; border-radius: 5px; color: #8e808f; font-size: 12px; cursor: pointer; }

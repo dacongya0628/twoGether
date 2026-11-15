@@ -37,7 +37,9 @@ import {
 } from "../desktop/inbox-mail";
 import { ReminderRunner } from "../desktop/reminder-runner";
 import type { ReminderSettings } from "../desktop/reminders";
-import { checkForUpdate } from "../desktop/updater";
+import { checkForUpdate, publishUpdateProgress, EVENT_UPDATE_QUERY, EVENT_UPDATE_REQUEST } from "../desktop/updater";
+import { NoticeQueue, EVENT_NOTICE_QUEUE } from "../desktop/notice-queue";
+import { isQuietTime, normalizeQuietHours } from "../desktop/quiet-hours";
 
 const action = ref<ActionId>("idle");
 const characterId = ref<CharacterId>("");
@@ -66,6 +68,11 @@ let closeInbox: (() => void) | undefined;
 let closeContent: (() => void) | undefined;
 let installationReported = false;
 let reminderRunner: ReminderRunner | undefined;
+let noticeTimer: number | undefined;
+let quietHours = normalizeQuietHours();
+const noticeQueue = new NoticeQueue(showBubble, () => {
+  void emitTo("panel", EVENT_NOTICE_QUEUE, null).catch(() => {});
+});
 let hitRegionObserver: MutationObserver | undefined;
 const unsubscribers: Array<() => void> = [];
 
@@ -218,7 +225,7 @@ async function onIncomingMail(text: string) {
   const { mail, totalToday } = await addMail(text);
   todayMailCount.value = totalToday;
   await emitInboxMail(totalToday);
-  showBubble(mail.text);
+  await noticeQueue.enqueue(mail.text, "message");
 }
 
 /** Click envelope: open panel to browse today's mails. */
@@ -278,7 +285,7 @@ function connectInbox(code: string) {
       void onIncomingMail(text);
     },
     onAction: (actionId) => {
-      playAction(actionId);
+      if (!isQuietTime(quietHours)) playAction(actionId);
     },
   }, characterId.value);
 }
@@ -295,8 +302,15 @@ onMounted(async () => {
   window.addEventListener("resize", updateHitRegions);
 
   const state = await loadPetState();
+  unsubscribers.push(await listen(EVENT_UPDATE_QUERY, () => { void publishUpdateProgress(); }));
+  unsubscribers.push(await listen(EVENT_UPDATE_REQUEST, () => {
+    void loadPetState().then((saved) => checkForUpdate(saved.updateMode)).catch(() => {});
+  }));
+  quietHours = state.quietHours;
+  await noticeQueue.start(quietHours);
+  noticeTimer = window.setInterval(() => { void noticeQueue.tick().catch(() => {}); }, 1000);
   characterId.value = state.characterId;
-  if (!characterId.value) await openPanelWindow();
+  if (!characterId.value || !state.onboardingComplete) await openPanelWindow();
   playAction(getDefaultAction(characterId.value));
   scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
   fps.value = state.fps ?? CHARACTER_FPS;
@@ -320,14 +334,23 @@ onMounted(async () => {
   }));
   unsubscribers.push(await listen("twogether://content/sync", () => { void restoreContent(characterId.value); }));
 
-  reminderRunner = new ReminderRunner(showBubble);
+  reminderRunner = new ReminderRunner((text, settings) => noticeQueue.enqueue(text, "reminder", settings.notifyBubble, settings.notifySystem), true);
   reminderRunner.restart(state.reminders);
 
   unsubscribers.push(await onAction(playAction));
   unsubscribers.push(await listen<{ name: string }>(EVENT_OWNER_NAME, ({ payload }) => {
     const name = payload.name.trim().slice(0, 20);
-    if (name) showBubble(`${name}，今天也要加油哦！`);
+    if (name) {
+      noticeQueue.pauseFor(BUBBLE_MS + 500);
+      showBubble(`${name}，今天也要加油哦！`);
+    }
   }));
+  unsubscribers.push(await listen("twogether://quiet-hours/change", async () => {
+    quietHours = (await loadPetState()).quietHours;
+    noticeQueue.configure(quietHours);
+    await noticeQueue.tick();
+  }));
+  unsubscribers.push(await listen("twogether://notices/clear", () => { void noticeQueue.clearHistory(); }));
   unsubscribers.push(
     await onCharacter(async (nextCharacter) => {
       if (!await restoreContent(nextCharacter) && nextCharacter) {
@@ -381,10 +404,16 @@ onMounted(async () => {
     try {
       await syncContent(characterId.value);
       const updated = !!previous && previous !== contentRevision.value;
-      if (updated && characterId.value) showBubble("伙伴资源已更新");
+      if (updated && characterId.value && !isQuietTime(quietHours)) {
+        noticeQueue.pauseFor(BUBBLE_MS + 500);
+        showBubble("伙伴资源已更新");
+      }
       await emitTo("panel", "twogether://content/updated", { updated });
     } catch (error) {
-      if (characterId.value) showBubble("资源同步失败，请在控制面板重试");
+      if (characterId.value && !isQuietTime(quietHours)) {
+        noticeQueue.pauseFor(BUBBLE_MS + 500);
+        showBubble("资源同步失败，请在控制面板重试");
+      }
       throw error;
     }
   });
@@ -394,6 +423,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  if (noticeTimer) window.clearInterval(noticeTimer);
   closeContent?.();
   hideActivity();
   if (menuTimer) window.clearTimeout(menuTimer);

@@ -6,6 +6,7 @@ import {
   type ReminderSettings,
 } from "./reminders";
 import type { UpdateMode } from "./updater";
+import { normalizeQuietHours, type QuietHours } from "./quiet-hours";
 
 export interface PetWindowState {
   characterId: CharacterId;
@@ -24,6 +25,8 @@ export interface PetWindowState {
   /** Local care reminders. */
   reminders: ReminderSettings;
   updateMode: UpdateMode;
+  quietHours: QuietHours;
+  onboardingComplete: boolean;
 }
 
 const DEFAULT_STATE: PetWindowState = {
@@ -37,6 +40,8 @@ const DEFAULT_STATE: PetWindowState = {
   ownerName: "",
   reminders: structuredClone(DEFAULT_REMINDERS),
   updateMode: "confirm",
+  quietHours: normalizeQuietHours(),
+  onboardingComplete: false,
 };
 
 const store = new LazyStore("pet-settings.json");
@@ -57,6 +62,8 @@ export async function loadPetState(): Promise<PetWindowState> {
   merged.alwaysOnTop = saved?.alwaysOnTop ?? DEFAULT_STATE.alwaysOnTop;
   merged.reminders = normalizeReminders(saved?.reminders ?? merged.reminders);
   merged.updateMode = saved?.updateMode === "auto" ? "auto" : "confirm";
+  merged.quietHours = normalizeQuietHours(saved?.quietHours);
+  merged.onboardingComplete = saved?.onboardingComplete === true;
   return merged;
 }
 

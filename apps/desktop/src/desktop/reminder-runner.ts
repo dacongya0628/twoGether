@@ -1,14 +1,14 @@
 import { notifySystem } from "./notify";
 import { nextScheduledAt, type ReminderSettings, type ScheduledReminder } from "./reminders";
 
-type FireHandler = (text: string) => void;
+type FireHandler = (text: string, settings: ReminderSettings) => void | Promise<void>;
 
 /** Interval-based reminder scheduler running inside the pet window. */
 export class ReminderRunner {
   private timers: number[] = [];
   private onBubble: FireHandler;
 
-  constructor(onBubble: FireHandler) {
+  constructor(onBubble: FireHandler, private readonly queued = false) {
     this.onBubble = onBubble;
   }
 
@@ -69,7 +69,11 @@ export class ReminderRunner {
   }
 
   private async fire(settings: ReminderSettings, text: string) {
-    if (settings.notifyBubble) this.onBubble(text);
+    if (this.queued) {
+      await this.onBubble(text, settings);
+      return;
+    }
+    if (settings.notifyBubble) this.onBubble(text, settings);
     if (settings.notifySystem) {
       await notifySystem("TwoGether 提醒", text);
     }
