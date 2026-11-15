@@ -1,11 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow, LogicalPosition, LogicalSize } from "@tauri-apps/api/window";
 
-/** Current window handle. */
-export function currentWindow() {
-  return getCurrentWindow();
-}
-
 /** Enable or disable mouse click-through on the pet window. */
 export async function setClickThrough(enabled: boolean): Promise<void> {
   await getCurrentWindow().setIgnoreCursorEvents(enabled);

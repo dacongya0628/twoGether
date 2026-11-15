@@ -1,0 +1,26 @@
+# TwoGether 文档中心
+
+从 **2026-11-15** 开始，项目说明、部署入口、当前交接状态和每日变更统一从这里查阅。本文档随源码提交到 Git，供更换电脑、开发人员或 AI 时接手使用。
+
+## 接手顺序
+
+1. 阅读根目录 [AGENTS.md](../AGENTS.md)，遵守项目修改规则。
+2. 阅读 [当前交接状态](HANDOFF.md)，确认版本、已完成事项和待验证事项。
+3. 阅读 [每日变更](changelog/2026-11-15.md)；后续按 `changelog/` 文件名日期倒序查看最近记录。
+4. 按任务查阅 [项目说明](PROJECT.md)、[部署导航](DEPLOYMENT.md) 和对应源码。
+5. 先执行 `git status --short`、`git log -5 --oneline` 核对实际工作区，再继续修改；聊天记录不作为唯一依据。
+
+## 文档目录
+
+| 文档 | 用途 |
+| --- | --- |
+| [PROJECT.md](PROJECT.md) | 当前项目结构、数据边界、本地启动和验证命令 |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | 服务器更新、桌面打包、数据库管理等操作入口 |
+| [HANDOFF.md](HANDOFF.md) | 最新工作状态、待验收事项、换电脑迁移清单 |
+| [changelog/2026-11-15.md](changelog/2026-11-15.md) | 起始日记录；之后每天按 `YYYY-MM-DD.md` 新建 |
+| [changelog/TEMPLATE.md](changelog/TEMPLATE.md) | 每日记录模板 |
+| [产品规划](PRODUCT_EVOLUTION.md) | 功能建议、素材要求和已实施批次；未完成内容仅作规划 |
+
+## 维护约定
+
+按 [AGENTS.md 第 7 节](../AGENTS.md) 维护每日记录与交接状态；格式使用 [每日模板](changelog/TEMPLATE.md)。项目事实在 PROJECT.md、产品建议在 PRODUCT_EVOLUTION.md、部署操作在 `deploy/`，索引只链接正文，不重复维护操作步骤。当天记录追加任务，不覆盖既有历史。

@@ -15,10 +15,6 @@ export function apiBaseUrl(): string {
   return import.meta.env.VITE_API_BASE_URL ?? DEFAULT_BASE;
 }
 
-function apiBase(): string {
-  return apiBaseUrl();
-}
-
 /** Authenticated JSON request helper. */
 export async function apiRequest<T>(
   path: string,
@@ -36,7 +32,7 @@ export async function apiRequest<T>(
     headers.Authorization = `Bearer ${options.token}`;
   }
 
-  const response = await fetch(`${apiBase()}${path}`, {
+  const response = await fetch(`${apiBaseUrl()}${path}`, {
     method: options.method ?? "GET",
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),

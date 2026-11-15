@@ -1,0 +1,84 @@
+# 当前项目说明
+
+核对日期：2026-11-15。源码基线：`ad6b9c8`。后续修改请同步本文；当前任务状态见 [交接说明](HANDOFF.md)。
+
+## 定位与实际边界
+
+TwoGether 提供桌面人物陪伴、提醒、网页留言和角色资源管理。桌面端自行选择人物，通过 SSE 接收留言与资源发布通知，只同步选中人物的素材；下载介绍页与留言页分开。
+
+仓库存在用户、角色、绑定等服务端接口，当前桌面界面未接入账号登录和关系绑定；完整双人互动、离线补送和已读回执尚未交付。当前公开留言只实时转发给在线桌面端；保存服务端记录不等于实现离线补发。
+
+## 技术与目录
+
+| 路径 | 职责 |
+| --- | --- |
+| `apps/desktop/` | Tauri 2、Rust、Vue 3、TypeScript、Vite；人物窗口与控制面板 |
+| `apps/server/src/` | NestJS API、管理端业务、SSE、反馈和统计 |
+| `apps/server/prisma/` | Prisma 数据模型及版本化迁移 |
+| `apps/say/index.html` | 产品介绍与下载页 |
+| `apps/say/message.html` | 带收件码的公开留言页 |
+| `apps/say/admin/` | 管理端静态网页、脚本与样式 |
+| `packages/shared/` | 共享类型与协议 |
+| `docker/`、`docker-compose*.yml` | 服务端镜像、MySQL 8.4、Redis 7.4、开发网页代理 |
+| `deploy/` | 部署、打包脚本与专项操作文档 |
+| `tests/` | Node 测试；数据库测试使用独立测试库 |
+| `docs/` | 项目入口、交接说明和每日记录 |
+
+桌面版本以 `apps/desktop/package.json`、`apps/desktop/src-tauri/tauri.conf.json` 和 `Cargo.toml` 为准，当前均为 **0.0.2**。根 `package.json` 的 `0.1.0` 和网页包的版本不代表桌面发布版本。依赖使用 `pnpm-lock.yaml`；pnpm 固定为 `9.15.0`，Docker 与 Mac CI 使用 Node.js 22。
+
+## 数据保存
+
+- 服务端业务数据由 MySQL 管理：管理员、站点资料、角色与动作草稿/发布数据、安装包记录、当前更新、留言事件、反馈及统计。
+- 角色图片、动画 ZIP、二维码及安装包仍为文件，元数据在数据库；备份必须包含数据库与文件。
+- 原 `state.json`、`account.json`、`latest.json` 用于旧数据首次迁移或兼容导出，不再是运行时业务数据源。迁移标记完成后不重复导入。
+- 桌面设置、角色缓存、勿扰展示队列和本地留言保存在用户设备，不会因服务器业务入库而自动跨电脑同步。
+
+完整表说明、旧数据导入与 Navicat 连接见 [数据库管理](../deploy/DATABASE.md)。
+
+## 本地启动
+
+以下为 Windows PowerShell，从项目根目录执行。前置：Node.js 22、pnpm 9.15.0、Docker Desktop；运行桌面还需要 Rust、Visual Studio C++ Build Tools 和 WebView2。
+
+```powershell
+pnpm install --frozen-lockfile
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+node deploy/prepare-content.cjs
+```
+
+自行配置 `.env` 中的管理员和密钥项，再启动 Docker Desktop 并执行：
+
+```powershell
+pnpm docker:up
+pnpm --filter @twogether/shared build
+pnpm dev:desktop
+```
+
+`prepare-content.cjs` 为新检出目录准备镜像需要的角色种子和管理端依赖。开发网页在 `http://127.0.0.1:5926/`，管理端在 `/admin/`，留言页在 `/message.html?code=收件码`；API 为 `http://127.0.0.1:5926/api/v1`。收件码从桌面分享入口获取，不提交真实私人分享链接。
+
+`pnpm docker:ps` 查看服务，`pnpm docker:logs` 查看后端日志，`pnpm docker:down` 停止并保留数据卷。开发 Compose 映射宿主机 MySQL 3306、Redis 6379；生产部署使用独立的端口与代理配置，见部署导航。
+
+## 构建与验证入口
+
+```powershell
+pnpm --filter @twogether/shared build
+pnpm --filter @twogether/server prisma:generate
+pnpm --filter @twogether/server build
+pnpm --filter @twogether/desktop build
+```
+
+回归测试：配置专用测试 MySQL 的 `TEST_DATABASE_URL` 后运行 `node --test tests/*.test.cjs`。测试账号需要建库权限；测试会创建、删除随机 `twogether_test_*` 库。未配置连接时数据库测试会跳过，不能据此声称完整回归通过；操作见 [数据库测试说明](../deploy/DATABASE.md#本地验证)。
+
+上述是代码对应的操作入口，不代表每次文档修改都已重新执行。具体运行结果记录在当天变更中。前端构建通过也不代表 Rust 编译、签名安装、升级及系统权限实机验收通过。
+
+## 角色资源与桌面行为
+
+- 初始化素材只保留男生、女生的 `idle` 待机，位于 `apps/desktop/src/assets/characters/`；已停用的男生挥手、比心及女生挥手原始帧已清理。旧版本指纹迁移逻辑仍保留，确保线上旧数据可以升级。
+- 动作通过管理端上传 PNG 序列帧 ZIP：最多 512 帧，ZIP 最大 256 MiB、有效帧累计最大 512 MiB，单帧最大 20 MiB、宽高各不超过 2048px，同动作尺寸一致，按文件名数字顺序播放。
+- 角色 / 动作标识使用小写字母、数字、下划线、短横线，首位为字母；每个启用角色必须有启用且循环的默认动作。上传保存后点击“发布资源”，未变化的内容不新增修订。动作素材与预览文件在 `apps/say/downloads/content/`，桌面缓存到 IndexedDB。
+- 首次使用打开控制面板，由用户选角，不自动选第一个；卡片展示默认动作首帧。发布后通过 SSE 通知桌面同步所选人物，重连补查，失败保留上次完整缓存。
+- 默认播放 24 FPS，保存的用户设置优先。Canvas 按全部动作的可见边界统一比例和脚底基线，标准显示高度 274px、最大宽度 280px；替换分辨率后需重新上传发布，无需手填尺寸。
+- 提醒支持间隔、指定时间、每周重复；不选日期时暂停该提醒。时间按本机时区，应用退出时不执行计时；勿扰暂存队列与当天留言列表分别保存。
+- 悬停显示当天陪伴与键盘计数，跨日清零、重启接续；陪伴不含睡眠、锁屏和退出时间。键盘计数默认关闭，只记次数、不记录内容；macOS 输入监控授权后需重启。
+- 开发者资料由管理端维护，介绍下载页、留言页及桌面“关于与联系”展示；安装说明保存后生效，无需重新打包。
+
+软件打包和更新发布统一见 [桌面发布](../deploy/DESKTOP_RELEASE.md)；后续玩法与素材预算见 [产品规划](PRODUCT_EVOLUTION.md)。

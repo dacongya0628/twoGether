@@ -1,90 +1,59 @@
-# 桌面端一键打包
+# 桌面端打包与发布
 
-本文件只讲桌面安装包。更新服务器、网页或管理端请看 [服务器更新流程](SERVER_UPDATE.md)。
+本文统一说明 Windows、本机 Mac 和 GitHub Actions 构建。服务器单独按 [日常更新](SERVER_UPDATE.md) 部署。
 
-当前已重置为 `0.0.1`，并更换为空密码的新签名密钥。第一次发布执行 `pnpm release:desktop --current-version`，保留 `0.0.1`；后续双击工具自动递增。清空旧服务器后首次部署，按 [全新部署流程](FRESH_DEPLOY.md) 操作。
+## 版本与签名
 
-## Windows：双击运行
+版本以 `apps/desktop/package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 为准；2026-11-15 核对均为 `0.0.2`。
 
-在项目根目录双击 `build-desktop.cmd`，等待窗口显示“打包完成”。窗口最后会显示新版本号和输出文件夹，完成后按任意键关闭。
+原更新签名私钥放在 `apps/desktop/.tauri-updater.key`，或通过 `TAURI_SIGNING_PRIVATE_KEY` 安全配置。私钥不提交 Git、不上传服务器、不放进部署 ZIP。换电脑和构建另一平台都沿用原密钥；不要为重试重新生成。
 
-也可以在项目根目录打开终端执行同一个工具：
+有密码时先设置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`，无密码无需设置。该值是签名私钥密码，不是管理端密码。
+
+## 本机打包
+
+Windows 需要 Node.js 22、pnpm 9.15.0、Rust、Visual Studio C++ Build Tools 与 WebView2。在项目根目录双击 `build-desktop.cmd`，或执行：
 
 ```powershell
 pnpm release:desktop
 ```
 
-工具自动完成：安装锁定的项目依赖、把本地版本末位加一（例如 `0.1.4 → 0.1.5`）、同步三处版本配置、构建共享包、编译并签名 Windows 安装包、将需要上传的两个文件复制到项目外的发布目录。不需要手动修改版本文件，也不需要自己去 Rust 编译目录找文件。
-
-以 `0.1.5` 为例，输出位置是项目同级的：
-
-```text
-twoGether-releases/
-  desktop/
-    0.1.5/
-      windows-x64/
-        TwoGether_0.1.5_x64-setup.exe
-        TwoGether_0.1.5_x64-setup.exe.sig
-```
-
-每次运行默认生成下一个补丁版本；版本以本地项目配置为准，不会查询线上版本。请从最新项目代码运行，避免在旧副本中打包。
-
-## 发布到管理端
-
-1. 先在自己的电脑安装检查本次 `.exe`。
-2. 打开 `https://twogether.dacongya.cn/admin/`，进入“安装包与更新”。
-3. 新增 Windows x64 更新，填写工具显示的新版本号，上传输出目录里的 `.exe` 和 `.exe.sig`。
-4. 填写更新标题、更新备注，保存后点击“发布更新”。上传保存不等于发布。
-
-之后网页下载和桌面更新接口使用新版本。只有桌面代码修改时，不需要生成服务器 ZIP，不需要登录宝塔执行服务器更新命令。
-
-## 首次使用与失败重试
-
-Windows 电脑需安装 Node.js、pnpm、Rust、Visual Studio C++ Build Tools 和 WebView2。工具需要网络下载依赖和编译资源。
-
-原来的更新签名私钥必须保存在 `apps/desktop/.tauri-updater.key`，工具自动读取，私钥不会复制到输出目录。也支持已设置的 `TAURI_SIGNING_PRIVATE_KEY` 环境变量。
-
-如果原私钥设置了密码，在终端执行下面两行；填写原密码，不是管理端登录密码。无密码则直接双击或使用上面的命令。
-
-```powershell
-$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = '原私钥密码'
-pnpm release:desktop
-```
-
-构建失败时窗口会保留错误信息，修复错误后可以沿用当前版本重试，避免再次递增：
+工具安装锁定依赖、递增补丁版本、同步三处版本文件并编译签名。当前 `0.0.2` 默认递增至 `0.0.3`；只保留当前版本或失败后重试：
 
 ```powershell
 pnpm release:desktop --current-version
 ```
 
-失败前已写入的版本不会自动回退。只有显示构建成功且输出目录中两个文件都齐全，才能上传该次产物。工具不自动安装、不自动上传、不自动发布，也不修改服务器更新清单。
+失败前已写入的版本不会自动回退。只使用工具报告成功、文件齐全且内容非空的产物。
 
-## macOS 通用版
+输出在项目同级 `twoGether-releases/desktop/版本/`：
 
-没有 Mac 电脑时，使用 [Mac 云端打包流程](MACOS_CLOUD_BUILD.md)：在 Windows 上同步代码、点击 GitHub Actions 构建，再下载产物上传管理端。以下本地构建步骤仅适用于已有 Mac 的情况。
+| 平台目录 | 需要发布的文件 |
+| --- | --- |
+| `windows-x64/` | `TwoGether_版本_x64-setup.exe` 与对应 `.exe.sig` |
+| `macos-universal/` | 对应版本 `.dmg`、`TwoGether.app.tar.gz`、`TwoGether.app.tar.gz.sig` |
 
-Mac 包必须在安装了 Xcode 命令行工具、Rust、Node.js 和 pnpm 的 Mac 上构建，Windows 双击入口只生成 Windows 包。
+Mac 本机构建需要 Xcode 命令行工具、Rust、Node.js 与 pnpm；同步源码及原私钥后，执行同一命令。工具自动安装 Intel 和 Apple Silicon Rust 目标。Windows 已确定版本时，Mac 使用 `--current-version`，避免同一发布多加一次版本号。
 
-将 Windows 打包后同步了版本号的源码更新到 Mac，并把原签名私钥放到 Mac 项目的 `apps/desktop/.tauri-updater.key`。在项目根目录执行：
+## GitHub Actions 构建 Mac
 
-```bash
-pnpm release:desktop --current-version
-```
+没有 Mac 时，使用 `.github/workflows/build-macos.yml`。Gitee 与 GitHub 是独立远程，需把对应版本的已提交代码推送到 GitHub；推送一个远程不会自动同步另一个。先用 `git remote` 核对远程名称，不在文档中保存含凭据的地址。
 
-`--current-version` 沿用 Windows 已确定的版本，避免 Mac 多加一次版本号。工具会自动安装 Intel 和苹果芯片的 Rust 目标，构建通用版，并复制以下三个文件到项目同级的 `twoGether-releases/desktop/版本/macos-universal/`：
+1. 在 GitHub 仓库 `Settings → Secrets and variables → Actions` 配置 `TAURI_SIGNING_PRIVATE_KEY`，值为与 Windows 相同的原签名私钥完整内容。有密码再配置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。
+2. 在 `Actions` 选择 `Build macOS Installer`，点击 `Run workflow`，选择已推送对应版本的分支。
+3. 成功后下载 `TwoGether-macos-universal` Artifact 并解压，得到上表三个 Mac 文件。不要把外层 ZIP 当安装包上传。
 
-- 对应版本的 `.dmg`：公开下载安装。
-- `TwoGether.app.tar.gz`：自动更新包。
-- `TwoGether.app.tar.gz.sig`：自动更新包的签名。
+工作流沿用源码版本，不自动递增、不自动发布网站。产物保留期为工作流中配置的 14 天；构建前检查自己的 Actions 用量。
 
-若原私钥有密码，运行前在 Mac 终端设置 `export TAURI_SIGNING_PRIVATE_KEY_PASSWORD='原私钥密码'`。
+当前工作流使用 ad-hoc 应用签名，未配置 Apple Developer ID 与公证；项目更新签名只用于校验更新包。Mac 首次运行、键盘输入监控权限、角色显示和升级需要实机验证。
 
-先在 Mac 安装检查，再到管理端选择“macOS 通用版”，填写相同版本号，上传这三个文件并保存、发布。同版本的 Windows 和 Mac 下载会合并；发布新的版本号会创建新清单，需要分别发布该版本的两个平台。
+## 管理端发布
 
-如果只在 Mac 开始一个新版本，首次执行 `pnpm release:desktop` 自动加一；之后同版本的 Windows 构建使用 `--current-version`。
+1. 在对应系统安装检查产物。
+2. 打开 `https://twogether.dacongya.cn/admin/` 的“安装包与更新”。
+3. 选择 Windows x64 或 macOS 通用版，填写工具输出的版本，上传对应文件，填写更新标题与备注。
+4. 保存后点击“发布更新”；只有上传保存不会切换公开版本。
 
-## 两边代码都改了
+服务器校验签名。每个文件最大 512 MiB，Nginx 请求上限为 1040 MiB。同版本分平台发布会合并；切换版本需分别发布各平台。需要替换同版本安装包时使用管理端替换入口，上传同次构建的包与签名。
 
-先用工具生成桌面安装包并自行检查，然后按 [服务器更新流程](SERVER_UPDATE.md) 生成 ZIP、更新服务器，最后到线上管理端上传并发布桌面安装包。
-
-一键工具不会运行功能测试；实际安装、旧版本更新以及 macOS 环境由你验证。
+控制面板支持“确认后安装”或“自动安装”，启动时检查一次，也可手动检查。真实旧版升级、安装后重启及系统权限由对应系统实机验收；一键工具不执行功能测试。服务器和桌面同时变化时，先更新服务器，再发布桌面包。

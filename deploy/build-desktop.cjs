@@ -60,7 +60,6 @@ function main() {
   fs.writeFileSync(configPath, versionJson(configSource, version));
   fs.writeFileSync(packagePath, versionJson(packageSource, version));
   fs.writeFileSync(cargoPath, cargoSections.join(""));
-  run("pnpm", ["--filter", "@twogether/shared", "build"], env);
 
   const buildArgs = ["--filter", "@twogether/desktop", "tauri", "build"];
   if (mac) buildArgs.push("--target", "universal-apple-darwin", "--bundles", "app,dmg");

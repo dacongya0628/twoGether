@@ -70,12 +70,6 @@ export async function countTodayMails(): Promise<number> {
   return list.length;
 }
 
-/** Newest mail today (any). */
-export async function getLatestMail(): Promise<InboxMail | null> {
-  const list = await loadMails();
-  return list[0] ?? null;
-}
-
 /** Mark every today's mail as read. */
 export async function markAllRead(): Promise<void> {
   const list = await loadMails();

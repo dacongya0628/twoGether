@@ -1,11 +1,4 @@
 export type BindingStatus = "active" | "ended";
-export type InvitationStatus =
-  | "pending"
-  | "accepted"
-  | "rejected"
-  | "expired"
-  | "cancelled";
-
 export interface PublicBinding {
   id: string;
   userAId: string;

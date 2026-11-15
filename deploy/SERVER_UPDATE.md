@@ -1,6 +1,6 @@
 # 宝塔服务器日常更新
 
-本文用于保留数据的日常更新。已清空网站目录、需要删除旧数据库并从 `0.0.1` 重新开始时，请使用 [全新部署流程](FRESH_DEPLOY.md)，不要混用两种流程。
+本文用于保留数据的日常更新。新站点首次安装使用 [宝塔首次部署](BAOTA_DEPLOY.md)。
 
 服务器目录固定为 `/www/wwwroot/twogether.dacongya.cn`，网站运行目录保持 `/apps/say`。
 
@@ -9,7 +9,7 @@
 | 修改内容 | 要做的事 |
 | --- | --- |
 | 接口、网页留言、管理端 | 生成服务器 ZIP，上传宝塔，执行服务器更新命令 |
-| 桌宠、桌面控制面板、提醒等桌面程序 | 运行一键工具，自动提高版本号并生成签名安装包，通过管理端发布 |
+| 桌面人物、控制面板、提醒等桌面程序 | 运行一键工具，自动提高版本号并生成签名安装包，通过管理端发布 |
 | 服务器和桌面程序都改了 | 两种流程都执行；先更新服务器，再发布桌面安装包 |
 | 管理端增加角色、动作或修改安装说明 | 在管理端保存、发布，无需编译安装包或部署源码 |
 
@@ -92,7 +92,7 @@ curl -fsS https://twogether.dacongya.cn/api/v1/content/catalog
 docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
 ```
 
-浏览器打开留言页 `https://twogether.dacongya.cn/` 和管理端 `https://twogether.dacongya.cn/admin/`，按 Ctrl+F5 刷新。正式环境接口使用 `https://twogether.dacongya.cn/api/v1`。
+浏览器打开介绍下载页 `https://twogether.dacongya.cn/`、带收件码的留言页 `/message.html?code=收件码` 和管理端 `/admin/`，按 Ctrl+F5 刷新。正式环境接口使用 `https://twogether.dacongya.cn/api/v1`。验收管理员登录、旧角色和下载保留、资源发布推送、网页留言与反馈入库。
 
 若更新失败，在项目根目录查看日志：
 
@@ -101,3 +101,29 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml logs --tail=100 
 ```
 
 本地不能验证服务器的 Nginx、网络、Docker 镜像下载和实际数据库状态；这些以服务器执行结果为准。
+
+## 备份与恢复
+
+上传覆盖前的 `before-*` 目录保存项目源码、下载文件、原 `.env` 和可用时的旧管理文件；`update.sh` 另将迁移前 MySQL、`.env` 及旧管理目录备份至最后输出的目录。数据库业务数据、`apps/say/downloads/` 和环境配置需要一起保留，不能仅备份 Git。Navicat 与表结构说明见 [数据库管理](DATABASE.md)。
+
+回滚前先核对备份时间、数据文件及目标数据库结构；备份之后的写入不会包含在旧备份内。先停止服务端，按实际备份路径恢复代码与需要的文件：
+
+```bash
+cd /www/wwwroot/twogether.dacongya.cn
+docker compose -f docker-compose.yml -f docker-compose.prod.yml stop server
+tar -xzf /www/backup/twogether/before-实际时间/project.tar.gz -C /www/wwwroot/twogether.dacongya.cn
+```
+
+若需要一并恢复数据库，使用与该代码兼容的备份；此操作恢复备份中的数据，不会保留之后的业务写入：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot "$MYSQL_DATABASE"' < /www/backup/twogether/实际备份目录/database.sql
+```
+
+确认环境配置和下载文件也已恢复，再启动并检查健康、页面及业务数据：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --no-deps --wait --wait-timeout 180 server
+```
+
+不能只回退代码就假定迁移已回退；涉及表结构变化时按对应版本的数据兼容性核对。生产恢复需由维护者在确认备份后执行。

@@ -10,7 +10,6 @@ export const EVENT_CLICK_THROUGH = "twogether://pet/click-through";
 export const EVENT_ALWAYS_ON_TOP = "twogether://pet/always-on-top";
 export const EVENT_REMINDERS = "twogether://pet/reminders";
 export const EVENT_INBOX_MAIL = "twogether://pet/inbox-mail";
-export const EVENT_OPEN_PANEL = "twogether://panel/open";
 export const EVENT_OWNER_NAME = "twogether://character/owner-name";
 
 /** Broadcast a character action to all windows. */
