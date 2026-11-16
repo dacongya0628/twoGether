@@ -14,6 +14,7 @@
 - 今日：打包角色目录为 `deploy/pack-characters/nan|nv/<角色名>/<动作名>/`；`nan` 男生、`nv` 女生，其后路径即名称；允许空目录打空种子，角色可在管理端创建；`prepare-content.cjs` 同步镜像到 `apps/desktop/src/assets/characters/`（生成物）。桌面运行时仍从服务器同步已发布资源。
 - 今日：桌面「打开留言页」改为 opener 调系统浏览器；本地测试桌面版本 `0.0.1`。
 - 今日：人物窗留言/提醒气泡样式贴合面板粉系（浅粉底、圆角、圆点尾、短出现动画）；并修复命中区域导致的气泡裁切。
+- 今日：全部数据表与字段增加 MySQL 中文 COMMENT（迁移 `20261116000000_add_table_column_comments`）；部署后 Navicat 可见。
 
 ## 验证与发布状态
 

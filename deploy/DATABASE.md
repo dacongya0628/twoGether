@@ -48,6 +48,8 @@
 
 ## 数据表
 
+表与字段的中文备注已写入 MySQL（迁移 `20261116000000_add_table_column_comments`），Navicat 中可直接查看。摘要如下：
+
 | 表 | 用途 |
 | --- | --- |
 | `AdminAccount` | 管理员账号，固定 `id=1`；密码采用带盐哈希，不能直接填写明文 |
@@ -60,7 +62,7 @@
 | `InboxEvent` | 网页留言与动作请求，以及服务端发送结果 |
 | `Feedback` | 反馈正文、来源及邮件发送状态 |
 | `DownloadCounter` / `Installation` | 下载和安装统计 |
-| 其他原有表 | 用户、绑定关系等原有业务 |
+| `User` 等原有表 | 用户、绑定、消息等原双人互动相关 |
 
 `InboxEvent.status=dispatched` 表示服务端已写入在线连接，不等同于客户端确认展示；`offline` 表示发送时没有可用接收端。`Feedback.mailStatus=failed` 时反馈正文仍然保留。
 

@@ -1,0 +1,170 @@
+-- Add Chinese comments for every business table and column (Navicat / MySQL metadata).
+
+ALTER TABLE `User` COMMENT = '用户账号（原双人互动相关，桌面端尚未完整接入）';
+ALTER TABLE `User` MODIFY COLUMN `id` VARCHAR(191) NOT NULL COMMENT '用户ID';
+ALTER TABLE `User` MODIFY COLUMN `username` VARCHAR(191) NOT NULL COMMENT '登录用户名';
+ALTER TABLE `User` MODIFY COLUMN `passwordHash` VARCHAR(191) NOT NULL COMMENT '密码哈希';
+ALTER TABLE `User` MODIFY COLUMN `nickname` VARCHAR(191) NOT NULL COMMENT '昵称';
+ALTER TABLE `User` MODIFY COLUMN `avatar` VARCHAR(191) NULL COMMENT '头像地址';
+ALTER TABLE `User` MODIFY COLUMN `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间';
+ALTER TABLE `User` MODIFY COLUMN `updatedAt` DATETIME(3) NOT NULL COMMENT '更新时间';
+
+ALTER TABLE `Character` COMMENT = '用户人物外观与桌面位置（账号侧角色，非管理端内容角色）';
+ALTER TABLE `Character` MODIFY COLUMN `id` VARCHAR(191) NOT NULL COMMENT '人物记录ID';
+ALTER TABLE `Character` MODIFY COLUMN `userId` VARCHAR(191) NOT NULL COMMENT '所属用户ID';
+ALTER TABLE `Character` MODIFY COLUMN `gender` VARCHAR(191) NOT NULL COMMENT '性别';
+ALTER TABLE `Character` MODIFY COLUMN `appearanceJson` JSON NOT NULL COMMENT '外观配置JSON';
+ALTER TABLE `Character` MODIFY COLUMN `positionX` DOUBLE NOT NULL DEFAULT 0.5 COMMENT '水平位置比例';
+ALTER TABLE `Character` MODIFY COLUMN `positionY` DOUBLE NOT NULL DEFAULT 0.8 COMMENT '垂直位置比例';
+ALTER TABLE `Character` MODIFY COLUMN `scale` DOUBLE NOT NULL DEFAULT 1 COMMENT '显示缩放';
+ALTER TABLE `Character` MODIFY COLUMN `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间';
+ALTER TABLE `Character` MODIFY COLUMN `updatedAt` DATETIME(3) NOT NULL COMMENT '更新时间';
+
+ALTER TABLE `CoupleBinding` COMMENT = '双人绑定关系';
+ALTER TABLE `CoupleBinding` MODIFY COLUMN `id` VARCHAR(191) NOT NULL COMMENT '绑定ID';
+ALTER TABLE `CoupleBinding` MODIFY COLUMN `userAId` VARCHAR(191) NOT NULL COMMENT '用户A的ID';
+ALTER TABLE `CoupleBinding` MODIFY COLUMN `userBId` VARCHAR(191) NOT NULL COMMENT '用户B的ID';
+ALTER TABLE `CoupleBinding` MODIFY COLUMN `status` ENUM('active', 'ended') NOT NULL DEFAULT 'active' COMMENT '状态：active进行中 ended已结束';
+ALTER TABLE `CoupleBinding` MODIFY COLUMN `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间';
+ALTER TABLE `CoupleBinding` MODIFY COLUMN `updatedAt` DATETIME(3) NOT NULL COMMENT '更新时间';
+ALTER TABLE `CoupleBinding` MODIFY COLUMN `endedAt` DATETIME(3) NULL COMMENT '结束时间';
+
+ALTER TABLE `CoupleInvitation` COMMENT = '双人绑定邀请码';
+ALTER TABLE `CoupleInvitation` MODIFY COLUMN `id` VARCHAR(191) NOT NULL COMMENT '邀请记录ID';
+ALTER TABLE `CoupleInvitation` MODIFY COLUMN `inviterUserId` VARCHAR(191) NOT NULL COMMENT '发起邀请的用户ID';
+ALTER TABLE `CoupleInvitation` MODIFY COLUMN `codeHash` VARCHAR(191) NOT NULL COMMENT '邀请码哈希';
+ALTER TABLE `CoupleInvitation` MODIFY COLUMN `status` ENUM('pending', 'accepted', 'rejected', 'expired', 'cancelled') NOT NULL DEFAULT 'pending' COMMENT '邀请状态';
+ALTER TABLE `CoupleInvitation` MODIFY COLUMN `expiresAt` DATETIME(3) NOT NULL COMMENT '过期时间';
+ALTER TABLE `CoupleInvitation` MODIFY COLUMN `usedAt` DATETIME(3) NULL COMMENT '使用时间';
+ALTER TABLE `CoupleInvitation` MODIFY COLUMN `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间';
+
+ALTER TABLE `Message` COMMENT = '双人消息';
+ALTER TABLE `Message` MODIFY COLUMN `id` VARCHAR(191) NOT NULL COMMENT '消息ID';
+ALTER TABLE `Message` MODIFY COLUMN `senderUserId` VARCHAR(191) NOT NULL COMMENT '发送者用户ID';
+ALTER TABLE `Message` MODIFY COLUMN `receiverUserId` VARCHAR(191) NOT NULL COMMENT '接收者用户ID';
+ALTER TABLE `Message` MODIFY COLUMN `bindingId` VARCHAR(191) NOT NULL COMMENT '所属绑定ID';
+ALTER TABLE `Message` MODIFY COLUMN `type` ENUM('text', 'image') NOT NULL COMMENT '消息类型：text文本 image图片';
+ALTER TABLE `Message` MODIFY COLUMN `content` VARCHAR(500) NULL COMMENT '文本内容';
+ALTER TABLE `Message` MODIFY COLUMN `mediaObjectKey` VARCHAR(191) NULL COMMENT '媒体对象键';
+ALTER TABLE `Message` MODIFY COLUMN `mediaUrl` VARCHAR(191) NULL COMMENT '媒体URL';
+ALTER TABLE `Message` MODIFY COLUMN `mediaMetadata` JSON NULL COMMENT '媒体元数据JSON';
+ALTER TABLE `Message` MODIFY COLUMN `status` ENUM('pending', 'delivered', 'read', 'failed') NOT NULL DEFAULT 'pending' COMMENT '投递状态';
+ALTER TABLE `Message` MODIFY COLUMN `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间';
+ALTER TABLE `Message` MODIFY COLUMN `deliveredAt` DATETIME(3) NULL COMMENT '送达时间';
+ALTER TABLE `Message` MODIFY COLUMN `readAt` DATETIME(3) NULL COMMENT '已读时间';
+
+ALTER TABLE `InteractionInvitation` COMMENT = '双人互动动作邀请';
+ALTER TABLE `InteractionInvitation` MODIFY COLUMN `id` VARCHAR(191) NOT NULL COMMENT '互动邀请ID';
+ALTER TABLE `InteractionInvitation` MODIFY COLUMN `bindingId` VARCHAR(191) NOT NULL COMMENT '所属绑定ID';
+ALTER TABLE `InteractionInvitation` MODIFY COLUMN `senderUserId` VARCHAR(191) NOT NULL COMMENT '发起方用户ID';
+ALTER TABLE `InteractionInvitation` MODIFY COLUMN `receiverUserId` VARCHAR(191) NOT NULL COMMENT '接收方用户ID';
+ALTER TABLE `InteractionInvitation` MODIFY COLUMN `actionId` VARCHAR(191) NOT NULL COMMENT '请求的动作ID';
+ALTER TABLE `InteractionInvitation` MODIFY COLUMN `params` JSON NULL COMMENT '动作参数JSON';
+ALTER TABLE `InteractionInvitation` MODIFY COLUMN `status` ENUM('pending', 'accepted', 'rejected', 'expired') NOT NULL DEFAULT 'pending' COMMENT '处理状态';
+ALTER TABLE `InteractionInvitation` MODIFY COLUMN `expiresAt` DATETIME(3) NOT NULL COMMENT '过期时间';
+ALTER TABLE `InteractionInvitation` MODIFY COLUMN `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间';
+ALTER TABLE `InteractionInvitation` MODIFY COLUMN `handledAt` DATETIME(3) NULL COMMENT '处理时间';
+
+ALTER TABLE `CharacterEvent` COMMENT = '绑定内人物事件序列';
+ALTER TABLE `CharacterEvent` MODIFY COLUMN `id` VARCHAR(191) NOT NULL COMMENT '事件ID';
+ALTER TABLE `CharacterEvent` MODIFY COLUMN `bindingId` VARCHAR(191) NOT NULL COMMENT '所属绑定ID';
+ALTER TABLE `CharacterEvent` MODIFY COLUMN `actorUserId` VARCHAR(191) NOT NULL COMMENT '触发用户ID';
+ALTER TABLE `CharacterEvent` MODIFY COLUMN `characterId` VARCHAR(191) NOT NULL COMMENT '关联人物ID';
+ALTER TABLE `CharacterEvent` MODIFY COLUMN `eventType` VARCHAR(191) NOT NULL COMMENT '事件类型';
+ALTER TABLE `CharacterEvent` MODIFY COLUMN `payload` JSON NOT NULL COMMENT '事件载荷JSON';
+ALTER TABLE `CharacterEvent` MODIFY COLUMN `sequence` INTEGER NOT NULL COMMENT '绑定内序号';
+ALTER TABLE `CharacterEvent` MODIFY COLUMN `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间';
+
+ALTER TABLE `DownloadCounter` COMMENT = '下载次数计数器';
+ALTER TABLE `DownloadCounter` MODIFY COLUMN `id` INTEGER NOT NULL COMMENT '计数器ID（固定行）';
+ALTER TABLE `DownloadCounter` MODIFY COLUMN `count` INTEGER NOT NULL DEFAULT 0 COMMENT '累计下载次数';
+
+ALTER TABLE `Installation` COMMENT = '桌面安装设备统计';
+ALTER TABLE `Installation` MODIFY COLUMN `deviceId` VARCHAR(36) NOT NULL COMMENT '安装设备ID';
+ALTER TABLE `Installation` MODIFY COLUMN `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '首次上报时间';
+
+ALTER TABLE `AdminAccount` COMMENT = '管理端账号，固定 id=1；密码为带盐哈希，勿填明文';
+ALTER TABLE `AdminAccount` MODIFY COLUMN `id` INTEGER NOT NULL COMMENT '账号ID（固定为1）';
+ALTER TABLE `AdminAccount` MODIFY COLUMN `username` VARCHAR(80) NOT NULL COMMENT '管理员用户名';
+ALTER TABLE `AdminAccount` MODIFY COLUMN `passwordHash` VARCHAR(64) NOT NULL COMMENT '密码哈希';
+ALTER TABLE `AdminAccount` MODIFY COLUMN `salt` VARCHAR(128) NOT NULL COMMENT '密码盐';
+ALTER TABLE `AdminAccount` MODIFY COLUMN `updatedAt` DATETIME(3) NOT NULL COMMENT '更新时间';
+
+ALTER TABLE `SiteSettings` COMMENT = '站点设置，固定 id=1；含安装说明、开发者资料与内容初始化标记';
+ALTER TABLE `SiteSettings` MODIFY COLUMN `id` INTEGER NOT NULL COMMENT '设置行ID（固定为1）';
+ALTER TABLE `SiteSettings` MODIFY COLUMN `initialized` BOOLEAN NOT NULL DEFAULT false COMMENT '是否已完成首次数据导入；勿随意改回false';
+ALTER TABLE `SiteSettings` MODIFY COLUMN `contentRevision` VARCHAR(191) NOT NULL DEFAULT 'builtin' COMMENT '当前内容修订号';
+ALTER TABLE `SiteSettings` MODIFY COLUMN `instructions` TEXT NOT NULL COMMENT '安装说明文案';
+ALTER TABLE `SiteSettings` MODIFY COLUMN `developerName` VARCHAR(80) NOT NULL COMMENT '开发者显示名';
+ALTER TABLE `SiteSettings` MODIFY COLUMN `developerEmail` VARCHAR(254) NOT NULL COMMENT '开发者邮箱';
+ALTER TABLE `SiteSettings` MODIFY COLUMN `wechatQr` TEXT NOT NULL COMMENT '微信二维码内容或地址';
+ALTER TABLE `SiteSettings` MODIFY COLUMN `qqQr` TEXT NOT NULL COMMENT 'QQ二维码内容或地址';
+
+ALTER TABLE `ContentCharacter` COMMENT = '管理端角色；stage=draft草稿，stage=published已发布';
+ALTER TABLE `ContentCharacter` MODIFY COLUMN `stage` VARCHAR(16) NOT NULL COMMENT '阶段：draft草稿 published已发布';
+ALTER TABLE `ContentCharacter` MODIFY COLUMN `id` VARCHAR(40) NOT NULL COMMENT '角色标识';
+ALTER TABLE `ContentCharacter` MODIFY COLUMN `name` VARCHAR(40) NOT NULL COMMENT '角色显示名';
+ALTER TABLE `ContentCharacter` MODIFY COLUMN `gender` VARCHAR(16) NOT NULL COMMENT '性别：male男生 female女生';
+ALTER TABLE `ContentCharacter` MODIFY COLUMN `enabled` BOOLEAN NOT NULL COMMENT '是否启用';
+ALTER TABLE `ContentCharacter` MODIFY COLUMN `defaultActionId` VARCHAR(40) NULL COMMENT '默认动作ID（通常为循环待机）';
+ALTER TABLE `ContentCharacter` MODIFY COLUMN `sortOrder` INTEGER NOT NULL COMMENT '排序';
+
+ALTER TABLE `ContentAction` COMMENT = '管理端角色动作及资源校验信息';
+ALTER TABLE `ContentAction` MODIFY COLUMN `stage` VARCHAR(16) NOT NULL COMMENT '阶段：draft草稿 published已发布';
+ALTER TABLE `ContentAction` MODIFY COLUMN `characterId` VARCHAR(40) NOT NULL COMMENT '所属角色ID';
+ALTER TABLE `ContentAction` MODIFY COLUMN `id` VARCHAR(40) NOT NULL COMMENT '动作标识';
+ALTER TABLE `ContentAction` MODIFY COLUMN `name` VARCHAR(40) NOT NULL COMMENT '动作显示名';
+ALTER TABLE `ContentAction` MODIFY COLUMN `fps` INTEGER NOT NULL COMMENT '播放帧率';
+ALTER TABLE `ContentAction` MODIFY COLUMN `loop` BOOLEAN NOT NULL COMMENT '是否循环播放';
+ALTER TABLE `ContentAction` MODIFY COLUMN `enabled` BOOLEAN NOT NULL COMMENT '是否启用';
+ALTER TABLE `ContentAction` MODIFY COLUMN `sha256` VARCHAR(64) NOT NULL COMMENT '动作ZIP的SHA256';
+ALTER TABLE `ContentAction` MODIFY COLUMN `url` TEXT NOT NULL COMMENT '动作资源URL';
+ALTER TABLE `ContentAction` MODIFY COLUMN `preview` TEXT NOT NULL COMMENT '预览图URL';
+ALTER TABLE `ContentAction` MODIFY COLUMN `frameCount` INTEGER NOT NULL COMMENT '帧数量';
+ALTER TABLE `ContentAction` MODIFY COLUMN `sortOrder` INTEGER NOT NULL COMMENT '排序';
+
+ALTER TABLE `DesktopRelease` COMMENT = '桌面安装包及发布历史';
+ALTER TABLE `DesktopRelease` MODIFY COLUMN `id` VARCHAR(64) NOT NULL COMMENT '发布记录ID';
+ALTER TABLE `DesktopRelease` MODIFY COLUMN `version` VARCHAR(30) NOT NULL COMMENT '版本号';
+ALTER TABLE `DesktopRelease` MODIFY COLUMN `platform` VARCHAR(40) NOT NULL COMMENT '平台标识';
+ALTER TABLE `DesktopRelease` MODIFY COLUMN `title` VARCHAR(120) NOT NULL COMMENT '更新标题';
+ALTER TABLE `DesktopRelease` MODIFY COLUMN `notes` TEXT NOT NULL COMMENT '更新说明';
+ALTER TABLE `DesktopRelease` MODIFY COLUMN `url` TEXT NOT NULL COMMENT '更新包或安装包URL';
+ALTER TABLE `DesktopRelease` MODIFY COLUMN `signature` TEXT NOT NULL COMMENT '更新签名';
+ALTER TABLE `DesktopRelease` MODIFY COLUMN `installerUrl` TEXT NULL COMMENT '安装包URL（如有）';
+ALTER TABLE `DesktopRelease` MODIFY COLUMN `createdAt` DATETIME(3) NOT NULL COMMENT '创建时间';
+ALTER TABLE `DesktopRelease` MODIFY COLUMN `publishedAt` DATETIME(3) NULL COMMENT '发布时间';
+ALTER TABLE `DesktopRelease` MODIFY COLUMN `sortOrder` INTEGER NOT NULL COMMENT '排序';
+
+ALTER TABLE `DesktopUpdate` COMMENT = '当前对外桌面更新，固定 id=1';
+ALTER TABLE `DesktopUpdate` MODIFY COLUMN `id` INTEGER NOT NULL COMMENT '更新行ID（固定为1）';
+ALTER TABLE `DesktopUpdate` MODIFY COLUMN `version` VARCHAR(30) NOT NULL COMMENT '当前版本号';
+ALTER TABLE `DesktopUpdate` MODIFY COLUMN `title` VARCHAR(120) NULL COMMENT '更新标题';
+ALTER TABLE `DesktopUpdate` MODIFY COLUMN `notes` TEXT NOT NULL COMMENT '更新说明';
+ALTER TABLE `DesktopUpdate` MODIFY COLUMN `publishedAt` DATETIME(3) NOT NULL COMMENT '发布时间';
+
+ALTER TABLE `DesktopUpdateArtifact` COMMENT = '当前更新的各平台产物；kind=update更新包 installer安装包';
+ALTER TABLE `DesktopUpdateArtifact` MODIFY COLUMN `updateId` INTEGER NOT NULL COMMENT '所属更新行ID';
+ALTER TABLE `DesktopUpdateArtifact` MODIFY COLUMN `kind` VARCHAR(16) NOT NULL COMMENT '产物类型：update或installer';
+ALTER TABLE `DesktopUpdateArtifact` MODIFY COLUMN `platform` VARCHAR(40) NOT NULL COMMENT '平台标识';
+ALTER TABLE `DesktopUpdateArtifact` MODIFY COLUMN `url` TEXT NOT NULL COMMENT '下载URL';
+ALTER TABLE `DesktopUpdateArtifact` MODIFY COLUMN `signature` TEXT NULL COMMENT '签名（安装包可为空）';
+
+ALTER TABLE `InboxEvent` COMMENT = '网页留言与动作请求及服务端发送结果';
+ALTER TABLE `InboxEvent` MODIFY COLUMN `id` VARCHAR(191) NOT NULL COMMENT '事件ID';
+ALTER TABLE `InboxEvent` MODIFY COLUMN `code` VARCHAR(6) NOT NULL COMMENT '收件码';
+ALTER TABLE `InboxEvent` MODIFY COLUMN `type` VARCHAR(16) NOT NULL COMMENT '类型：留言或动作等';
+ALTER TABLE `InboxEvent` MODIFY COLUMN `text` VARCHAR(500) NULL COMMENT '留言正文';
+ALTER TABLE `InboxEvent` MODIFY COLUMN `actionId` VARCHAR(40) NULL COMMENT '附带动作ID';
+ALTER TABLE `InboxEvent` MODIFY COLUMN `status` VARCHAR(16) NOT NULL DEFAULT 'pending' COMMENT '状态：pending待发 dispatched已写入在线连接 offline当时无接收端';
+ALTER TABLE `InboxEvent` MODIFY COLUMN `delivered` INTEGER NOT NULL DEFAULT 0 COMMENT '投递相关计数';
+ALTER TABLE `InboxEvent` MODIFY COLUMN `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间';
+ALTER TABLE `InboxEvent` MODIFY COLUMN `dispatchedAt` DATETIME(3) NULL COMMENT '派发时间';
+
+ALTER TABLE `Feedback` COMMENT = '用户反馈；邮件失败仍保留正文';
+ALTER TABLE `Feedback` MODIFY COLUMN `id` VARCHAR(191) NOT NULL COMMENT '反馈ID';
+ALTER TABLE `Feedback` MODIFY COLUMN `text` TEXT NOT NULL COMMENT '反馈正文';
+ALTER TABLE `Feedback` MODIFY COLUMN `source` VARCHAR(16) NOT NULL COMMENT '来源：如desktop';
+ALTER TABLE `Feedback` MODIFY COLUMN `mailStatus` VARCHAR(16) NOT NULL DEFAULT 'pending' COMMENT '邮件状态：pending sent failed';
+ALTER TABLE `Feedback` MODIFY COLUMN `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间';
+ALTER TABLE `Feedback` MODIFY COLUMN `mailedAt` DATETIME(3) NULL COMMENT '邮件发送时间';
