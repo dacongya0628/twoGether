@@ -1,0 +1,77 @@
+import { BadRequestException, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
+import { createHash, randomBytes } from "node:crypto";
+import type { Request } from "express";
+import { PrismaService } from "../common/prisma/prisma.service";
+import { Prisma } from "@prisma/client";
+
+@Injectable()
+export class DesktopUsersService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /** Keep the public user code separate from the unguessable per-install credential. */
+  private hash(req: Request): string | undefined {
+    const token = req.headers.authorization?.match(/^Bearer (tg_[a-f0-9]{64})$/)?.[1];
+    return token ? createHash("sha256").update(token).digest("hex") : undefined;
+  }
+
+  /** Resolve a registered device without treating its visible user code as a password. */
+  async optional(req: Request) {
+    const hash = this.hash(req);
+    if (!hash) return null;
+    return this.prisma.desktopUser.findUnique({ where: { secretHash: hash }, include: { grants: true } });
+  }
+
+  /** Register idempotently so retries and two desktop windows retain one identity. */
+  async session(req: Request) {
+    const secretHash = this.hash(req);
+    if (!secretHash) throw new UnauthorizedException("自动身份凭据无效");
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const code = randomBytes(6).toString("hex").toUpperCase();
+      try {
+        const user = await this.prisma.desktopUser.upsert({
+          where: { secretHash },
+          create: { secretHash, code, nickname: `伙伴${code.slice(-6)}` },
+          update: { lastSeenAt: new Date() },
+        });
+        return { code: user.code, nickname: user.nickname, enabled: user.enabled };
+      } catch (error) {
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002" || attempt === 2) throw error;
+      }
+    }
+    throw new BadRequestException("自动身份登记失败，请重试");
+  }
+
+  /** Validate a display nickname before saving it for the current device. */
+  async nickname(req: Request, value: unknown) {
+    const user = await this.optional(req);
+    if (!user) throw new UnauthorizedException("请先自动连接用户身份");
+    if (typeof value !== "string" || !value.trim() || value.trim().length > 20 || /[\x00-\x1f\x7f]/.test(value)) throw new BadRequestException("昵称须为1至20个字符，不能包含控制字符");
+    const updated = await this.prisma.desktopUser.update({ where: { id: user.id }, data: { nickname: value.trim() } });
+    return { code: updated.code, nickname: updated.nickname, enabled: updated.enabled };
+  }
+
+  /** Return bounded administrator search results without credential hashes. */
+  async list(search = "") {
+    const query = search.trim().slice(0, 80);
+    return this.prisma.desktopUser.findMany({
+      where: query ? { OR: [{ code: { contains: query } }, { nickname: { contains: query } }] } : {},
+      orderBy: [{ lastSeenAt: "desc" }, { id: "asc" }], take: 100,
+      select: { id: true, code: true, nickname: true, enabled: true, createdAt: true, lastSeenAt: true, grants: { select: { characterId: true } } },
+    });
+  }
+
+  /** Replace one user's explicit grants atomically, checking every referenced character. */
+  async update(userId: string, body: Record<string, unknown>) {
+    if (typeof body.enabled !== "boolean" || !Array.isArray(body.characterIds) || body.characterIds.length > 40 || body.characterIds.some((id) => typeof id !== "string" || !/^[a-z][a-z0-9_-]{0,39}$/.test(id))) throw new BadRequestException("用户状态或角色授权不正确");
+    const ids = [...new Set(body.characterIds as string[])];
+    return this.prisma.$transaction(async (tx) => {
+      if (!await tx.desktopUser.findUnique({ where: { id: userId } })) throw new NotFoundException("用户不存在");
+      const characters = await tx.contentCharacter.findMany({ where: { id: { in: ids } }, select: { id: true } });
+      if (ids.some((id) => !characters.some((item) => item.id === id))) throw new BadRequestException("授权中包含不存在的角色");
+      await tx.desktopUser.update({ where: { id: userId }, data: { enabled: body.enabled as boolean } });
+      await tx.characterGrant.deleteMany({ where: { userId } });
+      if (ids.length) await tx.characterGrant.createMany({ data: ids.map((characterId) => ({ userId, characterId })) });
+      return { ok: true };
+    });
+  }
+}

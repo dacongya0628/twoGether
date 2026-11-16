@@ -162,12 +162,13 @@ export class ContentState {
     id(characterId);
     const name = text(body.name, 40);
     if (!["male", "female"].includes(String(body.gender)) || typeof body.enabled !== "boolean") throw new BadRequestException("角色性别或启用状态不正确");
+    if (body.restricted !== undefined && typeof body.restricted !== "boolean") throw new BadRequestException("角色访问权限不正确");
     let character = this.state.characters.find((item) => item.id === characterId);
     if (!character) {
       if (this.state.characters.length >= 40) throw new BadRequestException("角色数量上限为40");
-      character = { id: characterId, name, gender: body.gender as "male" | "female", enabled: body.enabled, actions: [] };
+      character = { id: characterId, name, gender: body.gender as "male" | "female", enabled: body.enabled, restricted: body.restricted === true, actions: [] };
       this.state.characters.push(character);
-    } else Object.assign(character, { name, gender: body.gender, enabled: body.enabled });
+    } else Object.assign(character, { name, gender: body.gender, enabled: body.enabled, restricted: body.restricted ?? character.restricted ?? false });
     return character;
   }
 

@@ -16,6 +16,7 @@ export interface ContentCharacter {
   gender: "male" | "female";
   enabled: boolean;
   defaultActionId?: string;
+  restricted?: boolean;
   actions: ContentAction[];
 }
 

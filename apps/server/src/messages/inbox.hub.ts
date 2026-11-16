@@ -1,4 +1,4 @@
-import { Injectable, Optional } from "@nestjs/common";
+import { Injectable, NotFoundException, Optional } from "@nestjs/common";
 import type { Response } from "express";
 import { ContentService } from "../admin/content.service";
 
@@ -10,8 +10,9 @@ export class InboxHub {
   constructor(@Optional() private readonly content?: ContentService) {}
 
   /** Register an SSE client for a short code. */
-  async subscribe(code: string, res: Response, characterId: string = "male", actionIds = ["idle"]): Promise<void> {
+  async subscribe(code: string, res: Response, characterId: string = "male", actionIds = ["idle"], user?: { enabled: boolean; grants: { characterId: string }[] } | null): Promise<void> {
     const character = (await this.content?.catalog())?.characters.find((item) => item.id === characterId);
+    if (character?.restricted && (!user?.enabled || !user.grants.some((grant) => grant.characterId === characterId))) throw new NotFoundException("角色不存在或未获授权");
     if (res.destroyed) return;
     const key = code.toUpperCase();
     let set = this.clients.get(key);

@@ -7,6 +7,57 @@ const platformNames = { "windows-x86_64": "Windows x64", "darwin-universal": "ma
 let previewUrls = [], previewTimer, previewIndex = 0, previewRunning = false, previewRequest = 0;
 let noticeTimer;
 const contactUrls = {};
+let users = [], editingUser = "", userSearchRequest = 0;
+const resourcePreviews = new Map();
+
+/** Load draft artwork with the administrator credential while keeping immutable previews reusable. */
+function adminPreview(image, path) {
+  image.removeAttribute("src");
+  image.dataset.resource = path;
+  const filename = path?.match(/^\/downloads\/content\/([a-f0-9]{64}\.png)$/)?.[1];
+  if (!filename) return;
+  if (!resourcePreviews.has(path)) resourcePreviews.set(path, fetch(`${api}/files/${filename}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }).then(async (response) => {
+    if (!response.ok) throw new Error("预览加载失败");
+    return URL.createObjectURL(await response.blob());
+  }).catch(() => { resourcePreviews.delete(path); return ""; }));
+  resourcePreviews.get(path).then((url) => { if (url && image.dataset.resource === path && token) image.src = url; });
+}
+
+/** Search at most one hundred installations without exposing private credentials. */
+async function refreshUsers() {
+  const requestId = ++userSearchRequest;
+  const result = await request(`/users?search=${encodeURIComponent($("#user-search").elements.search.value.trim())}`);
+  if (requestId !== userSearchRequest) return;
+  users = result;
+  $("#user-count").textContent = result.length === 100 ? "显示最近连接的100位用户，可输入用户码精确查找" : `${result.length} 位用户`;
+  const list = $("#user-list"); list.replaceChildren();
+  if (!users.length) {
+    const row = node("tr"), cell = node("td", "暂无匹配用户"); cell.colSpan = 6; row.append(cell); list.append(row);
+  }
+  for (const user of users) {
+    const row = node("tr");
+    for (const text of [user.code, user.nickname, user.enabled ? "允许" : "停用", String(user.grants.length), new Date(user.lastSeenAt).toLocaleString()]) row.append(node("td", text));
+    const actions = node("td"); actions.append(command("角色授权", () => openUser(user), "", "edit")); row.append(actions); list.append(row);
+  }
+}
+
+/** Edit a user's grants independently from publishing character content. */
+function openUser(user) {
+  editingUser = user.id;
+  $("#user-dialog-title").textContent = user.nickname;
+  $("#user-dialog-code").textContent = user.code;
+  $("#user-form").elements.enabled.checked = user.enabled;
+  const grants = $("#user-grants"); grants.replaceChildren();
+  const characters = [...new Map([...state.catalog.characters, ...state.characters].map((character) => [character.id, character])).values()];
+  for (const character of characters) {
+    const label = node("label", undefined, "user-grant");
+    const input = node("input"); input.type = "checkbox"; input.name = "characterIds"; input.value = character.id;
+    input.checked = user.grants.some((grant) => grant.characterId === character.id);
+    label.append(input, node("span", `${character.name} · ${character.restricted ? "受限" : "公开"}`)); grants.append(label);
+  }
+  if (!characters.length) grants.append(node("p", "还没有可授权的角色", "muted"));
+  $("#user-dialog").showModal();
+}
 
 /** Announce success or failure without replacing the user's in-progress form. */
 function notify(message, error = false) {
@@ -75,6 +126,9 @@ async function run(callback) {
 function logout() {
   closeAction();
   token = "";
+  for (const preview of resourcePreviews.values()) preview.then((url) => { if (url) URL.revokeObjectURL(url); });
+  resourcePreviews.clear();
+  userSearchRequest++; users = []; $("#user-list").replaceChildren();
   $("#account-form").reset();
   sessionStorage.removeItem("twogether-admin");
   document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());
@@ -116,7 +170,7 @@ function selectedCharacter() { return state.characters.find((item) => item.id ==
 /** Compare only published character data when reporting pending resource changes. */
 function hasDraft() {
   const characters = state.characters.filter((item) => item.enabled).map((item) => ({ ...item, actions: item.actions.filter((action) => action.enabled) }));
-  const fields = ["id", "name", "gender", "enabled", "defaultActionId", "actions", "fps", "loop", "sha256", "url", "preview", "frameCount"];
+  const fields = ["id", "name", "gender", "enabled", "restricted", "defaultActionId", "actions", "fps", "loop", "sha256", "url", "preview", "frameCount"];
   return JSON.stringify(characters, fields) !== JSON.stringify(state.catalog.characters, fields);
 }
 
@@ -146,9 +200,9 @@ function render() {
     const button = command("", () => { if (selectedId === character.id) return; closeAction(); selectedId = character.id; render(); }, `character-row${selectedId === character.id ? " active" : ""}`);
     button.setAttribute("aria-pressed", String(selectedId === character.id));
     const preview = character.actions.find((item) => item.id === (character.defaultActionId ?? "idle"))?.preview;
-    if (preview) { const img = node("img"); img.src = preview; img.alt = ""; button.append(img); }
+    if (preview) { const img = node("img"); adminPreview(img, preview); img.alt = ""; button.append(img); }
     const label = node("span", character.name);
-    label.append(node("small", `${character.gender === "female" ? "女生" : "男生"} · ${character.enabled ? "已启用" : "已停用"}`));
+    label.append(node("small", `${character.gender === "female" ? "女生" : "男生"} · ${character.restricted ? "受限" : "公开"} · ${character.enabled ? "已启用" : "已停用"}`));
     button.append(label);
     list.append(button);
   }
@@ -163,11 +217,11 @@ function render() {
     $("#selected-character-name").textContent = character.name;
     $("#character-kind").textContent = character.gender === "female" ? "女生" : "男生";
     $("#character-kind").className = `badge${character.gender === "female" ? " draft" : " neutral"}`;
-    $("#selected-character-info").textContent = `${character.id} · ${character.enabled ? "已启用" : "已停用"}`;
+    $("#selected-character-info").textContent = `${character.id} · ${character.restricted ? "仅授权用户" : "公开"} · ${character.enabled ? "已启用" : "已停用"}`;
     $("#action-count").textContent = `${character.actions.length} 个`;
     const preview = character.actions.find((item) => item.id === (character.defaultActionId ?? "idle"))?.preview;
     $("#character-preview").hidden = !preview;
-    if (preview) $("#character-preview").src = preview;
+    if (preview) adminPreview($("#character-preview"), preview);
     else $("#character-preview").removeAttribute("src");
     const actions = $("#action-list");
     actions.replaceChildren();
@@ -176,7 +230,7 @@ function render() {
       const card = command("", () => openAction(action), `action-card ${character.gender}`);
       card.dataset.actionId = action.id; card.setAttribute("aria-label", `编辑${action.name}`);
       const art = node("span", undefined, "action-art");
-      const image = node("img"); image.src = action.preview; image.alt = ""; image.loading = "lazy"; art.append(image);
+      const image = node("img"); adminPreview(image, action.preview); image.alt = ""; image.loading = "lazy"; art.append(image);
       const isDefault = action.id === (character.defaultActionId ?? "idle");
       art.append(node("span", isDefault ? "默认" : action.enabled ? "已启用" : "已停用", `badge${isDefault ? " draft" : action.enabled ? "" : " neutral"}`));
       const copy = node("span", undefined, "action-copy");
@@ -352,10 +406,10 @@ function openAction(action) {
     item.classList.toggle("active", active); item.setAttribute("aria-pressed", String(active));
   });
   if (action) {
-    $("#action-preview").src = action.preview; $("#action-preview").hidden = true;
+    $("#action-preview").removeAttribute("src"); $("#action-preview").hidden = true;
     $("#preview-empty").hidden = false; $("#preview-empty").textContent = "正在加载动作…";
     const requestId = previewRequest;
-    fetch(action.url).then((response) => { if (!response.ok) throw new Error("预览下载失败"); return response.arrayBuffer(); }).then((bytes) => loadPreview(bytes, requestId)).catch((error) => {
+    fetch(`${api}/files/${action.sha256}.zip`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }).then((response) => { if (!response.ok) throw new Error("预览下载失败"); return response.arrayBuffer(); }).then((bytes) => loadPreview(bytes, requestId)).catch((error) => {
       if (requestId !== previewRequest) return;
       $("#preview-empty").hidden = false; $("#preview-empty").textContent = "动作加载失败，请重新选择";
       notify(error.message, true);
@@ -381,6 +435,7 @@ function openCharacter(character) {
   form.elements.name.value = character?.name || "";
   form.elements.gender.value = character?.gender || "male";
   form.elements.enabled.checked = character?.enabled ?? true;
+  form.elements.restricted.value = String(character?.restricted ?? false);
   $("#delete-character").hidden = !character;
   $("#character-dialog-title").textContent = character ? "编辑角色" : "新增角色";
   $("#character-dialog").showModal(); form.elements.name.focus();
@@ -443,7 +498,13 @@ document.querySelectorAll("[data-tab]").forEach((button) => button.addEventListe
   $("#page-heading").textContent = button.querySelector("span").textContent;
   document.querySelectorAll(".view").forEach((view) => { view.hidden = view.id !== button.dataset.tab; });
   document.querySelectorAll("[data-tab]").forEach((tab) => { tab.classList.toggle("active", tab === button); if (tab === button) tab.setAttribute("aria-current", "page"); else tab.removeAttribute("aria-current"); });
+  if (button.dataset.tab === "users") run(refreshUsers);
 }));
+$("#user-search").addEventListener("submit", (event) => { event.preventDefault(); run(refreshUsers); });
+$("#user-form").addEventListener("submit", (event) => { event.preventDefault(); const form = event.currentTarget; run(async () => {
+  await request(`/users/${encodeURIComponent(editingUser)}`, "PUT", { enabled: form.elements.enabled.checked, characterIds: new FormData(form).getAll("characterIds") });
+  $("#user-dialog").close(); await refreshUsers(); notify("用户授权已保存");
+}); });
 document.querySelectorAll(".close-dialog").forEach((button) => button.addEventListener("click", () => button.closest("dialog").close()));
 $("#cancel-action").addEventListener("click", () => {
   const action = selectedCharacter()?.actions.find((item) => item.id === editingAction);
@@ -455,7 +516,7 @@ $("#edit-character").addEventListener("click", () => openCharacter(selectedChara
 $("#character-form").addEventListener("submit", (event) => { event.preventDefault(); const form = event.currentTarget; run(async () => {
   const id = form.elements.id.value;
   if (!editingCharacter && state.characters.some((item) => item.id === id)) throw new Error("该角色标识已存在");
-  await request(`/characters/${id}`, "PUT", { name: form.elements.name.value, gender: form.elements.gender.value, enabled: form.elements.enabled.checked });
+  await request(`/characters/${id}`, "PUT", { name: form.elements.name.value, gender: form.elements.gender.value, enabled: form.elements.enabled.checked, restricted: form.elements.restricted.value === "true" });
   selectedId = id; $("#character-dialog").close(); await refresh(); notify("角色已保存，发布后生效");
 }); });
 /** Confirm deletion from either the character detail or its edit dialog. */

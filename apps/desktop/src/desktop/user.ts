@@ -1,0 +1,83 @@
+import { shallowRef } from "vue";
+import { apiBaseUrl, apiRequest } from "../api/client";
+
+interface DesktopUser {
+  token: string;
+  code: string;
+  nickname: string;
+  enabled: boolean;
+}
+
+export const desktopUser = shallowRef<DesktopUser | null>(null);
+let database: Promise<IDBDatabase> | undefined;
+let connecting: Promise<void> | undefined;
+
+/** Share one durable per-environment installation credential between both desktop windows. */
+function db(): Promise<IDBDatabase> {
+  return database ??= new Promise((resolve, reject) => {
+    const request = indexedDB.open("twogether-user", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("identity");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+/** Create identities in a write transaction so simultaneous windows cannot create two users. */
+export async function loadDesktopUser(): Promise<DesktopUser> {
+  const database = await db();
+  const user = await new Promise<DesktopUser>((resolve, reject) => {
+    const tx = database.transaction("identity", "readwrite"), store = tx.objectStore("identity");
+    const request = store.get(apiBaseUrl());
+    let value: DesktopUser;
+    request.onsuccess = () => {
+      value = request.result;
+      if (!value) {
+        const token = "tg_" + Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+        value = { token, code: "", nickname: "", enabled: true };
+        store.put(value, apiBaseUrl());
+      }
+    };
+    tx.oncomplete = () => resolve(value);
+    tx.onerror = tx.onabort = () => reject(tx.error);
+  });
+  desktopUser.value = user;
+  return user;
+}
+
+/** Commit the server's profile while keeping the secret out of UI and public URLs. */
+async function saveProfile(profile: Omit<DesktopUser, "token">): Promise<void> {
+  const user = await loadDesktopUser(), database = await db();
+  const next = { ...user, ...profile };
+  await new Promise<void>((resolve, reject) => {
+    const tx = database.transaction("identity", "readwrite");
+    tx.objectStore("identity").put(next, apiBaseUrl());
+    tx.oncomplete = () => resolve();
+    tx.onerror = tx.onabort = () => reject(tx.error);
+  });
+  desktopUser.value = next;
+}
+
+/** Automatically register or reconnect without exposing a login step. */
+export function connectDesktopUser(): Promise<void> {
+  return connecting ??= (async () => {
+    const user = await loadDesktopUser();
+    const profile = await apiRequest<Omit<DesktopUser, "token">>("/desktop-user/session", {
+      method: "POST", token: user.token, signal: AbortSignal.timeout(15_000),
+    });
+    await saveProfile(profile);
+  })().finally(() => { connecting = undefined; });
+}
+
+/** Attach the private credential only to authenticated API and resource requests. */
+export async function desktopHeaders(): Promise<Record<string, string>> {
+  return { Authorization: `Bearer ${(await loadDesktopUser()).token}` };
+}
+
+/** Save the editable nickname for the automatically assigned user. */
+export async function saveNickname(nickname: string): Promise<void> {
+  await connectDesktopUser();
+  const user = await loadDesktopUser();
+  await saveProfile(await apiRequest<Omit<DesktopUser, "token">>("/desktop-user/nickname", {
+    method: "PUT", token: user.token, body: { nickname }, signal: AbortSignal.timeout(15_000),
+  }));
+}

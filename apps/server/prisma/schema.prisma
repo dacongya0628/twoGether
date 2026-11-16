@@ -203,6 +203,7 @@ model ContentCharacter {
   name            String          @db.VarChar(40)
   gender          String          @db.VarChar(16)
   enabled         Boolean
+  restricted      Boolean         @default(false)
   defaultActionId String?         @db.VarChar(40)
   sortOrder       Int
   actions         ContentAction[]
@@ -285,4 +286,23 @@ model Feedback {
   mailStatus String    @default("pending") @db.VarChar(16)
   createdAt  DateTime  @default(now())
   mailedAt   DateTime?
+}
+
+model DesktopUser {
+  id         String           @id @default(cuid())
+  code       String           @unique @db.VarChar(12)
+  nickname   String           @db.VarChar(20)
+  secretHash String           @unique @db.VarChar(64)
+  enabled    Boolean          @default(true)
+  createdAt  DateTime         @default(now())
+  lastSeenAt DateTime         @default(now())
+  grants     CharacterGrant[]
+}
+
+model CharacterGrant {
+  userId      String
+  characterId String      @db.VarChar(40)
+  user        DesktopUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, characterId])
 }

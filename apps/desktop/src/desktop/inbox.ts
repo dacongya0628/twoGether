@@ -1,5 +1,7 @@
 import { apiBaseUrl } from "../api/client";
 import { getActions, type ActionId, type CharacterId } from "../character/animations";
+import { fetchEventSource } from "@microsoft/fetch-event-source";
+import { desktopHeaders } from "./user";
 
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -23,31 +25,41 @@ export function subscribeInbox(code: string, handlers: InboxHandlers, characterI
   const actionIds = getActions(characterId).map((item) => item.actionId);
   const params = new URLSearchParams({ characterId, actionIds: actionIds.join(",") });
   const url = `${apiBaseUrl()}/inbox/${encodeURIComponent(code)}/stream?${params}`;
-  const source = new EventSource(url);
+  const controller = new AbortController();
+  void desktopHeaders().then((headers) => {
+    if (controller.signal.aborted) return;
+    return fetchEventSource(url, {
+      headers, signal: controller.signal, openWhenHidden: true,
+      /** Announce a connection only after authentication and SSE negotiation succeed. */
+      async onopen(response) {
+        if (!response.ok || !response.headers.get("content-type")?.includes("text/event-stream")) throw new Error("留言连接失败");
+        handlers.onConnected?.();
+      },
+      /** Retry closed connections through the SSE library's existing retry behavior. */
+      onclose() { throw new Error("留言连接已断开"); },
+      /** Dispatch only actions advertised by the currently selected local character. */
+      onmessage(event) {
+        try {
+          const data = JSON.parse(event.data) as {
+            type?: string;
+            text?: string;
+            actionId?: string;
+          };
 
-  source.onopen = () => handlers.onConnected?.();
-  source.onmessage = (event) => {
-    try {
-      const data = JSON.parse(event.data) as {
-        type?: string;
-        text?: string;
-        actionId?: string;
-      };
+          if (data.type === "action" || data.actionId) {
+            const actionId = data.actionId as ActionId | undefined;
+            if (actionId && actionIds.includes(actionId)) handlers.onAction(actionId);
+            return;
+          }
 
-      if (data.type === "action" || data.actionId) {
-        const actionId = data.actionId as ActionId | undefined;
-        if (actionId && actionIds.includes(actionId)) handlers.onAction(actionId);
-        return;
-      }
+          const text = data.text?.trim();
+          if (text) handlers.onMessage(text);
+        } catch {
+          // ignore malformed payloads
+        }
+      },
+    });
+  }).catch(() => {});
 
-      const text = data.text?.trim();
-      if (text) handlers.onMessage(text);
-    } catch {
-      // ignore malformed payloads
-    }
-  };
-
-  return () => {
-    source.close();
-  };
+  return () => { controller.abort(); };
 }

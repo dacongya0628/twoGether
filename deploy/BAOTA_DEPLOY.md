@@ -59,8 +59,10 @@ location /api/ {
 }
 
 location ^~ /downloads/content/ {
-    add_header Access-Control-Allow-Origin "*" always;
-    try_files $uri =404;
+    proxy_pass http://127.0.0.1:9424/api/v1/content/files/;
+    proxy_set_header Authorization $http_authorization;
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control "private, no-store" always;
 }
 
 location = /downloads/latest.json {
@@ -70,7 +72,7 @@ location = /downloads/latest.json {
 }
 ```
 
-以上使用网站 root 下的 `apps/say/downloads/`，不需要另建旧版 alias。SSE 需要关闭代理缓冲；保留上传限制、超时及资源跨域头。保存后检查并重载：
+安装包使用网站 root 下的 `apps/say/downloads/`，不需要另建旧版 alias。角色图片与 ZIP 必须通过上述 `/downloads/content/` 代理交给 API 校验权限，禁止保留直接 `try_files` 或 alias 静态开放角色资源的旧规则。SSE 需要关闭代理缓冲；保留上传限制及超时。资源跨域由 API 统一处理。保存后检查并重载：
 
 ```bash
 /www/server/nginx/sbin/nginx -t && /etc/init.d/nginx reload

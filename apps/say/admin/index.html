@@ -6,9 +6,9 @@
   <meta name="robots" content="noindex, nofollow" />
   <title>TwoGether 管理端</title>
   <link rel="icon" href="../logo.png" />
-  <link rel="stylesheet" href="./admin.css?v=01414" />
+  <link rel="stylesheet" href="./admin.css?v=016users" />
   <script src="./fflate.js?v=014" defer></script>
-  <script src="./admin.js?v=01418" defer></script>
+  <script src="./admin.js?v=016users" defer></script>
 </head>
 <body>
   <div id="notice" role="status" aria-live="polite"></div><progress id="progress" max="100" hidden></progress>
@@ -27,6 +27,7 @@
       <h1 id="page-heading" class="sr-only">角色与动作</h1>
       <nav class="tabs" aria-label="管理功能">
         <button type="button" data-tab="characters" class="active" aria-current="page" title="角色与动作"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#users" /></svg><span>角色与动作</span></button>
+        <button type="button" data-tab="users" title="用户管理"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#users" /></svg><span>用户管理</span></button>
         <button type="button" data-tab="releases" title="安装包与更新"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#package" /></svg><span>安装包与更新</span></button>
         <button type="button" data-tab="instructions" title="安装说明"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#document" /></svg><span>安装说明</span></button>
         <button type="button" data-tab="developer" title="开发者信息"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#users" /></svg><span>开发者信息</span></button>
@@ -64,6 +65,10 @@
             <div class="inspector-footer"><button id="delete-action" class="icon danger" type="button" title="删除动作" aria-label="删除动作"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#trash" /></svg></button><button class="primary" type="submit"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#save" /></svg>保存动作</button></div>
           </form>
         </aside>
+      </section>
+      <section id="users" class="view" hidden>
+        <div class="page-title"><h2>用户管理</h2><form id="user-search" class="user-search"><input name="search" type="search" maxlength="80" placeholder="用户码或昵称" aria-label="用户码或昵称" /><button type="submit">查询</button></form></div>
+        <div class="page-body"><p id="user-count" class="muted" role="status"></p><div class="user-table-scroll"><table class="user-table"><thead><tr><th>用户码</th><th>昵称</th><th>受限资源</th><th>授权角色</th><th>最近连接</th><th>操作</th></tr></thead><tbody id="user-list"></tbody></table></div></div>
       </section>
       <section id="releases" class="view" hidden>
         <div class="page-title"><div><h2>安装包与更新</h2><p id="latest-version" class="muted"></p></div><button id="new-release" class="primary" type="button"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#upload" /></svg>上传安装包</button></div>
@@ -110,8 +115,15 @@
   </main>
   <dialog id="character-dialog"><form id="character-form">
     <div class="dialog-heading"><div><p class="dialog-caption">角色资料</p><h2 id="character-dialog-title">编辑角色</h2></div><button type="button" class="icon close-dialog" title="关闭" aria-label="关闭"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#close" /></svg></button></div>
-    <div class="fields"><label>角色名称<input name="name" maxlength="40" required /></label><label>角色标识<input name="id" pattern="[a-z][a-z0-9_\-]{0,39}" maxlength="40" required placeholder="例如 female" /></label><label>性别<select name="gender"><option value="male">男生</option><option value="female">女生</option></select></label><label class="check"><span>启用角色</span><input class="toggle" name="enabled" type="checkbox" checked /></label></div>
+    <div class="fields"><label>角色名称<input name="name" maxlength="40" required /></label><label>角色标识<input name="id" pattern="[a-z][a-z0-9_\-]{0,39}" maxlength="40" required placeholder="例如 female" /></label><label>性别<select name="gender"><option value="male">男生</option><option value="female">女生</option></select></label><label class="check"><span>启用角色</span><input class="toggle" name="enabled" type="checkbox" checked /></label><label class="wide">开放范围<select name="restricted"><option value="false">公开 · 所有用户可用</option><option value="true">受限 · 仅授权用户可用</option></select></label></div>
     <div class="dialog-footer"><button id="delete-character" class="danger" type="button"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#trash" /></svg>删除角色</button><span class="spacer"></span><button type="button" class="close-dialog">取消</button><button class="primary" type="submit"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#save" /></svg>保存角色</button></div>
+  </form></dialog>
+  <dialog id="user-dialog"><form id="user-form">
+    <div class="dialog-heading"><div><p class="dialog-caption" id="user-dialog-code"></p><h2 id="user-dialog-title">角色授权</h2></div><button type="button" class="icon close-dialog" title="关闭" aria-label="关闭"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#close" /></svg></button></div>
+    <label class="check"><span>允许使用受限资源</span><input class="toggle" name="enabled" type="checkbox" /></label>
+    <fieldset class="user-grants"><legend>授权角色</legend><div id="user-grants"></div></fieldset>
+    <p class="hint">公开角色始终可用。撤销授权在桌面端下次联网同步后生效；离线期间仍可使用已下载资源。</p>
+    <div class="dialog-footer"><button type="button" class="close-dialog">取消</button><button class="primary" type="submit"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#save" /></svg>保存授权</button></div>
   </form></dialog>
   <dialog id="release-dialog"><form id="release-form">
     <div class="dialog-heading"><div><p class="dialog-caption">安装包与更新</p><h2 id="release-dialog-title">上传版本</h2></div><button type="button" class="icon close-dialog" title="关闭" aria-label="关闭"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#close" /></svg></button></div>

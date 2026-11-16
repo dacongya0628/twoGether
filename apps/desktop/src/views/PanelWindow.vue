@@ -9,6 +9,7 @@ import { CHARACTER_FPS, getActions, getCharacters, type ActionId, type Character
 import { contentProgress, restoreContent, syncContent, type ContentProgress } from "../character/content";
 import WeekdayPicker from "../components/WeekdayPicker.vue";
 import { ensureInboxCode, loadPetState, savePetState } from "../desktop/storage";
+import { desktopUser, loadDesktopUser, saveNickname } from "../desktop/user";
 import {
   emitAction,
   emitAlwaysOnTop,
@@ -52,6 +53,10 @@ const autoStart = ref(false);
 const petVisible = ref(true);
 const inboxCode = ref("");
 const ownerName = ref("");
+const nicknameDraft = ref("");
+const nicknameStatus = ref("");
+const nicknameBusy = ref(false);
+const userCodeCopied = ref(false);
 const onboardingComplete = ref(true);
 const selfTestStage = ref<"idle" | "sending" | "waiting" | "received" | "error">("idle");
 const selfTestStatus = ref("");
@@ -125,6 +130,7 @@ async function refreshContent(notify = true) {
   contentStatus.value = characterId.value ? "正在同步所选角色…" : "正在加载角色列表…";
   try {
     await syncContent(characterId.value);
+    if (!nicknameDraft.value) nicknameDraft.value = desktopUser.value?.nickname ?? "";
     if (notify && characterId.value) await emit("twogether://content/sync");
     if (characterId.value && !getCharacters().some((item) => item.id === characterId.value)) {
       characterId.value = "";
@@ -296,6 +302,8 @@ async function onClearMails() {
 }
 
 onMounted(async () => {
+  await loadDesktopUser();
+  nicknameDraft.value = desktopUser.value?.nickname ?? "";
   void refreshStatistics();
   void refreshDeveloper();
   const state = await loadPetState();
@@ -330,6 +338,11 @@ onMounted(async () => {
     remoteContentProgress.value = payload?.characterId === characterId.value ? payload : null;
   });
   void syncContent("").then(() => {
+    nicknameDraft.value = desktopUser.value?.nickname ?? "";
+    if (!ownerName.value && nicknameDraft.value) {
+      ownerName.value = nicknameDraft.value;
+      void savePetState({ ownerName: ownerName.value });
+    }
     contentStatus.value = characterId.value ? "" : "请选择一个角色";
   }).catch(() => {
     contentStatus.value = "角色列表加载失败，请稍后重试";
@@ -341,6 +354,31 @@ onMounted(async () => {
     contentStatus.value = characterId.value ? payload.updated ? "伙伴资源已更新" : "所选角色已同步" : "请选择一个角色";
   });
 });
+
+/** Update the automatic user's nickname and the desktop's existing greeting name together. */
+async function updateNickname() {
+  if (nicknameBusy.value) return;
+  nicknameBusy.value = true;
+  nicknameStatus.value = "";
+  try {
+    await saveNickname(nicknameDraft.value);
+    ownerName.value = desktopUser.value?.nickname ?? "";
+    await onOwnerNameChange();
+    nicknameStatus.value = "昵称已保存";
+  } catch (error) {
+    nicknameStatus.value = error instanceof Error ? error.message : "昵称保存失败";
+  } finally { nicknameBusy.value = false; }
+}
+
+/** Copy only the public user code used for administrator lookup. */
+async function copyUserCode() {
+  if (!desktopUser.value?.code) return;
+  try {
+    await navigator.clipboard.writeText(desktopUser.value.code);
+    userCodeCopied.value = true;
+    window.setTimeout(() => { userCodeCopied.value = false; }, 1500);
+  } catch { nicknameStatus.value = "复制失败，请手动选择用户码"; }
+}
 
 onUnmounted(() => {
   resetSelfTest();
@@ -761,6 +799,12 @@ async function openSharePage() {
       </div>
 
       <div v-show="activeTab === 'settings'" class="page-content">
+        <section class="section">
+          <div class="section-heading"><h2>我的身份</h2><span v-if="desktopUser?.code" class="tag" :class="{ mint: desktopUser.enabled }">{{ desktopUser.enabled ? '已识别' : '受限资源已停用' }}</span></div>
+          <div class="setting-row"><span>用户码</span><div class="commands"><code>{{ desktopUser?.code || '首次联网后自动分配' }}</code><button type="button" class="icon-button" title="复制用户码" aria-label="复制用户码" :disabled="!desktopUser?.code" @click="copyUserCode"><Check v-if="userCodeCopied" :size="16" /><Copy v-else :size="16" /></button></div></div>
+          <form @submit.prevent="updateNickname"><label class="field">用户昵称<input v-model="nicknameDraft" maxlength="20" required :disabled="nicknameBusy" /></label><button type="submit" class="button" :disabled="nicknameBusy || !nicknameDraft.trim()"><Check :size="16" />{{ nicknameBusy ? '保存中…' : '保存昵称' }}</button></form>
+          <p v-if="nicknameStatus" class="status" role="status">{{ nicknameStatus }}</p>
+        </section>
         <section class="section">
           <div class="section-heading"><h2>启动设置</h2></div>
           <label class="setting-row"><span>开机自启</span><input v-model="autoStart" class="toggle" type="checkbox" @change="onAutoStartChange" /></label>

@@ -1,5 +1,5 @@
-import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
-import { randomUUID } from "node:crypto";
+import { Injectable, Logger, NotFoundException, OnModuleInit } from "@nestjs/common";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -7,6 +7,8 @@ import { Subject } from "rxjs";
 import { ContentRepository } from "./content.repository";
 import { ContentState, DEFAULT_INSTRUCTIONS } from "./content-state";
 import type { AdminState, ContentCatalog } from "./content.types";
+
+type Viewer = { enabled: boolean; grants: { characterId: string }[] } | null;
 
 @Injectable()
 export class ContentService implements OnModuleInit {
@@ -82,6 +84,22 @@ export class ContentService implements OnModuleInit {
   snapshot() { return this.run(false, (content) => content.snapshot()); }
   /** Load the published catalog from MySQL. */
   catalog() { return this.run(false, (content) => content.catalog()); }
+  /** Filter both metadata and revision by this installation's current grants. */
+  async visibleCatalog(user: Viewer = null) {
+    const catalog = await this.catalog();
+    if (!catalog.characters.some((character) => character.restricted)) return catalog;
+    catalog.characters = catalog.characters.filter((character) => !character.restricted || (user?.enabled && user.grants.some((grant) => grant.characterId === character.id)));
+    catalog.revision = createHash("sha256").update(JSON.stringify([catalog.revision, catalog.characters.map((character) => character.id)])).digest("hex");
+    return catalog;
+  }
+  /** Authorize immutable archives and previews, including draft files only for administrators. */
+  async resource(filename: string, user: Viewer = null, admin = false) {
+    if (!/^[a-f0-9]{64}\.(zip|png)$/.test(filename)) throw new NotFoundException("资源不存在");
+    const characters = admin ? (await this.snapshot()).characters : (await this.visibleCatalog(user)).characters;
+    const path = `/downloads/content/${filename}`;
+    if (!characters.some((character) => character.actions.some((action) => action.url === path || action.preview === path))) throw new NotFoundException("资源不存在或未获授权");
+    return join(this.downloads, "content", filename);
+  }
   /** Load public download details from MySQL. */
   downloadInfo() { return this.run(false, (content) => content.downloadInfo()); }
   /** Load public developer contacts from MySQL. */

@@ -19,7 +19,7 @@ function fixture(website, api) {
   const exports = {};
   vm.runInNewContext(code + "\nread = async () => undefined; write = async () => {}; exports.fetchPack = fetchPack;", {
     exports, environment: { VITE_SAY_PAGE_URL: website }, URL, AbortSignal, crypto: webcrypto, Uint8Array, Blob,
-    require: name => name === "../api/client" ? { apiBaseUrl: () => api } : name === "vue" ? createRequire(path.join(desktop, "package.json"))("vue") : {},
+    require: name => name === "../api/client" ? { apiBaseUrl: () => api } : name === "../desktop/user" ? { desktopHeaders: async () => ({ Authorization: "Bearer test-installation" }) } : name === "vue" ? createRequire(path.join(desktop, "package.json"))("vue") : {},
     fetch: async url => { requests.push(url.href); return new Response(bytes); },
   });
   return { requests, action, fetchPack: exports.fetchPack };
@@ -44,6 +44,7 @@ function selectionFixture() {
   const { zipSync, unzip } = local("fflate");
   const cache = { packs: new Map(), settings: new Map() };
   const requests = [];
+  const requestHeaders = [];
   const archives = new Map();
   const catalog = { revision: "v1", characters: ["male", "female"].map((id, index) => {
     const bytes = zipSync({ "frame_0000.png": new Uint8Array([index + 1]) });
@@ -80,19 +81,47 @@ function selectionFixture() {
     exports, environment: {}, URL: ResourceURL, Image, Blob, Uint8Array, AbortSignal, EventSource, crypto: webcrypto,
     cacheRead: async (store, key) => cache[store].get(key),
     cacheWrite: async (store, key, value) => { cache[store].set(key, structuredClone(value)); },
-    require: name => name === "../api/client" ? { apiBaseUrl: () => "https://example.test/api/v1" } : name === "./animations" ? modules : name === "vue" ? local("vue") : { unzip },
-    fetch: async url => {
+    require: name => name === "../api/client" ? { apiBaseUrl: () => "https://example.test/api/v1" } : name === "../desktop/user" ? { connectDesktopUser: async () => {}, desktopHeaders: async () => ({ Authorization: "Bearer test-installation" }) } : name === "./animations" ? modules : name === "vue" ? local("vue") : { unzip },
+    fetch: async (url, options) => {
       requests.push(String(url));
+      requestHeaders.push(options?.headers);
       if (offline) throw new Error("offline");
       if (String(url).endsWith("/content/catalog")) return Response.json({ data: catalog });
+      if (String(url).includes("/content/files/") && String(url).endsWith(".png")) return new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Type": "image/png" } });
       const bytes = archives.get(new URL(url).pathname);
       return bytes ? new Response(bytes) : new Response(null, { status: 404 });
     },
   });
   const progress = [];
   local("vue").watch(exports.contentProgress, value => progress.push(value ? { ...value } : null), { flush: "sync" });
-  return { ...exports, ...modules, catalog, cache, archives, requests, revoked, streams, progress, decodes: () => decodes, setOffline: value => { offline = value; } };
+  return { ...exports, ...modules, catalog, cache, archives, requests, requestHeaders, revoked, streams, progress, decodes: () => decodes, setOffline: value => { offline = value; } };
 }
+
+test("authorized private resources and previews send credentials and remain usable offline", async () => {
+  const f = selectionFixture();
+  f.catalog.characters[0].restricted = true;
+  await f.syncContent("male");
+  assert(f.requestHeaders.every(headers => headers.Authorization === "Bearer test-installation"));
+  assert(f.requests.some(url => url.includes("/content/files/") && url.endsWith(".png")));
+  assert(f.requests.every(url => !url.includes("test-installation")));
+  assert(f.getCharacters()[0].preview.startsWith("blob:"));
+  f.setOffline(true);
+  assert.equal(await f.restoreContent("male"), true);
+  assert.equal(f.getActions("male")[0].frames.length, 1);
+});
+
+test("revoked selections cannot return through offline fallback when another download fails", async () => {
+  const f = selectionFixture();
+  await f.syncContent("male");
+  f.catalog.revision = "revoked";
+  f.catalog.characters = f.catalog.characters.filter(character => character.id !== "male");
+  f.archives.delete(f.catalog.characters[0].actions[0].url);
+  await assert.rejects(f.syncContent("female"), /资源下载失败/);
+  assert.equal(f.getActions("male").length, 0);
+  f.setOffline(true);
+  assert.equal(await f.restoreContent("male"), false);
+  assert(!f.cache.settings.get("catalog").characters.some(character => character.id === "male"));
+});
 
 test("streaming downloads report received bytes without requiring a content-length header", async () => {
   const f = fixture(undefined, "https://example.test/api/v1");

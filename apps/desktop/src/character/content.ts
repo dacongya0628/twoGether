@@ -1,6 +1,7 @@
 import { unzip } from "fflate";
 import { shallowRef } from "vue";
 import { apiBaseUrl } from "../api/client";
+import { connectDesktopUser, desktopHeaders } from "../desktop/user";
 import { applyCharacterCatalog, getActions, type AnimationConfig } from "./animations";
 
 interface RemoteAction {
@@ -15,7 +16,7 @@ interface RemoteAction {
 }
 interface Catalog {
   revision: string;
-  characters: { id: string; name: string; defaultActionId?: string; actions: RemoteAction[] }[];
+  characters: { id: string; name: string; restricted?: boolean; defaultActionId?: string; actions: RemoteAction[] }[];
 }
 
 export interface ContentProgress {
@@ -103,7 +104,7 @@ async function fetchPack(action: RemoteAction, onDownload?: (loaded: number, tot
   const cached = await read<ArrayBuffer>("packs", action.sha256);
   if (cached) return cached;
   const url = new URL(action.url, import.meta.env.VITE_SAY_PAGE_URL ?? apiBaseUrl());
-  const response = await fetch(url, { signal: AbortSignal.timeout(15 * 60_000) });
+  const response = await fetch(url, { headers: await desktopHeaders(), signal: AbortSignal.timeout(15 * 60_000) });
   if (!response.ok || Number(response.headers.get("content-length")) > 270 * 1024 * 1024) throw new Error("资源下载失败或超出大小限制");
   const total = Number(response.headers.get("content-length")) || 0;
   const reader = response.body?.getReader();
@@ -136,6 +137,20 @@ async function fetchPack(action: RemoteAction, onDownload?: (loaded: number, tot
   if (hash !== action.sha256) throw new Error("资源完整性校验失败");
   await write("packs", action.sha256, bytes);
   return bytes;
+}
+
+/** Fetch private previews with credentials and retain them for the offline character picker. */
+async function privatePreview(hash: string, online: boolean): Promise<string | undefined> {
+  let blob = await read<Blob>("packs", `preview:${hash}`);
+  if (!blob && online) {
+    const response = await fetch(`${apiBaseUrl()}/content/files/${hash}.png`, { headers: await desktopHeaders(), signal: AbortSignal.timeout(15_000) });
+    if (response.ok) {
+      blob = await response.blob();
+      if (blob.size > 20 * 1024 * 1024) throw new Error("预览图片过大");
+      await write("packs", `preview:${hash}`, blob);
+    }
+  }
+  return blob ? URL.createObjectURL(blob) : undefined;
 }
 
 /** Load only the selected character while retaining all published choices and working resources on failure. */
@@ -208,7 +223,9 @@ async function activate(catalog: Catalog, online: boolean, characterId: string) 
       }
       const defaultAction = character.actions.find((item) => item.id === (character.defaultActionId ?? "idle"));
       const preview = defaultAction
-        ? new URL(`/downloads/content/${defaultAction.sha256}.png`, import.meta.env.VITE_SAY_PAGE_URL ?? apiBaseUrl()).href : undefined;
+        ? character.restricted ? await privatePreview(defaultAction.sha256, online).catch(() => undefined)
+          : new URL(`/downloads/content/${defaultAction.sha256}.png`, import.meta.env.VITE_SAY_PAGE_URL ?? apiBaseUrl()).href : undefined;
+      if (preview?.startsWith("blob:")) urls.push(preview);
       characters.push({ id: character.id, name: character.name, preview, defaultActionId: character.defaultActionId ?? "idle", actions });
     }
     if (online) await write("settings", "catalog", catalog);
@@ -237,16 +254,30 @@ export async function restoreContent(characterId: string): Promise<boolean> {
   return false;
 }
 
+/** Remove revoked choices before any artwork downloads can fail and trigger offline fallback. */
+async function pruneRevoked(catalog: Catalog, characterId: string): Promise<void> {
+  const cached = await read<Catalog>("settings", "catalog");
+  if (!cached) return;
+  const characters = cached.characters.filter((character) => catalog.characters.some((item) => item.id === character.id));
+  if (characters.length === cached.characters.length) return;
+  const pruned = { ...cached, revision: `${catalog.revision}:authorized-cache`, characters };
+  await write("settings", "catalog", pruned);
+  await activate(pruned, false, characters.some((character) => character.id === (activeCharacter?.id ?? characterId)) ? activeCharacter?.id ?? characterId : "");
+}
+
 /** Deduplicate checks for the same character and serialize selection changes within each window. */
 export function syncContent(characterId: string): Promise<void> {
   if (pending) return pendingCharacterId === characterId ? pending : pending.catch(() => {}).then(() => syncContent(characterId));
   pendingCharacterId = characterId;
   contentProgress.value = { characterId, completed: 0, total: 0, percent: 0, detail: "正在获取角色目录…" };
   return pending = (async () => {
-    const response = await fetch(`${apiBaseUrl()}/content/catalog`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+    await connectDesktopUser().catch(() => {});
+    const response = await fetch(`${apiBaseUrl()}/content/catalog`, { headers: await desktopHeaders(), cache: "no-store", signal: AbortSignal.timeout(15_000) });
     if (!response.ok) throw new Error("无法获取角色目录");
     const json = await response.json();
-    await activate(validate(json.data), true, characterId);
+    const catalog = validate(json.data);
+    await pruneRevoked(catalog, characterId);
+    await activate(catalog, true, characterId);
   })().finally(() => { pending = undefined; contentProgress.value = null; });
 }
 

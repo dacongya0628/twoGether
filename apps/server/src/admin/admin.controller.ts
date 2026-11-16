@@ -1,8 +1,8 @@
-import { BadRequestException, Body, Controller, Delete, Get, Header, Param, Post, Put, Res, Sse, UploadedFile, UploadedFiles, UseGuards, UseInterceptors } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, Header, Param, Post, Put, Req, Res, Sse, UploadedFile, UploadedFiles, UseGuards, UseInterceptors } from "@nestjs/common";
 import type { MessageEvent } from "@nestjs/common";
-import { defer, interval, map, merge, type Observable } from "rxjs";
+import { concatMap, defer, interval, map, merge, type Observable } from "rxjs";
 import { FileFieldsInterceptor, FileInterceptor } from "@nestjs/platform-express";
-import type { Response } from "express";
+import type { Request, Response } from "express";
 import { diskStorage } from "multer";
 import { mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { AdminGuard } from "./admin-auth";
 import { ContentService } from "./content.service";
+import { DesktopUsersService } from "../users/desktop-users.service";
 
 const uploads = join(tmpdir(), "twogether-uploads");
 mkdirSync(uploads, { recursive: true });
@@ -22,6 +23,13 @@ export class AdminController {
 
   /** Load editable content and release history. */
   @Get("state") async state() { return { data: await this.content.snapshot() }; }
+
+  /** Preview draft resources using the administrator session rather than public static files. */
+  @Get("files/:filename")
+  async resource(@Param("filename") filename: string, @Res() res: Response) {
+    res.setHeader("Cache-Control", "private, no-store");
+    res.sendFile(await this.content.resource(filename, null, true));
+  }
 
   /** Save one character's metadata. */
   @Put("characters/:id") async character(@Param("id") id: string, @Body() body: Record<string, unknown>) { return { data: await this.content.putCharacter(id, body) }; }
@@ -78,21 +86,33 @@ export class AdminController {
 
 @Controller("content")
 export class PublicContentController {
-  constructor(private readonly content: ContentService) {}
+  constructor(private readonly content: ContentService, private readonly users: DesktopUsersService) {}
 
   /** Push committed revisions and reconnect snapshots; heartbeats keep the proxy connection open. */
   @Sse("events")
   @Header("X-Accel-Buffering", "no")
   events(): Observable<MessageEvent> {
     return merge(
-      defer(async () => ({ data: { revision: (await this.content.catalog()).revision, characterIds: [] } })),
-      this.content.updates.pipe(map((data) => ({ data }))),
+      defer(async () => ({ data: { revision: `${(await this.content.catalog()).revision}:${randomUUID()}`, characterIds: [] } })),
+      this.content.updates.pipe(concatMap(async (data) => {
+        const catalog = await this.content.visibleCatalog();
+        return { data: { ...data, characterIds: data.characterIds.filter((id) => catalog.characters.some((character) => character.id === id)) } };
+      })),
       interval(25_000).pipe(map(() => ({ type: "heartbeat", data: "" }))),
     );
   }
 
   /** Return the published resource catalog for desktop synchronization. */
-  @Get("catalog") async catalog() { return { data: await this.content.catalog() }; }
+  @Get("catalog")
+  @Header("Cache-Control", "private, no-store")
+  async catalog(@Req() req: Request) { return { data: await this.content.visibleCatalog(await this.users.optional(req)) }; }
+
+  /** Check authorization on every archive or preview request, including old known URLs. */
+  @Get("files/:filename")
+  async resource(@Param("filename") filename: string, @Req() req: Request, @Res() res: Response) {
+    res.setHeader("Cache-Control", "private, no-store");
+    res.sendFile(await this.content.resource(filename, await this.users.optional(req)));
+  }
 
   /** Return public installer links, notes and installation instructions. */
   @Get("download") async download() { return { data: await this.content.downloadInfo() }; }

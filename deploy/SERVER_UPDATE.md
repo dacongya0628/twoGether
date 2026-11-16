@@ -94,6 +94,8 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
 
 浏览器打开介绍下载页 `https://twogether.dacongya.cn/`、带收件码的留言页 `/message.html?code=收件码` 和管理端 `/admin/`，按 Ctrl+F5 刷新。正式环境接口使用 `https://twogether.dacongya.cn/api/v1`。验收管理员登录、旧角色和下载保留、资源发布推送、网页留言与反馈入库。
 
+首次部署用户角色权限功能：确认迁移 `20261116130000_desktop_users_access` 已执行；在宝塔网站配置中按 [Nginx 规则](BAOTA_DEPLOY.md) 更新 `/downloads/content/` 并检查重载。此路径必须转发到 `/api/v1/content/files/`，直接静态读取会绕过权限检查，不能继续沿用旧规则。更新脚本不会替你修改宝塔站点配置。服务端和代理更新后，再发布新版桌面安装包。旧版桌面仍可使用公开角色；受限角色需要新版。可在管理端创建受限角色，先用未授权桌面确认不可见、资源地址返回404，再授权该用户确认可见、可下载；撤销后联网同步移除，断网期间保留此前已下载的角色。
+
 若更新失败，在项目根目录查看日志：
 
 ```bash

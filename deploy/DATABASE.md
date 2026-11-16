@@ -56,6 +56,8 @@
 | `SiteSettings` | 安装说明、开发者资料、内容版本及首次导入标记，固定 `id=1` |
 | `ContentCharacter` | 角色；`stage=draft` 为草稿，`stage=published` 为已发布内容 |
 | `ContentAction` | 动作配置、资源路径、校验值；通过 `stage` 和 `characterId` 关联角色 |
+| `DesktopUser` | 自动登记的桌面安装身份、公开用户码、昵称与私密凭据哈希；不需要账号密码 |
+| `CharacterGrant` | 自动用户可使用的角色；角色 `restricted=true` 时校验此授权 |
 | `DesktopRelease` | 桌面安装包及发布历史 |
 | `DesktopUpdate` | 当前更新版本及发布文案，固定 `id=1` |
 | `DesktopUpdateArtifact` | 各平台更新包和安装包地址，`kind=update/installer` |

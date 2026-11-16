@@ -16,12 +16,13 @@ import { InboxHub } from "./inbox.hub";
 import { SendInboxActionDto } from "./dto/send-inbox-action.dto";
 import { SendInboxMessageDto } from "./dto/send-inbox-message.dto";
 import { PrismaService } from "../common/prisma/prisma.service";
+import { DesktopUsersService } from "../users/desktop-users.service";
 
 const CODE_RE = /^[A-Za-z0-9]{6}$/;
 
 @Controller("inbox")
 export class MessagesController {
-  constructor(private readonly hub: InboxHub, private readonly prisma: PrismaService) {}
+  constructor(private readonly hub: InboxHub, private readonly prisma: PrismaService, private readonly users?: DesktopUsersService) {}
 
   /** Public webpage checks whether the desktop pet is listening. */
   @Get(":code/status")
@@ -51,7 +52,7 @@ export class MessagesController {
       req.off("close", onClose);
     };
     req.on("close", onClose);
-    try { await this.hub.subscribe(code, res, characterId, actionIds.split(",")); }
+    try { await this.hub.subscribe(code, res, characterId, actionIds.split(","), await this.users?.optional(req)); }
     catch (error) { req.off("close", onClose); throw error; }
     if (res.destroyed) return;
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
