@@ -80,7 +80,7 @@ test("administrator publication, dynamic capabilities and installer signatures",
     assert.equal((await nextUpdate()).revision, "builtin");
     assert.equal((await call("admin/characters/panda", "PUT", { name: "新伙伴", gender: "female", enabled: true })).status, 200);
     assert.equal((await call("admin/publish", "POST")).status, 400);
-    const png = fs.readFileSync(path.resolve(__dirname, "../apps/desktop/src/assets/characters/female/idle/frame_0001.png"));
+    const png = fs.readFileSync(path.resolve(__dirname, "../deploy/pack-characters/nv/female/idle/frame_0001.png"));
     // Real JPEGs, including EXIF and trailing data, are identified by content rather than filename or MIME.
     const jpg = fs.readFileSync(path.resolve(__dirname, "../apps/say/donate/wx.jpg"));
     const trailingJpg = Buffer.concat([fs.readFileSync(path.resolve(__dirname, "../apps/say/donate/zfb.jpg")), Buffer.from("\n")]);

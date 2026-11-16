@@ -1,6 +1,6 @@
 # 当前项目说明
 
-核对日期：2026-11-15。源码基线：`ad6b9c8`。后续修改请同步本文；当前任务状态见 [交接说明](HANDOFF.md)。
+核对日期：2026-11-16。打包角色目录见下文；当前任务状态见 [交接说明](HANDOFF.md)。
 
 ## 定位与实际边界
 
@@ -53,7 +53,7 @@ pnpm --filter @twogether/shared build
 pnpm dev:desktop
 ```
 
-`prepare-content.cjs` 为新检出目录准备镜像需要的角色种子和管理端依赖。开发网页在 `http://127.0.0.1:5926/`，管理端在 `/admin/`，留言页在 `/message.html?code=收件码`；API 为 `http://127.0.0.1:5926/api/v1`。收件码从桌面分享入口获取，不提交真实私人分享链接。
+`prepare-content.cjs` 读取 `deploy/pack-characters/`，生成角色种子、下载 ZIP，并同步桌面素材镜像与管理端依赖。开发网页在 `http://127.0.0.1:5926/`，管理端在 `/admin/`，留言页在 `/message.html?code=收件码`；API 为 `http://127.0.0.1:5926/api/v1`。收件码从桌面分享入口获取，不提交真实私人分享链接。
 
 `pnpm docker:ps` 查看服务，`pnpm docker:logs` 查看后端日志，`pnpm docker:down` 停止并保留数据卷。开发 Compose 映射宿主机 MySQL 3306、Redis 6379；生产部署使用独立的端口与代理配置，见部署导航。
 
@@ -72,7 +72,7 @@ pnpm --filter @twogether/desktop build
 
 ## 角色资源与桌面行为
 
-- 初始化素材只保留男生、女生的 `idle` 待机，位于 `apps/desktop/src/assets/characters/`；已停用的男生挥手、比心及女生挥手原始帧已清理。旧版本指纹迁移逻辑仍保留，确保线上旧数据可以升级。
+- 打包角色素材放在 `deploy/pack-characters/nan|nv/<角色名>/<动作名>/*.png`：`nan` 男生、`nv` 女生；角色名与动作名即标识与显示名（如 `nan/xiaoming/huishou`）。角色名 / 动作名须小写字母开头，仅字母数字下划线短横线；每个角色必须有 `idle`。增删目录即可控制种子；`prepare-content.cjs` 同步镜像到 `apps/desktop/src/assets/characters/`（生成物，不入库）。桌面运行时仍从服务器同步已发布资源。旧版本指纹迁移逻辑仍保留。
 - 动作通过管理端上传 PNG 序列帧 ZIP：最多 512 帧，ZIP 最大 256 MiB、有效帧累计最大 512 MiB，单帧最大 20 MiB、宽高各不超过 2048px，同动作尺寸一致，按文件名数字顺序播放。
 - 角色 / 动作标识使用小写字母、数字、下划线、短横线，首位为字母；每个启用角色必须有启用且循环的默认动作。上传保存后点击“发布资源”，未变化的内容不新增修订。动作素材与预览文件在 `apps/say/downloads/content/`，桌面缓存到 IndexedDB。
 - 首次使用打开控制面板，由用户选角，不自动选第一个；卡片展示默认动作首帧。发布后通过 SSE 通知桌面同步所选人物，重连补查，失败保留上次完整缓存。

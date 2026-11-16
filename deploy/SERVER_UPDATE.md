@@ -25,7 +25,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File deploy/package-release.ps1 -
 
 ZIP 和同名 `.zip.sha256` 文件输出到项目同级的 `twoGether-releases` 目录，每次文件名带时间戳。
 
-此命令会准备初始角色资源和管理端依赖，包含源码、网页、原始测试素材及下载目录现有文件；不包含 node_modules、dist、Rust target、临时截图、Git 历史、本机 `.env`、管理数据目录和签名私钥。不启动服务、不执行构建或功能测试。首次打包需要先运行 `pnpm install`。
+此命令会按 `deploy/pack-characters/nan|nv/<角色名>/<动作名>/` 准备初始角色资源和管理端依赖，包含源码、网页、原始测试素材及下载目录现有文件；不包含 node_modules、dist、Rust target、临时截图、Git 历史、本机 `.env`、管理数据目录和签名私钥。不启动服务、不执行构建或功能测试。首次打包需要先运行 `pnpm install`。`nan`/`nv` 区分性别，其后路径即角色名与动作名；增删目录即可控制种子内容。已上线库中的角色不会因种子变化自动删除。
 
 `-ServerOnly` 不编译桌面端、不复制 Rust 构建目录里的旧安装包、不重写本地 `latest.json`。桌面程序功能改动需另行提高版本号、编译签名，并在管理端上传发布；本次服务器部署不会把源码变更写入已有安装包。
 
