@@ -10,6 +10,7 @@ for command in docker openssl curl; do
   command -v "$command" >/dev/null || { printf 'Missing command: %s\n' "$command" >&2; exit 1; }
 done
 docker compose version
+sh deploy/fix-web-permissions.sh
 
 # Generate credentials only on first installation; upgrades retain the existing .env.
 if [[ ! -f .env ]]; then

@@ -11,6 +11,8 @@
 
 两种流程都先本地生成同一类型服务器 ZIP 与校验文件，再上传到 `/www/backup/twogether`，各自的服务器命令可原样复用。完整桌面与服务器发布顺序查看 [初始发布操作清单](../deploy/DESKTOP_RELEASE.md#以-001-作为初始发布)；当前桌面版本 `0.0.1` 与是否清空服务器数据是独立事项。
 
+宝塔终端的两种部署命令都必须整块执行，包含开头的 `bash <<'...'` 与最后顶格的结束标记；中途失败按报错处理，不单独补执行剩余正文。日常更新缺少原 `.env` 时会停止，先恢复配置或明确选择完全重新部署。脚本不会自动修改宝塔 Nginx 配置。
+
 | 任务 | 操作文档 |
 | --- | --- |
 | 首次安装、反复完全重新部署、宝塔与 Nginx | [BAOTA_DEPLOY.md](../deploy/BAOTA_DEPLOY.md) |
@@ -18,6 +20,7 @@
 | Windows / Mac 本地打包、GitHub Actions、签名与管理端发布 | [DESKTOP_RELEASE.md](../deploy/DESKTOP_RELEASE.md) |
 | 旧数据迁移、Navicat、表用途与数据库测试 | [DATABASE.md](../deploy/DATABASE.md) |
 | 删除配置后 MySQL 1045、保留或清空数据的处理选择 | [DATABASE.md 故障处理](../deploy/DATABASE.md#删除配置后出现-mysql-1045) |
+| 首页 / 管理端 / 网页图标403，公开网页权限修复 | [BAOTA_DEPLOY.md 网页权限](../deploy/BAOTA_DEPLOY.md#首页管理端或图标-403) |
 
 ## 线上入口与路径
 

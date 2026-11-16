@@ -29,7 +29,7 @@ ZIP 和同名 `.zip.sha256` 文件输出到项目同级的 `twoGether-releases` 
 
 `-ServerOnly` 不编译桌面端、不复制 Rust 构建目录里的旧安装包、不重写本地 `latest.json`。桌面程序功能改动需另行提高版本号、编译签名，并在管理端上传发布；本次服务器部署不会把源码变更写入已有安装包。
 
-资源发布推送需要同时更新服务器和桌面安装包：先部署服务器，再发布新版桌面端。新版桌面端使用 `/api/v1/content/events` SSE 长连接替代10分钟轮询，所选角色更新后自动同步并显示提示；没有修改的资源不会重新发布，未变化的动作继续复用本地资源。现有 Nginx `/api/` 配置已关闭代理缓冲，可直接承载该连接。
+首次上线资源发布推送功能时，需要先更新服务器，再发布包含该功能的桌面安装包；已安装支持该功能的版本后，日常发布角色 / 动作无需重打安装包。新版桌面端使用 `/api/v1/content/events` SSE 长连接替代10分钟轮询，所选角色更新后自动同步并显示提示；没有修改的资源不会重新发布，未变化的动作继续复用本地资源。现有 Nginx `/api/` 配置已关闭代理缓冲，可直接承载该连接。
 
 ## 服务器：上传 ZIP
 
@@ -42,11 +42,14 @@ ZIP 和同名 `.zip.sha256` 文件输出到项目同级的 `twoGether-releases` 
 
 ## 服务器：更新命令
 
-在宝塔终端粘贴以下整个代码块。后续每次上传后都可以原样复用，不用修改版本号或 ZIP 文件名。命令会选择 `/www/backup/twogether` 中修改时间最新的匹配 ZIP，先显示文件名、校验 SHA256，再备份和更新；旧包的重新上传会影响选择顺序。
+在宝塔终端粘贴以下整个代码块，从 `bash <<'TWOGETHER_UPDATE'` 到最后顶格的 `TWOGETHER_UPDATE` 都要包含。后续每次上传后都可以原样复用，不用修改版本号或 ZIP 文件名。命令会选择 `/www/backup/twogether` 中修改时间最新的匹配 ZIP，先显示文件名、校验 SHA256，再备份和更新；旧包的重新上传会影响选择顺序。
 
 ```bash
+bash <<'TWOGETHER_UPDATE'
 (
-set -e
+set -Eeuo pipefail
+trap 'printf "日常更新失败（第 %s 行），请提供上方报错。\n" "$LINENO" >&2' ERR
+umask 077
 cd /www/backup/twogether
 archive="$(ls -1t TwoGether_*_baota_*.zip 2>/dev/null | head -n 1)"
 test -n "$archive" || { echo '没有找到部署 ZIP，已停止。'; exit 1; }
@@ -55,6 +58,7 @@ sha256sum -c "$archive.sha256"
 archive="/www/backup/twogether/$archive"
 
 cd /www/wwwroot/twogether.dacongya.cn
+test -f .env || { echo '缺少原 .env，已停止。请先恢复与现有数据库匹配的配置，或选择完全重新部署。'; exit 1; }
 backup_dir="/www/backup/twogether/before-$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$backup_dir"
 tar --exclude='./node_modules' --exclude='*/node_modules' --exclude='*/target' --exclude='*/dist' --exclude='./.git' --exclude='./releases' --exclude='./tmp' --exclude='./temp' -czf "$backup_dir/project.tar.gz" .
@@ -67,14 +71,21 @@ else
 fi
 
 # 下载文件只补充缺失项，保留线上已有更新清单、安装包和动作资源。
-unzip -n "$archive" 'apps/say/downloads/*' -d .
-unzip -o "$archive" -d . -x 'apps/say/downloads/*'
+if unzip -Z1 "$archive" | grep '^apps/say/downloads/' >/dev/null; then
+  unzip -n "$archive" 'apps/say/downloads/**' -d .
+fi
+unzip -o "$archive" -d . -x 'apps/say/downloads/**'
 bash deploy/update.sh
 printf '\n源码、下载文件及已有 .env 备份：%s\n' "$backup_dir"
 )
+TWOGETHER_UPDATE
 ```
 
-执行中有错误会停止；出现 `Deployment complete` 且健康接口返回 `status: ok`、`database: up` 表示更新脚本已完成。数据库和 `.env` 的另一份备份位置由 `deploy/update.sh` 在最后输出。
+命令不依赖反斜杠续行，正文交给独立 Bash 执行，失败后停止；若粘贴出错，先按 `Ctrl+C`，不要把剩余正文逐行补执行。缺少原 `.env` 时不会继续生成新密码；恢复配置或清空重装的选择见 [MySQL 1045 故障处理](DATABASE.md#删除配置后出现-mysql-1045)。空种子 ZIP 没有下载文件时跳过下载补充，其余更新照常进行。
+
+出现 `Deployment complete` 且健康接口返回 `status: ok`、`database: up` 表示更新脚本已完成。数据库和 `.env` 的另一份备份位置由 `deploy/update.sh` 在最后输出。
+
+新版更新脚本同时恢复公开网页的读取 / 目录遍历权限，防止私有解压后首页、管理端及图标403；配置、隐藏文件与鉴权角色素材保留原权限。旧包已出现403时，按 [网页权限修复](BAOTA_DEPLOY.md#首页管理端或图标-403) 处理，不需要清空数据。
 
 本流程沿用现有 `.env`、Compose 项目目录、数据库卷和管理数据卷；保留线上账号、角色、更新备注和已发布的 Windows/macOS 下载信息。下载目录已有同名文件不会被本地副本覆盖。新增安装包应通过管理端发布，不能只依赖这个解压命令切换线上版本。
 
@@ -89,17 +100,20 @@ printf '\n源码、下载文件及已有 .env 备份：%s\n' "$backup_dir"
 ```bash
 curl -fsS https://twogether.dacongya.cn/api/v1/health
 curl -fsS https://twogether.dacongya.cn/api/v1/content/catalog
-docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
+curl -fsSI https://twogether.dacongya.cn/
+curl -fsSI https://twogether.dacongya.cn/admin/
+curl -fsSI 'https://twogether.dacongya.cn/logo.png?v=20261116'
+(cd /www/wwwroot/twogether.dacongya.cn && docker compose -f docker-compose.yml -f docker-compose.prod.yml ps)
 ```
 
 浏览器打开介绍下载页 `https://twogether.dacongya.cn/`、带收件码的留言页 `/message.html?code=收件码` 和管理端 `/admin/`，按 Ctrl+F5 刷新。正式环境接口使用 `https://twogether.dacongya.cn/api/v1`。验收管理员登录、旧角色和下载保留、资源发布推送、网页留言与反馈入库。
 
 首次部署用户角色权限功能：确认迁移 `20261116130000_desktop_users_access` 已执行；在宝塔网站配置中按 [Nginx 规则](BAOTA_DEPLOY.md) 更新 `/downloads/content/` 并检查重载。此路径必须转发到 `/api/v1/content/files/`，直接静态读取会绕过权限检查，不能继续沿用旧规则。更新脚本不会替你修改宝塔站点配置。服务端和代理更新后，再发布新版桌面安装包。旧版桌面仍可使用公开角色；受限角色需要新版。可在管理端创建受限角色，先用未授权桌面确认不可见、资源地址返回404，再授权该用户确认可见、可下载；撤销后联网同步移除，断网期间保留此前已下载的角色。
 
-若更新失败，在项目根目录查看日志：
+若更新失败，在宝塔终端查看日志：
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml logs --tail=100 server
+(cd /www/wwwroot/twogether.dacongya.cn && docker compose -f docker-compose.yml -f docker-compose.prod.yml logs --tail=100 server)
 ```
 
 本地不能验证服务器的 Nginx、网络、Docker 镜像下载和实际数据库状态；这些以服务器执行结果为准。
@@ -111,21 +125,24 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml logs --tail=100 
 回滚前先核对备份时间、数据文件及目标数据库结构；备份之后的写入不会包含在旧备份内。先停止服务端，按实际备份路径恢复代码与需要的文件：
 
 ```bash
+(
+set -e
 cd /www/wwwroot/twogether.dacongya.cn
 docker compose -f docker-compose.yml -f docker-compose.prod.yml stop server
 tar -xzf /www/backup/twogether/before-实际时间/project.tar.gz -C /www/wwwroot/twogether.dacongya.cn
+)
 ```
 
 若需要一并恢复数据库，使用与该代码兼容的备份；此操作恢复备份中的数据，不会保留之后的业务写入：
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot "$MYSQL_DATABASE"' < /www/backup/twogether/实际备份目录/database.sql
+(cd /www/wwwroot/twogether.dacongya.cn && docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot "$MYSQL_DATABASE"' < /www/backup/twogether/实际备份目录/database.sql)
 ```
 
 确认环境配置和下载文件也已恢复，再启动并检查健康、页面及业务数据：
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --no-deps --wait --wait-timeout 180 server
+(cd /www/wwwroot/twogether.dacongya.cn && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --no-deps --wait --wait-timeout 180 server)
 ```
 
 不能只回退代码就假定迁移已回退；涉及表结构变化时按对应版本的数据兼容性核对。生产恢复需由维护者在确认备份后执行。

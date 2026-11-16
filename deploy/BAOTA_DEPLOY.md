@@ -91,6 +91,9 @@ TWOGETHER_REDEPLOY
 在现有 `server { ... }` 内配置以下内容，保留宝塔的证书、验证和其他必要配置；已有对应段落时修改原段，不重复添加。站点模板参见 [nginx-twogether.dacongya.cn.conf](nginx-twogether.dacongya.cn.conf)。
 
 ```nginx
+root /www/wwwroot/twogether.dacongya.cn/apps/say;
+index index.html index.htm;
+
 client_max_body_size 1040m;
 client_body_timeout 600s;
 
@@ -130,6 +133,35 @@ location = /downloads/latest.json {
 ```bash
 /www/server/nginx/sbin/nginx -t && /etc/init.d/nginx reload
 ```
+
+### 首页、管理端或图标 403
+
+先确认宝塔站点运行目录为 `/apps/say`，配置中的 `root` 与上方一致，默认文档包含 `index.html`；源码根目录没有网站首页，不能作为运行目录。
+
+部署命令的 `umask 077` 用于保护配置与备份，但新解压的网页目录也会缺少 Nginx 的读取 / 遍历权限。新版 [update.sh](update.sh) 自动调用 [fix-web-permissions.sh](fix-web-permissions.sh) 恢复公开网页权限；不修改 `.env`、备份、隐藏文件或通过 API 鉴权的 `downloads/content/`，也不修改文件所有者。
+
+已经部署旧 ZIP 且静态页面均为403时，可先执行下面的修复块，不需重置数据库或重新安装桌面端。它与上述脚本使用相同规则；从起始标记到结束标记整体粘贴：
+
+```bash
+bash <<'TWOGETHER_WEB_PERMISSIONS'
+set -Eeuo pipefail
+cd /www/wwwroot/twogether.dacongya.cn
+test -f apps/say/index.html
+test -f apps/say/admin/index.html
+mkdir -p apps/say/downloads
+chmod a+x -- . apps
+chmod a+rx -- apps/say
+find apps/say -mindepth 1 \( -name '.*' -o -path apps/say/downloads/content \) -prune -o -type d -exec chmod a+rx -- {} +
+find apps/say -mindepth 1 \( -name '.*' -o -path apps/say/downloads/content \) -prune -o -type f -exec chmod a+r -- {} +
+curl -fsSI https://twogether.dacongya.cn/
+curl -fsSI https://twogether.dacongya.cn/admin/
+curl -fsSI 'https://twogether.dacongya.cn/logo.png?v=20261116'
+TWOGETHER_WEB_PERMISSIONS
+```
+
+修复文件权限本身不需要重载 Nginx。若还修改了站点 `root` / `index`，按上方命令检查并重载。若仍403，提供 `tail -n 40 /www/wwwlogs/twogether.dacongya.cn.error.log` 输出，区分上级目录权限、错误运行目录与访问规则；不要反复清空数据库。API 健康检查通过只说明后端正常，不代表 Nginx 能读取页面。
+
+首页、留言页、管理端统一引用 `/logo.png?v=20261116` 作为网页图标，沿用当前品牌图片并更新缓存地址；部署后强制刷新，再确认该图片请求返回200。
 
 ### 管理端素材预览 404
 
