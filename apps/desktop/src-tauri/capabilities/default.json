@@ -28,6 +28,14 @@
     "notification:default",
     "updater:default",
     "dialog:allow-ask",
-    "process:allow-restart"
+    "process:allow-restart",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "http://127.0.0.1:*" },
+        { "url": "http://localhost:*" },
+        { "url": "https://twogether.dacongya.cn/*" }
+      ]
+    }
   ]
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { getVersion } from "@tauri-apps/api/app";
 import { emit, emitTo, listen } from "@tauri-apps/api/event";
 import { Bell, Check, Copy, Eye, EyeOff, Hand, Heart, Inbox, Info, MessageCircle, Plus, RefreshCw, Send, Settings, Smile, Trash2, Users } from "lucide-vue-next";
@@ -555,6 +556,12 @@ async function copyShareUrl() {
     // ignore clipboard failures
   }
 }
+
+/** Open the public message page in the system browser (Tauri blocks target=_blank). */
+async function openSharePage() {
+  if (!shareUrl.value) return;
+  await openUrl(shareUrl.value);
+}
 </script>
 
 <template>
@@ -739,7 +746,7 @@ async function copyShareUrl() {
           <div class="share"><input :value="shareUrl" aria-label="留言链接" readonly /><button type="button" class="icon-button" :title="copied ? '已复制' : '复制链接'" :aria-label="copied ? '已复制' : '复制链接'" @click="copyShareUrl"><Check v-if="copied" :size="18" /><Copy v-else :size="18" /></button></div>
           <p v-if="copied" class="status" role="status">链接已复制</p>
           <div class="onboarding-actions">
-            <a class="button" :href="shareUrl" target="_blank" rel="noopener noreferrer"><MessageCircle :size="16" /> 打开留言页</a>
+            <button type="button" class="button" :disabled="!inboxCode" @click="openSharePage"><MessageCircle :size="16" /> 打开留言页</button>
             <button type="button" class="button" :disabled="selfTestBusy || contentBusy || !!syncProgress || !characterId || !ownerName.trim() || !inboxCode" @click="sendSelfTest"><Send :size="16" />{{ selfTestBusy ? '等待留言…' : selfTestStage === 'error' ? '重试测试留言' : '给自己发测试留言' }}</button>
           </div>
           <p v-if="selfTestStatus" class="status" :class="{ error: selfTestStage === 'error' }" role="status">{{ selfTestStatus }}</p>
