@@ -81,4 +81,10 @@ pnpm --filter @twogether/desktop build
 - 悬停显示当天陪伴与键盘计数，跨日清零、重启接续；陪伴不含睡眠、锁屏和退出时间。键盘计数默认关闭，只记次数、不记录内容；macOS 输入监控授权后需重启。
 - 开发者资料由管理端维护，介绍下载页、留言页及桌面“关于与联系”展示；安装说明保存后生效，无需重新打包。
 
+## 品牌 Logo 与应用图标
+
+- 界面 Logo（控制面板、网页、管理端、留言页）：`apps/desktop/src/assets/logo/logo.png` 与 `apps/say/logo.png`（两处内容保持一致）。
+- 桌面安装包 / 任务栏等图标：`apps/desktop/src-tauri/icons/`（含 `icon.ico`、`icon.icns`、各尺寸 PNG 等）。
+- 更换 Logo：替换上述两份 `logo.png` 后，在 `apps/desktop` 执行 `pnpm exec tauri icon src/assets/logo/logo.png` 重生成 icons；安装包内图标需重新打包后才会更新。
+
 软件打包和更新发布统一见 [桌面发布](../deploy/DESKTOP_RELEASE.md)；后续玩法与素材预算见 [产品规划](PRODUCT_EVOLUTION.md)。
