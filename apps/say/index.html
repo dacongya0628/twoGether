@@ -6,7 +6,7 @@
   <title>TwoGether · 桌面陪伴与下载</title>
   <meta name="description" content="TwoGether，让喜欢的角色陪你度过每一天。选择桌面伙伴，接收朋友留言，安排贴心提醒。下载 Windows 和 macOS 版本。" />
   <link rel="icon" type="image/png" href="/logo.png?v=20261116" />
-  <link rel="stylesheet" href="./say.css?v=016carousel" />
+  <link rel="stylesheet" href="./say.css?v=016platform" />
   <script>
     // Preserve previously shared recipient links after separating the two pages.
     if (new URLSearchParams(location.search).has("code")) location.replace("./message.html" + location.search + location.hash);
@@ -30,8 +30,8 @@
     <div class="page-layout">
       <section id="download" class="download-card">
         <div class="download-head"><div><h2>下载 TwoGether</h2><p>把陪伴带到桌面，朋友的心意随时送达。</p></div><span class="version-pill">暂未发布</span></div>
-        <div class="download-grid"><button class="download-btn win" type="button" disabled><strong>Windows x64</strong><span>暂未发布</span></button><button class="download-btn mac" type="button" disabled><strong>macOS 通用版</strong><span>暂未发布</span></button></div>
-        <p class="download-stats" aria-live="polite"><span>下载 <strong id="download-count">—</strong> 次</span><span>安装 <strong id="install-count">—</strong> 次</span></p>
+        <div class="download-grid"><div class="download-option"><button class="download-btn win" type="button" disabled><strong>Windows x64</strong><span>暂未发布</span></button><p class="download-stats" data-download-platform="windows">下载 — 次 · 安装 — 次</p></div><div class="download-option"><button class="download-btn mac" type="button" disabled><strong>macOS 通用版</strong><span>暂未发布</span></button><p class="download-stats" data-download-platform="macos">下载 — 次 · 安装 — 次</p></div></div>
+        <p class="download-stats" aria-live="polite"><span>累计下载 <strong id="download-count">—</strong> 次</span><span>累计安装 <strong id="install-count">—</strong> 次</span></p>
         <p id="download-status" class="status" role="status" aria-live="polite"></p>
       </section>
       <section class="home-details" aria-label="桌面陪伴">
@@ -61,17 +61,24 @@
     const defaultApi = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) ? location.origin + "/api/v1" : "https://twogether.dacongya.cn/api/v1";
     const apiBase = (params.get("api") || defaultApi).replace(/\/$/, "");
     const status = document.getElementById("download-status");
+    let statistics;
 
-    /** Render the shared download and installation totals. */
+    /** Render per-platform counts beside each installer, retaining historical totals. */
     function showStatistics(data) {
+      statistics = data;
       document.getElementById("download-count").textContent = String(data.downloads);
       document.getElementById("install-count").textContent = String(data.installs);
+      document.querySelectorAll("[data-download-platform]").forEach((element) => {
+        const counts = data.platforms?.[element.dataset.downloadPlatform];
+        element.textContent = `下载 ${counts?.downloads ?? "—"} 次 · 安装 ${counts?.installs ?? "—"} 次`;
+      });
     }
 
     /** Count only downloads whose installer can be reached. */
     async function startDownload(event) {
       event.preventDefault();
       const url = event.currentTarget.href;
+      const platform = event.currentTarget.dataset.platform;
       status.textContent = "";
       try {
         const response = await fetch(url, { method: "HEAD" });
@@ -80,7 +87,7 @@
         status.textContent = "安装包暂不可用，请稍后再试。"; status.className = "status err"; return;
       }
       try {
-        const response = await fetch(apiBase + "/statistics/downloads", { method: "POST" });
+        const response = await fetch(apiBase + "/statistics/downloads", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ platform }) });
         if (response.ok) showStatistics((await response.json()).data);
       } catch { /* Statistics must not block a valid download. */ }
       location.assign(url);
@@ -138,8 +145,13 @@
               link.addEventListener("click", startDownload);
               const option = document.createElement("option"); option.value = platform; option.textContent = `${name} · v${item.version}`; select.append(option);
             } else { link.type = "button"; link.disabled = true; label.textContent = item ? "暂不可用" : "暂未发布"; }
-            link.append(title, label); grid.append(link);
+            const family = platform.startsWith("windows") ? "windows" : platform.startsWith("darwin") ? "macos" : "unknown";
+            link.dataset.platform = family;
+            const option = document.createElement("div"); option.className = "download-option";
+            const counts = document.createElement("p"); counts.className = "download-stats"; counts.dataset.downloadPlatform = family; counts.textContent = "下载 — 次 · 安装 — 次";
+            link.append(title, label); option.append(link, counts); grid.append(option);
           }
+          if (statistics) showStatistics(statistics);
           if (select.options.length) {
             select.addEventListener("change", () => showPackage(select.value));
             document.querySelector(".download-details")?.remove();

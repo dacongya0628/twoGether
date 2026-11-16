@@ -286,16 +286,30 @@ export function subscribeContent(onUpdate: () => Promise<void>): () => void {
   const source = new EventSource(`${apiBaseUrl()}/content/events`);
   let handled = "", closed = false;
   let pendingUpdate = Promise.resolve();
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryDelay = 1000;
+  /** Retry resource failures even when the SSE connection itself remains healthy. */
+  const enqueue = (revision: string) => {
+    pendingUpdate = pendingUpdate.then(async () => {
+      if (closed || revision === handled) return;
+      await onUpdate();
+      handled = revision;
+      retryDelay = 1000;
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+    }).catch(() => {
+      if (closed) return;
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => { retryTimer = undefined; enqueue(revision); }, retryDelay);
+      retryDelay = Math.min(60_000, retryDelay * 2);
+    });
+  };
   source.onmessage = (event) => {
     try {
       const { revision } = JSON.parse(event.data);
       if (typeof revision !== "string" || !revision) return;
-      pendingUpdate = pendingUpdate.then(async () => {
-        if (closed || revision === handled) return;
-        await onUpdate();
-        handled = revision;
-      }).catch(() => {});
+      enqueue(revision);
     } catch { /* Ignore malformed events; the next reconnect snapshot can recover missed updates. */ }
   };
-  return () => { closed = true; source.close(); };
+  return () => { closed = true; clearTimeout(retryTimer); source.close(); };
 }

@@ -169,12 +169,15 @@ model CharacterEvent {
 }
 
 model DownloadCounter {
-  id    Int @id
-  count Int @default(0)
+  id           Int @id
+  count        Int @default(0)
+  windowsCount Int @default(0)
+  macosCount   Int @default(0)
 }
 
 model Installation {
   deviceId  String   @id @db.VarChar(36)
+  platform  String   @default("unknown") @db.VarChar(16)
   createdAt DateTime @default(now())
 }
 

@@ -57,6 +57,8 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .download-head p, .donate-head p { color: var(--muted); font-size: 12px; line-height: 1.8; margin: 8px 0 0; }
 .version-pill { font-size: 11px; color: var(--accent); background: #f6e1ea; padding: 4px 7px; border-radius: 4px; flex-shrink: 0; }
 .download-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 22px; }
+.download-option { min-width: 0; }
+.download-option .download-stats { margin: 8px 0 0; }
 .download-btn { display: flex; flex-direction: column; gap: 4px; width: 100%; min-width: 0; border: 1px solid #e9dbe4; border-radius: 6px; background: #fff; padding: 13px 16px; text-align: left; text-decoration: none; color: var(--ink); overflow-wrap: anywhere; }
 a.download-btn:hover { border-color: #c7869f; background: #fffbfd; }
 .download-btn strong { font-size: 14px; }

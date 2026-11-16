@@ -61,7 +61,8 @@ function selectionFixture() {
   const exports = {};
   let objectId = 0;
   let offline = false;
-  const revoked = [], streams = [];
+  const revoked = [], streams = [], retryTimers = new Map();
+  let timerId = 0;
   let decodes = 0;
   class ResourceURL extends URL {
     static createObjectURL() { return `blob:test-${++objectId}`; }
@@ -79,6 +80,8 @@ function selectionFixture() {
   const source = fs.readFileSync(path.join(desktop, "src/character/content.ts"), "utf8").replaceAll("import.meta.env", "environment");
   vm.runInNewContext(compile(source) + "\nread = cacheRead; write = cacheWrite;", {
     exports, environment: {}, URL: ResourceURL, Image, Blob, Uint8Array, AbortSignal, EventSource, crypto: webcrypto,
+    setTimeout: (callback, delay) => { retryTimers.set(++timerId, { callback, delay }); return timerId; },
+    clearTimeout: id => retryTimers.delete(id),
     cacheRead: async (store, key) => cache[store].get(key),
     cacheWrite: async (store, key, value) => { cache[store].set(key, structuredClone(value)); },
     require: name => name === "../api/client" ? { apiBaseUrl: () => "https://example.test/api/v1" } : name === "../desktop/user" ? { connectDesktopUser: async () => {}, desktopHeaders: async () => ({ Authorization: "Bearer test-installation" }) } : name === "./animations" ? modules : name === "vue" ? local("vue") : { unzip },
@@ -94,7 +97,7 @@ function selectionFixture() {
   });
   const progress = [];
   local("vue").watch(exports.contentProgress, value => progress.push(value ? { ...value } : null), { flush: "sync" });
-  return { ...exports, ...modules, catalog, cache, archives, requests, requestHeaders, revoked, streams, progress, decodes: () => decodes, setOffline: value => { offline = value; } };
+  return { ...exports, ...modules, catalog, cache, archives, requests, requestHeaders, revoked, streams, retryTimers, progress, decodes: () => decodes, setOffline: value => { offline = value; } };
 }
 
 test("authorized private resources and previews send credentials and remain usable offline", async () => {
@@ -283,4 +286,38 @@ test("SSE serializes publications, deduplicates reconnects and retries failed sy
   await new Promise(setImmediate);
   assert.equal(checks, 4);
   assert.equal(source.closed, true);
+});
+
+test("resource failures retry without another SSE event, back off, and stop after closing", async () => {
+  const f = selectionFixture();
+  let attempts = 0;
+  const close = f.subscribeContent(async () => {
+    attempts++;
+    if (attempts < 3) throw new Error("resource unavailable");
+  });
+  f.streams[0].onmessage({ data: JSON.stringify({ revision: "v1" }) });
+  await new Promise(setImmediate);
+  assert.equal(attempts, 1);
+  for (const delay of [1000, 2000]) {
+    const [id, timer] = [...f.retryTimers][0];
+    assert.equal(timer.delay, delay);
+    f.retryTimers.delete(id);
+    timer.callback();
+    await new Promise(setImmediate);
+  }
+  assert.equal(attempts, 3);
+  assert.equal(f.retryTimers.size, 0);
+  f.streams[0].onmessage({ data: JSON.stringify({ revision: "v1" }) });
+  await new Promise(setImmediate);
+  assert.equal(attempts, 3);
+  close();
+  assert.equal(f.retryTimers.size, 0);
+
+  const stopped = selectionFixture();
+  const stop = stopped.subscribeContent(async () => { throw new Error("offline"); });
+  stopped.streams[0].onmessage({ data: JSON.stringify({ revision: "v1" }) });
+  await new Promise(setImmediate);
+  assert.equal(stopped.retryTimers.size, 1);
+  stop();
+  assert.equal(stopped.retryTimers.size, 0);
 });

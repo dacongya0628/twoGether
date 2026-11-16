@@ -11,6 +11,7 @@ const ts = createRequire(path.join(desktop, 'package.json'))('typescript');
 function fixture(saved) {
   const values = new Map(saved ? [['pet', saved]] : []);
   class LazyStore {
+    async entries() { return structuredClone([...values]); }
     async get(key) { return values.get(key); }
     async set(key, value) { values.set(key, value); }
     async save() {}
@@ -89,4 +90,14 @@ test('new and invalid FPS settings use 24 while saved preferences survive upgrad
   assert.equal((await fixture({ fps: 12 }).loadPetState()).fps, 12);
   assert.equal((await fixture({ fps: 18 }).loadPetState()).fps, 18);
   assert.equal((await fixture({ fps: 'bad' }).loadPetState()).fps, 24);
+});
+
+test('concurrent partial settings retain both changes and migrate legacy fields on read', async () => {
+  const f = fixture({ ownerName: 'before', scale: 1, fps: 12, inboxCode: 'ABCDEF' });
+  await Promise.all([f.savePetState({ ownerName: 'after' }), f.savePetState({ scale: 0.5 })]);
+  const state = await f.loadPetState();
+  assert.equal(state.ownerName, 'after');
+  assert.equal(state.scale, 0.5);
+  assert.equal(state.fps, 12);
+  assert.equal(state.inboxCode, 'ABCDEF');
 });

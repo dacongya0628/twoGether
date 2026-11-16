@@ -230,9 +230,10 @@ async function reportInstallation() {
   if (installationReported) return;
   try {
     const deviceId = await ensureInstallId();
+    const platform = /Windows/i.test(navigator.userAgent) ? "windows" : /Macintosh|Mac OS X/i.test(navigator.userAgent) ? "macos" : "unknown";
     await apiRequest("/statistics/installations", {
       method: "POST",
-      body: { deviceId },
+      body: { deviceId, platform },
     });
     installationReported = true;
   } catch {
@@ -413,7 +414,7 @@ onMounted(async () => {
     } catch (error) {
       if (characterId.value && !isQuietTime(quietHours)) {
         noticeQueue.pauseFor(BUBBLE_MS + 500);
-        showBubble("资源同步失败，请在控制面板重试");
+        showBubble("资源同步失败，将自动重试");
       }
       throw error;
     }

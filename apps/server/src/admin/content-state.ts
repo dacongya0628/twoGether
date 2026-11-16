@@ -256,6 +256,7 @@ export class ContentState {
       frames[`frame_${String(index + 1).padStart(4, "0")}.png`] = png;
     });
     const archive = zipSync(frames, { level: 0, mtime: new Date("2020-01-01T00:00:00Z") });
+    if (archive.byteLength > 270 * 1024 * 1024) throw new BadRequestException("动作打包后不能超过270MB，请减少帧数或压缩 PNG 图片后重新上传");
     const sha256 = createHash("sha256").update(archive).digest("hex");
     if (!existsSync(join(this.downloads, "content", `${sha256}.zip`))) writeFileSync(join(this.downloads, "content", `${sha256}.zip`), archive);
     if (!existsSync(join(this.downloads, "content", `${sha256}.png`))) writeFileSync(join(this.downloads, "content", `${sha256}.png`), files[names[0]]);

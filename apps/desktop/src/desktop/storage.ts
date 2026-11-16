@@ -55,7 +55,11 @@ function normalizeFps(value: unknown): number {
 
 /** Load persisted pet window state. */
 export async function loadPetState(): Promise<PetWindowState> {
-  const saved = await store.get<PetWindowState>("pet");
+  const entries = Object.fromEntries(await store.entries());
+  const saved = { ...(entries.pet as Partial<PetWindowState> ?? {}) };
+  for (const key of [...Object.keys(DEFAULT_STATE), "inboxCode"] as (keyof PetWindowState)[]) {
+    if (`pet.${key}` in entries) Object.assign(saved, { [key]: entries[`pet.${key}`] });
+  }
   const merged = { ...DEFAULT_STATE, ...(saved ?? {}) };
   merged.characterId = typeof saved?.characterId === "string" && /^[a-z][a-z0-9_-]{0,39}$/.test(saved.characterId) ? saved.characterId : "";
   merged.fps = normalizeFps(merged.fps);
@@ -67,12 +71,11 @@ export async function loadPetState(): Promise<PetWindowState> {
   return merged;
 }
 
-/** Persist pet window state. */
+/** Save only changed fields so independent writes from both windows cannot overwrite each other. */
 export async function savePetState(state: Partial<PetWindowState>): Promise<void> {
-  const current = await loadPetState();
-  const next = { ...current, ...state };
+  const next = { ...state };
   if (state.reminders) next.reminders = normalizeReminders(state.reminders);
-  await store.set("pet", next);
+  for (const [key, value] of Object.entries(next)) await store.set(`pet.${key}`, value);
   await store.save();
 }
 

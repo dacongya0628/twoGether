@@ -81,10 +81,14 @@
 | `DesktopUpdateArtifact` | 各平台更新包和安装包地址，`kind=update/installer`；更新包记录独立版本、安装说明、更新文案与发布时间快照 |
 | `InboxEvent` | 网页留言与动作请求，以及服务端发送结果 |
 | `Feedback` | 反馈正文、来源及邮件发送状态 |
-| `DownloadCounter` / `Installation` | 下载和安装统计 |
+| `DownloadCounter` / `Installation` | 下载累计与 Windows / macOS 分项；安装按本机安装 ID 去重并记录平台 |
 | `User` 等原有表 | 用户、绑定、消息等原双人互动相关 |
 
 `InboxEvent.status=dispatched` 表示服务端已写入在线连接，不等同于客户端确认展示；`offline` 表示发送时没有可用接收端。`Feedback.mailStatus=failed` 时反馈正文仍然保留。
+
+平台统计迁移为 `20261116170000_platform_statistics`，通过现有日常更新自动执行，无需清空数据库。原下载累计和安装记录保留；历史平台缺失归为 `unknown`，不自动分摊到 Windows / macOS。旧桌面接口继续兼容，新版桌面启动并成功联网后上报平台，可将同一个旧安装记录补齐分类而不增加安装累计。下载页按钮按安装包平台上报，Mac 的不同芯片安装包合计入 macOS。
+
+上线本批修复需先更新服务器与网页、应用上述迁移，再构建并发布递增版本的桌面安装包，以启用平台上报、设置并发保存、留言事务与资源重试。桌面留言 IndexedDB 属于设备本地数据，不在服务端 MySQL 备份中。操作分别见 [服务器日常更新](SERVER_UPDATE.md) 与 [桌面发布](DESKTOP_RELEASE.md)。
 
 接口每次读取数据库。通过 Navicat 编辑草稿后，在管理端发布，才能更新客户端资源并发送 SSE 通知；直接修改已发布表不会自动触发发布通知。不要修改 `SiteSettings.initialized`，否则下次启动会尝试重新导入旧数据。图片和安装包需与数据库一起备份。
 

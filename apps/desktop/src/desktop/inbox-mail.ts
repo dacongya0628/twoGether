@@ -9,6 +9,17 @@ export interface InboxMail {
 
 const MAX_MAILS = 200;
 const store = new LazyStore("inbox-mail.json");
+let database: Promise<IDBDatabase> | undefined;
+
+/** Open shared transactional mail storage without changing the legacy settings file. */
+function db(): Promise<IDBDatabase> {
+  return database ??= new Promise((resolve, reject) => {
+    const request = indexedDB.open("twogether-inbox", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("mail");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
 
 /** Local-day start timestamp (00:00:00). */
 function startOfToday(): number {
@@ -23,9 +34,8 @@ function keepTodayOnly(mails: InboxMail[]): InboxMail[] {
   return mails.filter((item) => item.at >= start);
 }
 
-/** Load today's mail history (newest first); older days are purged. */
-export async function loadMails(): Promise<InboxMail[]> {
-  const saved = await store.get<InboxMail[]>("mails");
+/** Normalize today's bounded history before applying an atomic read-modify-write. */
+function normalizeMails(saved: unknown): InboxMail[] {
   const raw = Array.isArray(saved) ? saved : [];
   const normalized = raw
     .filter((item) => item && typeof item.text === "string")
@@ -36,17 +46,30 @@ export async function loadMails(): Promise<InboxMail[]> {
       read: Boolean(item.read),
     }));
 
-  const today = keepTodayOnly(normalized).sort((a, b) => b.at - a.at);
-  if (today.length !== normalized.length) {
-    await saveMails(today);
-  }
-  return today;
+  return keepTodayOnly(normalized).sort((a, b) => b.at - a.at).slice(0, MAX_MAILS);
 }
 
-/** Persist mail list. */
-async function saveMails(mails: InboxMail[]): Promise<void> {
-  await store.set("mails", mails.slice(0, MAX_MAILS));
-  await store.save();
+/** Serialize arrivals, reads and clearing across windows; import the old list only once. */
+async function updateMails(change: (mails: InboxMail[]) => InboxMail[]): Promise<InboxMail[]> {
+  const legacy = await store.get<InboxMail[]>("mails");
+  const database = await db();
+  return new Promise((resolve, reject) => {
+    const tx = database.transaction("mail", "readwrite");
+    const mail = tx.objectStore("mail");
+    const request = mail.get("mails");
+    let next: InboxMail[];
+    request.onsuccess = () => {
+      next = change(normalizeMails(request.result ?? legacy)).slice(0, MAX_MAILS);
+      mail.put(next, "mails");
+    };
+    tx.oncomplete = () => resolve(next);
+    tx.onerror = tx.onabort = () => reject(tx.error);
+  });
+}
+
+/** Load today's mail history (newest first); older days are purged transactionally. */
+export async function loadMails(): Promise<InboxMail[]> {
+  return updateMails((mails) => mails);
 }
 
 /** Append an incoming mail; returns today's total count after insert. */
@@ -58,9 +81,7 @@ export async function addMail(text: string): Promise<{ mail: InboxMail; totalTod
     at: Date.now(),
     read: false,
   };
-  const list = await loadMails();
-  list.unshift(mail);
-  await saveMails(list);
+  const list = await updateMails((mails) => [mail, ...mails]);
   return { mail, totalToday: list.length };
 }
 
@@ -72,12 +93,10 @@ export async function countTodayMails(): Promise<number> {
 
 /** Mark every today's mail as read. */
 export async function markAllRead(): Promise<void> {
-  const list = await loadMails();
-  if (!list.some((item) => !item.read)) return;
-  await saveMails(list.map((item) => ({ ...item, read: true })));
+  await updateMails((mails) => mails.map((item) => ({ ...item, read: true })));
 }
 
 /** Clear all local mail history. */
 export async function clearMails(): Promise<void> {
-  await saveMails([]);
+  await updateMails(() => []);
 }
