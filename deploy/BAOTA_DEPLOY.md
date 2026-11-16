@@ -13,13 +13,15 @@
 
 1. 在本机项目根目录按 [服务器本地打包](SERVER_UPDATE.md#服务器本地打包) 生成服务器 ZIP 与同名 `.zip.sha256`，两种部署方式使用同一打包命令。
 2. 将两个文件上传到 `/www/backup/twogether`，保留原文件名，不要先手动覆盖站点文件，也不要删除站点目录。
-3. 在宝塔终端的任意目录执行下方整个命令块。每次重新上传后都可以原样复用，命令选择修改时间最新的匹配 ZIP；重新上传旧包也会改变选择顺序，先核对输出的包名。
+3. 在宝塔终端的任意目录执行下方整个命令块，从 `bash <<'TWOGETHER_REDEPLOY'` 到最后单独一行的 `TWOGETHER_REDEPLOY` 都要包含；最后的结束标记必须顶格。每次重新上传后都可以原样复用，命令选择修改时间最新的匹配 ZIP；重新上传旧包也会改变选择顺序，先核对输出的包名。
 
 **本流程会永久清空当前项目的数据库和旧管理数据卷**，包括账号、角色、用户授权、留言、反馈及安装包发布记录。旧源码、下载目录和 `.env` 移到 `/www/backup/twogether/redeploy-时间-编号/project/`，不带回新站点；该文件归档不包含被删除的数据库，不能据此恢复旧记录。需要保留这些记录时使用日常更新。
 
 ```bash
+bash <<'TWOGETHER_REDEPLOY'
 (
-set -e
+set -Eeuo pipefail
+trap 'printf "重新部署失败（第 %s 行），请提供上方报错。\n" "$LINENO" >&2' ERR
 umask 077
 cd /www/backup/twogether
 archive="$(ls -1t TwoGether_*_baota_*.zip 2>/dev/null | head -n 1)"
@@ -39,15 +41,10 @@ test -f "$reset_backup/release/deploy/update.sh"
 
 # 沿用站点目录确定 Compose 项目；配置丢失时也可清理该项目的旧卷。
 if [[ ! -f .env ]]; then touch .env; fi
-docker compose --project-directory "$PWD" \
-  -f "$reset_backup/release/docker-compose.yml" \
-  -f "$reset_backup/release/docker-compose.prod.yml" down --volumes
+docker compose --project-directory "$PWD" -f "$reset_backup/release/docker-compose.yml" -f "$reset_backup/release/docker-compose.prod.yml" down --volumes
 
 # 仅归档项目文件，不清空站点根目录或移动宝塔文件。
-for entry in apps packages docker deploy docs tests .github node_modules admin-data downloads \
-  .env .env.example .dockerignore .gitattributes .gitignore AGENTS.md README.md \
-  build-desktop.cmd docker-compose.yml docker-compose.dev.yml docker-compose.prod.yml \
-  package.json pnpm-lock.yaml pnpm-workspace.yaml; do
+for entry in apps packages docker deploy docs tests .github node_modules admin-data downloads .env .env.example .dockerignore .gitattributes .gitignore AGENTS.md README.md build-desktop.cmd docker-compose.yml docker-compose.dev.yml docker-compose.prod.yml package.json pnpm-lock.yaml pnpm-workspace.yaml; do
   if [[ -e "$entry" || -L "$entry" ]]; then
     mv -- "$entry" "$reset_backup/project/"
   fi
@@ -76,7 +73,10 @@ fi
 bash deploy/update.sh
 printf '\n旧项目文件归档：%s/project\n' "$reset_backup"
 )
+TWOGETHER_REDEPLOY
 ```
+
+该命令不使用反斜杠续行，粘贴时插入空行不会拆断命令；正文交给独立 Bash 执行，失败后停止，不会将剩余正文继续作为宝塔终端的独立命令运行。若曾出现 `.env` 附近的语法错误、`build-desktop.cmd: command not found`、归档路径变成 `/project` 等连续报错，先按 `Ctrl+C` 回到正常提示符，再执行上方完整命令，不要只执行旧命令的后半段。重新执行仍会清空当前项目数据，已生成的旧归档目录保留。
 
 命令先校验并在私有目录完整解压 ZIP，确认必需文件存在后，删除当前 Compose 项目的数据卷，将已知旧项目文件整体归档，再移入新项目；旧 `apps/` 内已从源码删除的文件不会残留。站点根目录的 `.well-known`、`.user.ini`、`.htaccess` 和 `.htpasswd` 保持原样，新包内有同名项也会跳过；实际网页目录 `apps/say/` 原有的这四项也会复制回来，优先沿用线上内容。未列入归档名单且不与新包同名的其他站点文件保留；无需满足空目录条件，不使用清空整个站点的命令。默认使用本项目固定站点目录对应的 Compose 项目；未改过项目名的部署可以直接复用。历史上手动使用过 `-p` / `COMPOSE_PROJECT_NAME` 的部署，需先核对项目名一致。
 
