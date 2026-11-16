@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, Header, Param, Post, Put, Req, Res, Sse, UploadedFile, UploadedFiles, UseGuards, UseInterceptors } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, Header, Param, Post, Put, Query, Req, Res, Sse, UploadedFile, UploadedFiles, UseGuards, UseInterceptors } from "@nestjs/common";
 import type { MessageEvent } from "@nestjs/common";
 import { concatMap, defer, interval, map, merge, type Observable } from "rxjs";
 import { FileFieldsInterceptor, FileInterceptor } from "@nestjs/platform-express";
@@ -125,8 +125,8 @@ export class PublicContentController {
   /** Return a Tauri manifest with this deployment's package URLs, or 204 before a release. */
   @Get("update")
   @Header("Cache-Control", "no-store")
-  async update(@Res({ passthrough: true }) res: Response) {
-    const latest = await this.content.updateInfo();
+  async update(@Res({ passthrough: true }) res: Response, @Query("platform") platform?: string) {
+    const latest = await this.content.updateInfo(platform);
     if (!latest) res.status(204);
     return latest ?? undefined;
   }

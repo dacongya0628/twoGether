@@ -53,14 +53,14 @@
 | 表 | 用途 |
 | --- | --- |
 | `AdminAccount` | 管理员账号，固定 `id=1`；密码采用带盐哈希，不能直接填写明文 |
-| `SiteSettings` | 安装说明、开发者资料、内容版本及首次导入标记，固定 `id=1` |
+| `SiteSettings` | 旧版全局安装说明（兼容保留）、开发者资料、内容版本及首次导入标记，固定 `id=1` |
 | `ContentCharacter` | 角色；`stage=draft` 为草稿，`stage=published` 为已发布内容 |
 | `ContentAction` | 动作配置、资源路径、校验值；通过 `stage` 和 `characterId` 关联角色 |
 | `DesktopUser` | 自动登记的桌面安装身份、公开用户码、昵称与私密凭据哈希；不需要账号密码 |
 | `CharacterGrant` | 自动用户可使用的角色；角色 `restricted=true` 时校验此授权 |
-| `DesktopRelease` | 桌面安装包及发布历史 |
+| `DesktopRelease` | 桌面安装包及发布历史，各版本 / 平台的备注与安装说明草稿 |
 | `DesktopUpdate` | 当前更新版本及发布文案，固定 `id=1` |
-| `DesktopUpdateArtifact` | 各平台更新包和安装包地址，`kind=update/installer` |
+| `DesktopUpdateArtifact` | 各平台更新包和安装包地址，`kind=update/installer`；更新包记录独立版本、安装说明、更新文案与发布时间快照 |
 | `InboxEvent` | 网页留言与动作请求，以及服务端发送结果 |
 | `Feedback` | 反馈正文、来源及邮件发送状态 |
 | `DownloadCounter` / `Installation` | 下载和安装统计 |

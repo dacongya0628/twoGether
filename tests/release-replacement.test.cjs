@@ -5,12 +5,44 @@ const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { createRequire } = require("node:module");
+const { execFileSync } = require("node:child_process");
 
 const server = createRequire(path.resolve(__dirname, "../apps/server/package.json"));
 server("reflect-metadata");
 const { database, databaseTest } = require("./helpers/database.cjs");
 
-test("same-version uploads replace published installers and updater links", databaseTest, async () => {
+// Reapply the upgrade over populated old tables to verify published copy is not taken from drafts.
+test("release instructions migration preserves old published copy independently of drafts", databaseTest, async () => {
+  const db = await database();
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "twogether-release-migration-"));
+  process.env.DOWNLOADS_DIR = path.join(temp, "downloads");
+  try {
+    const date = new Date("2026-11-15T12:00:00Z");
+    await db.prisma.siteSettings.create({ data: { id: 1, initialized: true, instructions: "旧线上安装说明", developerName: "测试", developerEmail: "", wechatQr: "", qqQr: "" } });
+    await db.prisma.desktopRelease.create({ data: { id: "legacy", version: "0.1.3", platform: "windows-x86_64", title: "尚未发布的标题", notes: "草稿备注", url: "/downloads/legacy.exe", signature: "sig", createdAt: date, publishedAt: date, sortOrder: 0 } });
+    await db.prisma.desktopUpdate.create({ data: { id: 1, version: "0.1.3", title: "线上标题", notes: "线上备注", publishedAt: date, artifacts: { create: { kind: "update", platform: "windows-x86_64", url: "/downloads/legacy.exe", signature: "sig" } } } });
+    await db.prisma.$executeRawUnsafe("ALTER TABLE DesktopRelease DROP COLUMN instructions");
+    await db.prisma.$executeRawUnsafe("ALTER TABLE DesktopUpdateArtifact DROP COLUMN version, DROP COLUMN title, DROP COLUMN notes, DROP COLUMN instructions, DROP COLUMN publishedAt");
+    await db.prisma.$executeRawUnsafe("DELETE FROM _prisma_migrations WHERE migration_name = '20261116160000_release_instructions'");
+    const [databaseName] = await db.prisma.$queryRawUnsafe("SELECT DATABASE() AS name");
+    const url = new URL(process.env.TEST_DATABASE_URL); url.pathname = "/" + databaseName.name;
+    execFileSync(process.execPath, [server.resolve("prisma/build/index.js"), "migrate", "deploy"], { cwd: path.resolve(__dirname, "../apps/server"), env: { ...process.env, DATABASE_URL: url.href }, stdio: "pipe" });
+    const content = await db.content();
+    const current = (await content.downloadInfo()).packages["windows-x86_64"];
+    assert.equal(current.instructions, "旧线上安装说明");
+    assert.equal(current.notes, "线上备注");
+    const draft = (await content.snapshot()).releases[0];
+    assert.equal(draft.title, "尚未发布的标题");
+    assert.equal(draft.notes, "草稿备注");
+    assert.equal(draft.instructions, "旧线上安装说明");
+    assert.equal((await content.updateInfo("windows-x86_64")).title, "线上标题");
+  } finally {
+    await db.close();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("same-version uploads stay drafts until publication replaces installer links", databaseTest, async () => {
   const db = await database();
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "twogether-release-test-"));
   process.env.ADMIN_DATA_DIR = path.join(temp, "data");
@@ -50,8 +82,11 @@ test("same-version uploads replace published installers and updater links", data
     assert.equal(replacedWindows.id, windows.id);
     assert.notEqual(replacedWindows.url, windows.url);
     assert.equal((await content.snapshot()).releases.length, 1);
-    assert.equal(fs.existsSync(filePath(windows.url)), false);
+    assert.equal(fs.existsSync(filePath(windows.url)), true);
     assert.deepEqual(fs.readFileSync(filePath(replacedWindows.url)), second);
+    assert((await content.updateInfo()).platforms["windows-x86_64"].url.endsWith(windows.url));
+    await content.publishRelease(replacedWindows.id);
+    assert.equal(fs.existsSync(filePath(windows.url)), false);
     assert((await content.updateInfo()).platforms["windows-x86_64"].url.endsWith(replacedWindows.url));
     assert.equal((await content.updateInfo()).platforms["windows-x86_64"].signature, secondSignature);
 
@@ -64,9 +99,13 @@ test("same-version uploads replace published installers and updater links", data
     const replacedMac = await content.uploadRelease({ version: "0.1.3", platform: "darwin-universal", title: "Mac 2", notes: "", signature: secondSignature }, source, "TwoGether.app.tar.gz", { path: dmgPath, originalname: "TwoGether.dmg" });
     assert.equal(replacedMac.id, mac.id);
     assert.equal((await content.snapshot()).releases.length, 2);
+    assert.equal(fs.existsSync(filePath(mac.url)), true);
+    assert.equal(fs.existsSync(filePath(mac.installerUrl)), true);
+    assert.deepEqual(fs.readFileSync(filePath(replacedMac.installerUrl)), newDmg);
+    assert((await content.downloadInfo()).packages["darwin-universal"].url.endsWith(mac.installerUrl));
+    await content.publishRelease(replacedMac.id);
     assert.equal(fs.existsSync(filePath(mac.url)), false);
     assert.equal(fs.existsSync(filePath(mac.installerUrl)), false);
-    assert.deepEqual(fs.readFileSync(filePath(replacedMac.installerUrl)), newDmg);
     const latest = await content.updateInfo();
     assert(latest.platforms["darwin-aarch64"].url.endsWith(replacedMac.url));
     assert.deepEqual(latest.platforms["darwin-aarch64"], latest.platforms["darwin-x86_64"]);
@@ -141,10 +180,12 @@ test("published manifests restore missing history and remain replaceable after r
     const replacement = await restarted.uploadRelease({ version: "0.0.1", platform: "windows-x86_64", title: "Replacement", notes: "New notes", signature }, source, "replacement.exe");
     assert.equal(replacement.id, windows.id);
     assert(replacement.publishedAt);
+    assert((await restarted.updateInfo()).platforms["windows-x86_64"].url.endsWith(windows.url));
+    await restarted.publishRelease(replacement.id);
     assert((await restarted.updateInfo()).platforms["windows-x86_64"].url.endsWith(replacement.url));
     assert.equal((await restarted.updateInfo()).platforms["windows-x86_64"].signature, signature);
     assert.equal(fs.existsSync(path.join(process.env.DOWNLOADS_DIR, "original.exe")), false);
-    assert.deepEqual((await restarted.updateInfo()).platforms["darwin-aarch64"], { ...latest.platforms["darwin-aarch64"], url: "https://twogether.dacongya.cn/downloads/original.app.tar.gz" });
+    assert.equal((await restarted.updateInfo()).platforms["darwin-aarch64"].url, "https://twogether.dacongya.cn/downloads/original.app.tar.gz");
     assert.deepEqual((await (await db.content()).snapshot()).releases, (await restarted.snapshot()).releases);
 
     // Recover legacy architecture-specific Mac uploads as separate releases.

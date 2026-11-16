@@ -31,6 +31,7 @@ export interface Release {
   platform: string;
   title: string;
   notes: string;
+  instructions?: string;
   url: string;
   signature: string;
   installerUrl?: string;
@@ -51,5 +52,5 @@ export interface AdminState {
   releases: Release[];
   instructions: string;
   developer: DeveloperInfo;
-  latest: { version: string; notes: string; title?: string; pub_date: string; platforms: Record<string, { url: string; signature: string }>; installers?: Record<string, { url: string }> } | null;
+  latest: { version: string; notes: string; title?: string; pub_date: string; platforms: Record<string, { url: string; signature: string; version?: string; title?: string; notes?: string; instructions?: string; pub_date?: string }>; installers?: Record<string, { url: string }> } | null;
 }

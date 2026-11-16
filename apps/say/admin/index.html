@@ -6,9 +6,9 @@
   <meta name="robots" content="noindex, nofollow" />
   <title>TwoGether 管理端</title>
   <link rel="icon" href="../logo.png" />
-  <link rel="stylesheet" href="./admin.css?v=016users" />
+  <link rel="stylesheet" href="./admin.css?v=016releases" />
   <script src="./fflate.js?v=014" defer></script>
-  <script src="./admin.js?v=016users" defer></script>
+  <script src="./admin.js?v=016releases" defer></script>
 </head>
 <body>
   <div id="notice" role="status" aria-live="polite"></div><progress id="progress" max="100" hidden></progress>
@@ -26,12 +26,11 @@
       <a class="brand" href="/admin/"><img src="../logo.png" alt="" /><span><strong>TwoGether</strong><small>管理工作台</small></span></a>
       <h1 id="page-heading" class="sr-only">角色与动作</h1>
       <nav class="tabs" aria-label="管理功能">
-        <button type="button" data-tab="characters" class="active" aria-current="page" title="角色与动作"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#users" /></svg><span>角色与动作</span></button>
+        <button type="button" data-tab="characters" class="active" aria-current="page" title="角色与动作"><svg class="glyph" aria-hidden="true"><use href="./icons.svg?v=016workbench#shapes" /></svg><span>角色与动作</span></button>
         <button type="button" data-tab="users" title="用户管理"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#users" /></svg><span>用户管理</span></button>
         <button type="button" data-tab="releases" title="安装包与更新"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#package" /></svg><span>安装包与更新</span></button>
-        <button type="button" data-tab="instructions" title="安装说明"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#document" /></svg><span>安装说明</span></button>
-        <button type="button" data-tab="developer" title="开发者信息"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#users" /></svg><span>开发者信息</span></button>
-        <button type="button" data-tab="account" title="账号设置"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#users" /></svg><span>账号设置</span></button>
+        <button type="button" data-tab="developer" title="开发者信息"><svg class="glyph" aria-hidden="true"><use href="./icons.svg?v=016workbench#contact-round" /></svg><span>开发者信息</span></button>
+        <button type="button" data-tab="account" title="账号设置"><svg class="glyph" aria-hidden="true"><use href="./icons.svg?v=016workbench#settings-2" /></svg><span>账号设置</span></button>
       </nav>
       <div class="app-commands"><span id="admin-username">管理员</span><a class="icon" href="/" target="_blank" rel="noopener" title="查看网站" aria-label="查看网站"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#external" /></svg></a><button id="logout" class="icon" type="button" title="退出登录" aria-label="退出登录" hidden><svg class="glyph" aria-hidden="true"><use href="./icons.svg#logout" /></svg></button></div>
     </header>
@@ -73,10 +72,6 @@
       <section id="releases" class="view" hidden>
         <div class="page-title"><div><h2>安装包与更新</h2><p id="latest-version" class="muted"></p></div><button id="new-release" class="primary" type="button"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#upload" /></svg>上传安装包</button></div>
         <div class="page-body"><div id="platform-list" class="platform-list"></div><div class="section-title"><h3>上传记录 <span id="release-count" class="count"></span></h3></div><div id="release-list" class="release-list"></div></div>
-      </section>
-      <section id="instructions" class="view" hidden>
-        <div class="page-title"><h2>下载页安装说明</h2><button class="primary" type="submit" form="instructions-form"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#save" /></svg>保存并发布</button></div>
-        <form id="instructions-form" class="page-body"><label>安装说明<textarea name="instructions" rows="16" maxlength="12000" placeholder="填写安装步骤、系统要求和注意事项"></textarea></label></form>
       </section>
       <section id="developer" class="view" hidden>
         <div class="page-title"><h2>开发者信息</h2><button class="primary" type="submit" form="developer-form"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#save" /></svg>保存并发布</button></div>
@@ -127,7 +122,12 @@
   </form></dialog>
   <dialog id="release-dialog"><form id="release-form">
     <div class="dialog-heading"><div><p class="dialog-caption">安装包与更新</p><h2 id="release-dialog-title">上传版本</h2></div><button type="button" class="icon close-dialog" title="关闭" aria-label="关闭"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#close" /></svg></button></div>
-    <div class="fields"><label>版本号<input name="version" required maxlength="30" placeholder="0.1.4" /></label><label>平台<select name="platform"><option value="windows-x86_64">Windows x64</option><option value="darwin-universal">macOS 通用版（Intel / M 系列）</option><option value="darwin-aarch64" hidden>macOS Apple Silicon（旧版）</option><option value="darwin-x86_64" hidden>macOS Intel（旧版）</option><option value="linux-x86_64">Linux x64</option></select></label><label class="wide">更新标题<input name="title" maxlength="120" placeholder="本次更新的名称" /></label><label class="wide">更新备注<textarea name="notes" rows="4" maxlength="12000"></textarea></label><label id="mac-installer-field" class="wide upload-field file-field" hidden>macOS 通用版安装包（.dmg）<input name="installer" type="file" accept=".dmg" disabled /></label><label class="wide upload-field file-field"><span id="release-file-label">Windows 安装包（.exe）</span><input name="file" type="file" accept=".exe" required /></label><label class="wide upload-field file-field">对应 .sig 文件<input name="sigFile" type="file" accept=".sig" /></label><details class="wide upload-field signature-details"><summary>签名内容</summary><label class="signature-label"><span class="sr-only">签名内容</span><textarea name="signature" rows="3" maxlength="4096" required spellcheck="false"></textarea></label></details></div>
+    <div class="fields">
+      <label>版本号<input name="version" required maxlength="30" placeholder="0.1.4" /></label><label>平台<select name="platform"><option value="windows-x86_64">Windows x64</option><option value="darwin-universal">macOS 通用版（Intel / M 系列）</option><option value="darwin-aarch64" hidden>macOS Apple Silicon（旧版）</option><option value="darwin-x86_64" hidden>macOS Intel（旧版）</option><option value="linux-x86_64">Linux x64</option></select></label>
+      <label class="wide">更新标题<input name="title" maxlength="120" placeholder="本次更新的名称" /></label>
+      <label class="release-copy">更新备注<textarea name="notes" rows="5" maxlength="12000"></textarea></label><label class="release-copy">安装说明（选填）<textarea name="instructions" rows="5" maxlength="12000"></textarea></label>
+      <label id="mac-installer-field" class="wide upload-field file-field" hidden>macOS 通用版安装包（.dmg）<input name="installer" type="file" accept=".dmg" disabled /></label><label class="wide upload-field file-field"><span id="release-file-label">Windows 安装包（.exe）</span><input name="file" type="file" accept=".exe" required /></label><label class="wide upload-field file-field">对应 .sig 文件<input name="sigFile" type="file" accept=".sig" /></label><details class="wide upload-field signature-details"><summary>签名内容</summary><label class="signature-label"><span class="sr-only">签名内容</span><textarea name="signature" rows="3" maxlength="4096" required spellcheck="false"></textarea></label></details>
+    </div>
     <div class="dialog-footer"><button type="button" class="close-dialog">取消</button><button class="primary" type="submit"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#save" /></svg>保存版本</button></div>
   </form></dialog>
 </body>

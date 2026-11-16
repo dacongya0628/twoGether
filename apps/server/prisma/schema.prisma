@@ -235,6 +235,7 @@ model DesktopRelease {
   platform     String    @db.VarChar(40)
   title        String    @db.VarChar(120)
   notes        String    @db.Text
+  instructions String    @default("") @db.Text
   url          String    @db.Text
   signature    String    @db.Text
   installerUrl String?   @db.Text
@@ -260,6 +261,11 @@ model DesktopUpdateArtifact {
   platform  String        @db.VarChar(40)
   url       String        @db.Text
   signature String?       @db.Text
+  version   String?       @db.VarChar(30)
+  title     String?       @db.VarChar(120)
+  notes     String?       @db.Text
+  instructions String?    @db.Text
+  publishedAt DateTime?
   update    DesktopUpdate @relation(fields: [updateId], references: [id], onDelete: Cascade)
 
   @@id([updateId, kind, platform])

@@ -52,7 +52,7 @@ export class ContentService implements OnModuleInit {
       const result = operation(content);
       if (write) {
         files.push(...content.obsoleteFiles);
-        if (!isDeepStrictEqual(latest, state.latest)) manifest = state.latest;
+        if (!isDeepStrictEqual(latest, state.latest)) manifest = content.updateInfo();
         if (previous.revision !== state.catalog.revision) {
           const characterIds = [...new Set([...previous.characters, ...state.catalog.characters].map((item) => item.id))]
             .filter((id) => !isDeepStrictEqual(previous.characters.find((item) => item.id === id), state.catalog.characters.find((item) => item.id === id)));
@@ -105,7 +105,7 @@ export class ContentService implements OnModuleInit {
   /** Load public developer contacts from MySQL. */
   developerInfo() { return this.run(false, (content) => content.developerInfo()); }
   /** Load updater metadata from MySQL. */
-  updateInfo() { return this.run(false, (content) => content.updateInfo()); }
+  updateInfo(platform?: string) { return this.run(false, (content) => content.updateInfo(platform)); }
   /** Save developer contacts and their uploaded image paths. */
   putDeveloper(body: Record<string, unknown>, files: Partial<Record<"wechatQr" | "qqQr", Express.Multer.File[]>> = {}) {
     return this.run(true, (content) => content.putDeveloper(body, files));

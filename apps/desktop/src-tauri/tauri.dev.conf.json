@@ -1,7 +1,7 @@
 {
   "plugins": {
     "updater": {
-      "endpoints": ["http://127.0.0.1:5926/api/v1/content/update"],
+      "endpoints": ["http://127.0.0.1:5926/api/v1/content/update?platform={{target}}-{{arch}}"],
       "dangerousInsecureTransportProtocol": true
     }
   }

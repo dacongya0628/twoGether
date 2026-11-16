@@ -63,7 +63,14 @@ export class ContentRepository {
       notes: update.notes, pub_date: update.publishedAt.toISOString(), platforms: {}, installers: {},
     } : null;
     if (latest && update) for (const item of update.artifacts) {
-      if (item.kind === "update") latest.platforms[item.platform] = { url: item.url, signature: item.signature ?? "" };
+      if (item.kind === "update") latest.platforms[item.platform] = {
+        url: item.url, signature: item.signature ?? "",
+        ...(item.version === null ? {} : { version: item.version }),
+        ...(item.title === null ? {} : { title: item.title }),
+        ...(item.notes === null ? {} : { notes: item.notes }),
+        ...(item.instructions === null ? {} : { instructions: item.instructions }),
+        ...(item.publishedAt === null ? {} : { pub_date: item.publishedAt.toISOString() }),
+      };
       else if (item.kind === "installer") latest.installers![item.platform] = { url: item.url };
     }
     return {
@@ -125,7 +132,7 @@ export class ContentRepository {
     for (const [sortOrder, release] of state.releases.entries()) {
       const oldIndex = before?.releases.findIndex((item) => item.id === release.id) ?? -1;
       if (oldIndex === sortOrder && isDeepStrictEqual(before?.releases[oldIndex], release)) continue;
-      const data = { ...release, sortOrder, installerUrl: release.installerUrl ?? null, createdAt: new Date(release.createdAt), publishedAt: release.publishedAt ? new Date(release.publishedAt) : null };
+      const data = { ...release, instructions: release.instructions ?? "", sortOrder, installerUrl: release.installerUrl ?? null, createdAt: new Date(release.createdAt), publishedAt: release.publishedAt ? new Date(release.publishedAt) : null };
       await tx.desktopRelease.upsert({ where: { id: release.id }, create: data, update: data });
     }
     if (!isDeepStrictEqual(before?.latest ?? null, state.latest)) {
@@ -136,7 +143,7 @@ export class ContentRepository {
         await tx.desktopUpdate.upsert({ where: { id: 1 }, create: { id: 1, ...data }, update: data });
         await tx.desktopUpdateArtifact.deleteMany({ where: { updateId: 1 } });
         const artifacts = [
-          ...Object.entries(latest.platforms).map(([platform, artifact]) => ({ updateId: 1, kind: "update", platform, ...artifact })),
+          ...Object.entries(latest.platforms).map(([platform, { pub_date, ...artifact }]) => ({ updateId: 1, kind: "update", platform, ...artifact, publishedAt: pub_date ? new Date(pub_date) : null })),
           ...Object.entries(latest.installers ?? {}).map(([platform, artifact]) => ({ updateId: 1, kind: "installer", platform, url: artifact.url, signature: null })),
         ];
         if (artifacts.length) await tx.desktopUpdateArtifact.createMany({ data: artifacts });

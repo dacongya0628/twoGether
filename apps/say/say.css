@@ -65,6 +65,9 @@ a.download-btn:hover { border-color: #c7869f; background: #fffbfd; }
 .download-copy { border-top: 1px solid #ecdde5; padding-top: 17px; margin-top: 20px; font-size: 12px; line-height: 1.8; overflow-wrap: anywhere; }
 .download-copy h3 { font-size: 12px; margin: 0 0 7px; }
 .download-copy p { margin: 0; white-space: pre-wrap; color: #8b7785; }
+.download-details { margin-top: 20px; border-top: 1px solid #ecdde5; padding-top: 18px; }
+.download-details > label { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 12px; font-weight: 600; }
+.download-details select { max-width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid #ecdde5; border-radius: 6px; background: #fff; color: inherit; font: inherit; }
 .feedback-area { grid-column: 1; grid-row: 2; border-top: 1px solid var(--line); padding-top: 26px; margin-top: 34px; }
 #feedback-text { min-height: 100px; }
 .donate-card { grid-column: 2; grid-row: 2; border-top: 1px solid var(--line); margin-top: 34px; padding-top: 26px; min-width: 0; }
@@ -92,10 +95,17 @@ a.download-btn:hover { border-color: #c7869f; background: #fffbfd; }
 .home-page .message-area { display: none; }
 .home-page .home-intro { display: block; padding: 32px 0 24px; text-align: center; }
 .home-intro h1 { font-family: "Nunito", "Microsoft YaHei", sans-serif; font-size: 38px; font-weight: 800; }
-.companion-gallery { display: flex; justify-content: center; flex-wrap: wrap; gap: 20px; margin-top: 22px; max-height: 182px; overflow-y: auto; }
-.companion-gallery figure { margin: 0; flex: 0 0 108px; }
+.companion-gallery { display: flex; justify-content: center; margin-top: 22px; overflow: hidden; }
+.companion-track, .companion-group { display: flex; flex: 0 0 auto; gap: 20px; }
+.companion-gallery.is-scrolling { justify-content: flex-start; }
+.is-scrolling .companion-track { animation: companion-scroll var(--companion-duration) linear infinite; }
+.companion-gallery:hover .companion-track, .companion-gallery:focus-within .companion-track { animation-play-state: paused; }
+.companion-gallery figure { margin: 0; flex: 0 0 108px; width: 108px; }
 .companion-gallery img { display: block; width: 108px; height: 138px; object-fit: contain; }
 .companion-gallery figcaption { margin-top: 8px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+@keyframes companion-scroll {
+  to { transform: translateX(calc(-1 * var(--companion-distance))); }
+}
 .home-note { color: var(--muted); font-size: 12px; line-height: 1.8; margin: 20px 0 0; }
 .home-page .page-layout { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-top: 0; gap: 30px 48px; }
 .home-page .download-card { grid-column: 1 / -1; padding: 24px 0; border-bottom: 1px solid var(--line); background: transparent; }
@@ -129,11 +139,14 @@ a.download-btn:hover { border-color: #c7869f; background: #fffbfd; }
   .home-page .home-details { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .home-page .home-intro { padding-top: 24px; }
   .home-intro h1 { font-size: 32px; }
-  .companion-gallery { gap: 10px; }
-  .companion-gallery figure { flex-basis: 96px; }
+  .companion-track, .companion-group { gap: 10px; }
+  .companion-gallery figure { flex-basis: 96px; width: 96px; }
   .companion-gallery img { width: 96px; height: 124px; }
   .home-note { font-size: 11px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .btn { transition: none; }
+  .companion-gallery { overflow-x: auto; }
+  .is-scrolling .companion-track { animation: none; }
+  .companion-group[aria-hidden] { display: none; }
 }

@@ -15,6 +15,13 @@ const REMOVED_BUILTIN_ACTIONS: Record<string, string> = {
   "female/wave": "c6cb623d7da59b003649cc67b9170c8ac97b7a10adf5ca065f35caabe3ea6580",
 };
 export const DEFAULT_INSTRUCTIONS = "Windows：下载安装包后双击安装。\nmacOS：下载通用版 DMG，打开后将 TwoGether 拖入应用程序文件夹，适用于 Intel 和苹果 M 系列芯片。";
+const PLATFORM_INSTRUCTIONS: Record<string, string> = {
+  "windows-x86_64": "下载 .exe 安装包，双击并按提示完成安装。",
+  "darwin-universal": "下载通用版 .dmg，打开后将 TwoGether 拖入应用程序文件夹。适用于 Intel 和苹果 M 系列芯片。",
+  "darwin-x86_64": "下载 Intel 版应用压缩包，解压后将 TwoGether 拖入应用程序文件夹。",
+  "darwin-aarch64": "下载 Apple Silicon 版应用压缩包，解压后将 TwoGether 拖入应用程序文件夹。",
+  "linux-x86_64": "下载并解压 .AppImage.tar.gz，为 AppImage 文件添加可执行权限后运行。",
+};
 const PUBLIC_KEY = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDcxOEFFOEU3RUIwMjFGMEUKUldRT0h3THI1K2lLY1NJb241RlcyZWRjdlp3L0UwcGRqUHp6OFgrSFV0WERuSm1idkhudmRVdnkK";
 
 /** Reject malformed management input before it reaches persisted state. */
@@ -43,6 +50,7 @@ export class ContentState {
     this.restorePublishedReleases();
     // Update only the old built-in copy, preserving administrator-edited instructions.
     if (["Windows：下载安装包后双击安装。\nmacOS：下载对应芯片版本，将 TwoGether 拖入应用程序文件夹。", "Windows：下载安装包后双击安装。\nmacOS：安装包发布后，下载对应芯片版本，将 TwoGether 拖入应用程序文件夹。"].includes(this.state.instructions)) this.state.instructions = DEFAULT_INSTRUCTIONS;
+    for (const release of this.state.releases) release.instructions ??= this.state.instructions;
     // Existing characters keep idle as their default without changing published artwork.
     for (const character of [...this.state.characters, ...this.state.catalog.characters]) {
       if (!character.defaultActionId && character.actions.some((action) => action.id === "idle")) character.defaultActionId = "idle";
@@ -93,13 +101,28 @@ export class ContentState {
   }
 
   /** Return a detached snapshot to avoid accidental mutations by request handlers. */
-  snapshot(): AdminState { return { ...structuredClone(this.state), latest: this.updateInfo() }; }
+  snapshot() { return { ...structuredClone(this.state), latest: this.publishedInfo(), defaultInstructions: PLATFORM_INSTRUCTIONS }; }
 
   /** Expose only the last published content to public clients. */
   catalog(): ContentCatalog { return structuredClone(this.state.catalog); }
 
   /** Return current download links and installation copy for the public website. */
-  downloadInfo() { return { latest: this.updateInfo(), instructions: this.state.instructions }; }
+  downloadInfo() {
+    const latest = this.publishedInfo();
+    const packages: Record<string, { url: string; version: string; notes: string; instructions: string }> = {};
+    if (latest) for (const [target, artifact] of Object.entries(latest.platforms)) {
+      const mac = target.startsWith("darwin");
+      const universal = mac && latest.installers?.["darwin-universal"] && latest.platforms["darwin-aarch64"]?.url === latest.platforms["darwin-x86_64"]?.url;
+      if (universal && target === "darwin-x86_64") continue;
+      const platform = universal ? "darwin-universal" : target;
+      packages[platform] = {
+        url: universal ? latest.installers![platform].url : artifact.url,
+        version: artifact.version ?? latest.version, notes: artifact.notes ?? latest.notes,
+        instructions: artifact.instructions || PLATFORM_INSTRUCTIONS[platform] || "",
+      };
+    }
+    return { latest: this.updateInfo(), packages, instructions: this.state.instructions };
+  }
 
   /** Share contact details with all clients using this deployment's image URLs. */
   developerInfo(): DeveloperInfo {
@@ -135,11 +158,32 @@ export class ContentState {
   }
 
   /** Serve package URLs from this deployment even when imported metadata names another origin. */
-  updateInfo(): AdminState["latest"] {
+  private publishedInfo(): AdminState["latest"] {
     const latest = structuredClone(this.state.latest);
     if (!latest) return null;
+    for (const item of Object.values(latest.platforms)) {
+      item.version ??= latest.version;
+      item.title ??= latest.title || "";
+      item.notes ??= latest.notes;
+      item.instructions ??= this.state.instructions;
+      item.pub_date ??= latest.pub_date;
+    }
     for (const item of [...Object.values(latest.platforms), ...Object.values(latest.installers || {})]) item.url = this.publicUrl(item.url);
     return latest;
+  }
+
+  /** Select one platform's published copy; legacy manifests contain only one version. */
+  updateInfo(platform?: string): AdminState["latest"] {
+    const latest = this.publishedInfo();
+    if (!latest) return null;
+    const artifact = platform ? latest.platforms[platform] : undefined;
+    if (platform && !artifact) return null;
+    const version = artifact?.version ?? latest.version;
+    const platforms = Object.fromEntries(Object.entries(latest.platforms).filter(([, item]) => (item.version ?? latest.version) === version));
+    const installers = Object.fromEntries(Object.entries(latest.installers ?? {}).filter(([target]) => target === "darwin-universal"
+      ? platforms["darwin-aarch64"] && platforms["darwin-aarch64"].url === platforms["darwin-x86_64"]?.url
+      : platforms[target]));
+    return { ...latest, version, title: artifact?.title ?? latest.title, notes: artifact?.notes ?? latest.notes, pub_date: artifact?.pub_date ?? latest.pub_date, platforms, installers };
   }
 
   /** Resolve published download paths against the configured local or production website. */
@@ -290,6 +334,7 @@ export class ContentState {
     const platform = text(body.platform, 40);
     if (!PLATFORMS.includes(platform)) throw new BadRequestException("不支持的平台");
     const title = text(body.title, 120, false), notes = text(body.notes, 12_000, false);
+    const instructions = text(body.instructions ?? "", 12_000, false);
     const signature = text(body.signature, 4096);
     const extension = platform.startsWith("windows") ? ".exe" : platform.startsWith("darwin") ? ".app.tar.gz" : ".AppImage.tar.gz";
     if (!originalName.endsWith(extension)) throw new BadRequestException(`该平台需要 ${extension} 更新包`);
@@ -304,16 +349,16 @@ export class ContentState {
     }
     this.verifyInstaller(path, signature);
     const target = platform === "darwin-universal" ? "darwin-aarch64" : platform;
-    const current = this.state.latest?.version === version ? this.state.latest.platforms[target]?.url : undefined;
+    const published = this.state.latest?.platforms[target];
+    const current = (published?.version ?? this.state.latest?.version) === version ? published?.url : undefined;
     const matching = (item: Release) => item.version === version && item.platform === platform;
     const existing = this.state.releases.find((item) => matching(item) && current?.endsWith(item.url))
       ?? this.state.releases.find(matching);
-    const wasCurrent = !!existing && !!current?.endsWith(existing.url);
     const releaseId = existing?.id ?? randomUUID();
     const filename = `TwoGether_${version}_${platform}_${randomUUID()}${extension}`;
     // Uploads and downloads can be on different Docker filesystems.
     copyFileSync(path, join(this.downloads, filename));
-    const release: Release = { id: releaseId, version, platform, title, notes, signature, url: `/downloads/${filename}`, createdAt: new Date().toISOString(), publishedAt: existing?.publishedAt };
+    const release: Release = { id: releaseId, version, platform, title, notes, instructions, signature, url: `/downloads/${filename}`, createdAt: new Date().toISOString(), publishedAt: existing?.publishedAt };
     if (installer) {
       const installerName = `TwoGether_${version}_universal_${randomUUID()}.dmg`;
       copyFileSync(installer.path, join(this.downloads, installerName));
@@ -321,10 +366,10 @@ export class ContentState {
     }
     if (existing) this.state.releases.splice(this.state.releases.indexOf(existing), 1);
     this.state.releases.unshift(release);
-    if (wasCurrent) this.publishRelease(release.id);
     if (existing) {
       for (const url of [existing.url, existing.installerUrl]) {
-        if (url && /^\/downloads\/[^/\\]+$/.test(url)) this.obsoleteFiles.push(join(this.downloads, url.slice("/downloads/".length)));
+        const publishedUrls = [...Object.values(this.state.latest?.platforms ?? {}), ...Object.values(this.state.latest?.installers ?? {})].map((item) => item.url);
+        if (url && !publishedUrls.some((item) => item.endsWith(url)) && /^\/downloads\/[^/\\]+$/.test(url)) this.obsoleteFiles.push(join(this.downloads, url.slice("/downloads/".length)));
       }
     }
     return release;
@@ -335,30 +380,36 @@ export class ContentState {
     const release = this.state.releases.find((item) => item.id === releaseId);
     if (!release) throw new NotFoundException("版本不存在");
     const title = text(body.title, 120, false), notes = text(body.notes, 12_000, false);
-    if (release.title === title && release.notes === notes) return release;
-    Object.assign(release, { title, notes });
+    const instructions = text(body.instructions ?? release.instructions ?? "", 12_000, false);
+    if (release.title === title && release.notes === notes && release.instructions === instructions) return release;
+    Object.assign(release, { title, notes, instructions });
     return release;
   }
 
-  /** Atomically publish updater metadata while retaining other platforms of the same version. */
+  /** Publish immutable per-platform copy without discarding other platform downloads. */
   publishRelease(releaseId: string) {
     const release = this.state.releases.find((item) => item.id === releaseId);
     if (!release) throw new NotFoundException("版本不存在");
-    const platforms = this.state.latest?.version === release.version ? { ...this.state.latest.platforms } : {};
-    const installers = this.state.latest?.version === release.version ? { ...this.state.latest.installers } : {};
+    const current = this.publishedInfo();
+    const platforms = { ...current?.platforms };
+    const installers = { ...current?.installers };
     const targets = release.platform === "darwin-universal" ? ["darwin-aarch64", "darwin-x86_64"] : [release.platform];
-    for (const platform of targets) platforms[platform] = { url: this.publicUrl(release.url), signature: release.signature };
-    if (release.installerUrl) installers[release.platform] = { url: this.publicUrl(release.installerUrl) };
-    const next = { version: release.version, title: release.title, notes: [release.title, release.notes].filter(Boolean).join("\n\n"), platforms, installers };
-    const current = this.updateInfo();
-    if (current) {
-      const { pub_date: _publishedAt, ...metadata } = current;
-      if (isDeepStrictEqual(metadata, next)) return current;
-    }
+    const notes = [release.title, release.notes].filter(Boolean).join("\n\n");
+    const instructions = release.instructions || PLATFORM_INSTRUCTIONS[release.platform];
+    const previous = platforms[targets[0]];
+    const metadata = { url: this.publicUrl(release.url), signature: release.signature, version: release.version, title: release.title, notes, instructions };
+    if (previous && isDeepStrictEqual({ ...previous, pub_date: undefined }, { ...metadata, pub_date: undefined }) && (!release.installerUrl || installers[release.platform]?.url === this.publicUrl(release.installerUrl))) return this.updateInfo(targets[0]);
     release.publishedAt = new Date().toISOString();
+    for (const platform of targets) platforms[platform] = { ...metadata, pub_date: release.publishedAt };
+    if (release.platform.startsWith("darwin")) delete installers["darwin-universal"];
+    if (release.installerUrl) installers[release.platform] = { url: this.publicUrl(release.installerUrl) };
+    const next = { version: release.version, title: release.title, notes, platforms, installers };
     this.state.latest = { ...next, pub_date: release.publishedAt };
-    this.state.latest = this.updateInfo();
-    return this.state.latest;
+    const referenced = [...this.state.releases.flatMap((item) => [item.url, item.installerUrl]), ...Object.values(platforms).map((item) => item.url), ...Object.values(installers).map((item) => item.url)].filter(Boolean);
+    for (const url of [previous?.url, ...(release.platform.startsWith("darwin") ? [current?.installers?.["darwin-universal"]?.url] : [])]) {
+      if (url && !referenced.some((item) => this.publicUrl(item!) === this.publicUrl(url))) this.obsoleteFiles.push(join(this.downloads, new URL(url, "https://twogether.dacongya.cn").pathname.slice("/downloads/".length)));
+    }
+    return this.updateInfo(targets[0]);
   }
 
   /** Save installation instructions independently of program release versions. */

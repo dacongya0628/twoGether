@@ -36,7 +36,9 @@ async function refreshUsers() {
   }
   for (const user of users) {
     const row = node("tr");
-    for (const text of [user.code, user.nickname, user.enabled ? "允许" : "停用", String(user.grants.length), new Date(user.lastSeenAt).toLocaleString()]) row.append(node("td", text));
+    row.append(node("td", user.code, "user-code"), node("td", user.nickname));
+    const status = node("td"); status.append(node("span", user.enabled ? "允许" : "停用", `badge${user.enabled ? "" : " neutral"}`)); row.append(status);
+    row.append(node("td", String(user.grants.length)), node("td", new Date(user.lastSeenAt).toLocaleString()));
     const actions = node("td"); actions.append(command("角色授权", () => openUser(user), "", "edit")); row.append(actions); list.append(row);
   }
 }
@@ -240,19 +242,20 @@ function render() {
     const action = character.actions.find((item) => item.id === editingAction) || character.actions.find((item) => item.id === (character.defaultActionId ?? "idle")) || character.actions[0];
     if (action) openAction(action); else closeAction();
   } else closeAction();
-  $("#latest-version").textContent = state.latest ? `当前更新版本 v${state.latest.version}` : "尚未发布安装包";
+  $("#latest-version").textContent = state.latest ? "各平台独立发布" : "尚未发布安装包";
   const platforms = $("#platform-list"); platforms.replaceChildren();
   for (const [platform, name] of Object.entries(platformNames)) {
     if (platform === "darwin-aarch64" || platform === "darwin-x86_64") continue;
     const item = node("div", undefined, "platform-item");
     const copy = node("div", undefined, "platform-copy");
     const published = platform === "darwin-universal" ? state.latest?.installers?.[platform] : state.latest?.platforms[platform];
+    const target = platform === "darwin-universal" ? "darwin-aarch64" : platform;
+    const artifact = state.latest?.platforms[target];
     const pending = state.releases.some((release) => release.platform === platform && !release.publishedAt);
-    copy.append(node("strong", name), node("span", published ? `已发布 v${state.latest.version}` : pending ? "待发布" : "未上传", `badge${published ? "" : pending ? " draft" : " neutral"}`));
+    copy.append(node("strong", name), node("span", published ? `已发布 v${artifact?.version ?? state.latest.version}` : pending ? "待发布" : "未上传", `badge${published ? "" : pending ? " draft" : " neutral"}`));
     const commands = node("div", undefined, "commands");
     if (published) { const link = node("a", "下载安装包", "button"); link.prepend(icon("download")); link.href = published.url; link.setAttribute("download", ""); commands.append(link); }
-    const target = platform === "darwin-universal" ? "darwin-aarch64" : platform;
-    const current = state.releases.find((release) => release.platform === platform && release.version === state.latest?.version && state.latest.platforms[target]?.url.endsWith(release.url));
+    const current = state.releases.find((release) => release.platform === platform && release.version === (artifact?.version ?? state.latest?.version) && artifact?.url.endsWith(release.url));
     if (current) commands.append(command("替换安装包", () => openRelease(current, true), "", "upload"));
     if (commands.childElementCount) copy.append(commands);
     item.append(icon(platform.startsWith("windows") ? "monitor" : "laptop"), copy); platforms.append(item);
@@ -264,8 +267,10 @@ function render() {
     const row = node("article", undefined, "release");
     const meta = node("div");
     const target = release.platform === "darwin-universal" ? "darwin-aarch64" : release.platform;
-    const current = state.latest?.version === release.version && state.latest.platforms[target]?.url.endsWith(release.url);
-    meta.append(node("strong", `v${release.version}`), node("span", current ? "当前发布" : release.publishedAt ? "曾发布" : "未发布", `badge${release.publishedAt ? "" : " draft"}`), node("small", platformNames[release.platform] || release.platform), node("small", new Date(release.createdAt).toLocaleString()));
+    const artifact = state.latest?.platforms[target];
+    const current = (artifact?.version ?? state.latest?.version) === release.version && artifact?.url.endsWith(release.url);
+    const changed = current && (artifact.title !== release.title || artifact.notes !== [release.title, release.notes].filter(Boolean).join("\n\n") || artifact.instructions !== (release.instructions || state.defaultInstructions[release.platform]));
+    meta.append(node("strong", `v${release.version}`), node("span", changed ? "有未发布修改" : current ? "当前发布" : release.publishedAt ? "曾发布" : "未发布", `badge${changed || !release.publishedAt ? " draft" : ""}`), node("small", platformNames[release.platform] || release.platform), node("small", new Date(release.createdAt).toLocaleString()));
     const copy = node("div"); copy.append(node("h2", release.title || "未设置更新标题"), node("p", release.notes || "暂无更新备注"));
     const commands = node("div", undefined, "commands");
     commands.append(command("编辑或替换", () => openRelease(release), "", "edit"), command("发布更新", () => run(async () => {
@@ -275,7 +280,6 @@ function render() {
     const link = node("a", release.platform.startsWith("darwin") && !release.installerUrl ? "下载更新包" : "下载安装包", "button"); link.prepend(icon("download")); link.href = release.installerUrl || release.url; link.setAttribute("download", ""); commands.append(link);
     row.append(meta, copy, commands); releases.append(row);
   }
-  $("#instructions-form").elements.instructions.value = state.instructions;
   const developerForm = $("#developer-form");
   developerForm.elements.name.value = state.developer.name;
   developerForm.elements.email.value = state.developer.email;
@@ -445,6 +449,7 @@ function openCharacter(character) {
 function updateReleaseFileType() {
   const form = $("#release-form");
   const platform = form.elements.platform.value;
+  form.elements.instructions.placeholder = state.defaultInstructions[platform] || "";
   const extension = platform.startsWith("windows") ? ".exe" : platform.startsWith("darwin") ? ".app.tar.gz" : ".AppImage.tar.gz";
   form.elements.file.accept = extension;
   const replacing = form.elements.file.required || !!form.elements.file.files[0];
@@ -462,7 +467,7 @@ function openRelease(release, replace = false) {
   clearReleaseSignature();
   $("#release-dialog-title").textContent = replace ? "替换安装包" : release ? "编辑或替换安装包" : "上传版本";
   $(".signature-details").open = false;
-  for (const name of ["version", "platform", "title", "notes"]) if (release) form.elements[name].value = release[name];
+  for (const name of ["version", "platform", "title", "notes", "instructions"]) if (release) form.elements[name].value = release[name] || "";
   form.elements.version.readOnly = !!release;
   form.elements.platform.disabled = !!release;
   form.elements.file.required = !release || replace;
@@ -585,11 +590,8 @@ $("#release-form").addEventListener("submit", (event) => { event.preventDefault(
     if (form.elements.file.files[0].size > 512 * 1024 * 1024) throw new Error("安装包不能超过512MB");
     if (form.elements.installer.files[0]?.size > 512 * 1024 * 1024) throw new Error("DMG 安装包不能超过512MB");
     await upload("/releases", data);
-  } else await request(`/releases/${editingRelease}`, "PUT", { title: form.elements.title.value, notes: form.elements.notes.value });
-  $("#release-dialog").close(); await refresh(); notify("安装包已保存");
-}); });
-$("#instructions-form").addEventListener("submit", (event) => { event.preventDefault(); const instructions = event.currentTarget.elements.instructions.value; run(async () => {
-  await request("/instructions", "PUT", { instructions }); await refresh(); notify("安装说明已发布");
+  } else await request(`/releases/${editingRelease}`, "PUT", { title: form.elements.title.value, notes: form.elements.notes.value, instructions: form.elements.instructions.value });
+  $("#release-dialog").close(); await refresh(); notify("已保存，发布更新后生效");
 }); });
 for (const field of ["wechatQr", "qqQr"]) {
   $("#developer-form").elements[field].addEventListener("change", () => { void previewContact(field); });

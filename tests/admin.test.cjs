@@ -249,6 +249,37 @@ test("administrator publication, dynamic capabilities and installer signatures",
     const localRestored = await db.content();
     assert((await localRestored.updateInfo()).platforms["darwin-aarch64"].url.startsWith("http://127.0.0.1:5926/"));
     delete process.env.PUBLIC_ORIGIN;
+    // Saving platform copy must not leak drafts into downloads or updater prompts.
+    const beforeCopy = (await call("content/download")).data.packages;
+    const customCopy = { title: "Windows 专属更新", notes: "仅 Windows 的改动", instructions: "Windows 专属安装步骤" };
+    assert.equal((await call(`admin/releases/${release.data.id}`, "PUT", { ...customCopy, instructions: "x".repeat(12001) })).status, 400);
+    assert.equal((await call(`admin/releases/${release.data.id}`, "PUT", customCopy)).status, 200);
+    assert.deepEqual((await call("content/download")).data.packages, beforeCopy);
+    await call(`admin/releases/${release.data.id}/publish`, "POST");
+    const afterCopy = (await call("content/download")).data.packages;
+    assert.equal(afterCopy["windows-x86_64"].instructions, customCopy.instructions);
+    assert.equal(afterCopy["windows-x86_64"].notes, `${customCopy.title}\n\n${customCopy.notes}`);
+    assert.deepEqual(afterCopy["darwin-universal"], beforeCopy["darwin-universal"]);
+    assert.match(afterCopy["darwin-universal"].instructions, /dmg/);
+    const windowsUpdate = await (await fetch(`${base}/api/v1/content/update?platform=windows-x86_64`)).json();
+    const macUpdate = await (await fetch(`${base}/api/v1/content/update?platform=darwin-aarch64`)).json();
+    assert.equal(windowsUpdate.notes, afterCopy["windows-x86_64"].notes);
+    assert.equal(macUpdate.notes, beforeCopy["darwin-universal"].notes);
+    assert.equal((await fetch(`${base}/api/v1/content/update?platform=unknown`)).status, 204);
+    // Publishing a later Windows release retains Mac downloads and both historical records.
+    form.delete("installer"); form.set("platform", "windows-x86_64"); form.set("version", "0.1.4");
+    form.set("file", new Blob([installer]), "next.exe"); form.set("instructions", "");
+    const nextRelease = await call("admin/releases", "POST", form);
+    assert.equal(nextRelease.status, 201);
+    await call(`admin/releases/${nextRelease.data.id}/publish`, "POST");
+    const nextDownloads = (await call("content/download")).data.packages;
+    assert.equal(nextDownloads["windows-x86_64"].version, "0.1.4");
+    assert.match(nextDownloads["windows-x86_64"].instructions, /exe/);
+    assert.deepEqual(nextDownloads["darwin-universal"], beforeCopy["darwin-universal"]);
+    assert.equal((await (await fetch(`${base}/api/v1/content/update?platform=darwin-x86_64`)).json()).version, "0.1.3");
+    assert.equal((await (await fetch(`${base}/api/v1/content/update?platform=windows-x86_64`)).json()).version, "0.1.4");
+    assert.equal((await call("admin/state")).data.releases.length, 3);
+    assert.deepEqual((await (await db.content()).downloadInfo()).packages, nextDownloads);
     // Check account edits, persistence and session revocation through the guarded API.
     assert.equal((await call("admin/account", "GET", undefined, false)).status, 401);
     assert.equal((await call("admin/account", "PUT", {}, false)).status, 401);

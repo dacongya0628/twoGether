@@ -6,7 +6,7 @@
   <title>TwoGether · 桌面陪伴与下载</title>
   <meta name="description" content="TwoGether，让喜欢的角色陪你度过每一天。选择桌面伙伴，接收朋友留言，安排贴心提醒。下载 Windows 和 macOS 版本。" />
   <link rel="icon" type="image/png" href="./logo.png" />
-  <link rel="stylesheet" href="./say.css?v=0147" />
+  <link rel="stylesheet" href="./say.css?v=016carousel" />
   <script>
     // Preserve previously shared recipient links after separating the two pages.
     if (new URLSearchParams(location.search).has("code")) location.replace("./message.html" + location.search + location.hash);
@@ -92,11 +92,35 @@
         const response = await fetch(apiBase + "/content/download", { cache: "no-store" });
         if (!response.ok) throw new Error();
         const { data } = await response.json();
-        if (data.latest) {
-          document.querySelector(".version-pill").textContent = "v" + data.latest.version;
+        if (data.latest || Object.keys(data.packages || {}).length) {
+          const packages = data.packages || {};
+          if (!data.packages) for (const [platform, artifact] of Object.entries(data.latest.platforms || {})) {
+            if (platform.startsWith("darwin") && data.latest.installers?.["darwin-universal"]) {
+              packages["darwin-universal"] = { ...data.latest.installers["darwin-universal"], version: data.latest.version, notes: data.latest.notes, instructions: data.instructions };
+            } else packages[platform] = { ...artifact, version: data.latest.version, notes: data.latest.notes, instructions: data.instructions };
+          }
+          const versions = [...new Set(Object.values(packages).map((item) => item.version))];
+          document.querySelector(".version-pill").textContent = versions.length === 1 ? "v" + versions[0] : "按平台发布";
           const grid = document.querySelector(".download-grid"); grid.replaceChildren();
-          for (const [platform, name] of Object.entries({ "windows-x86_64": "Windows x64", "darwin-universal": "macOS 通用版", "linux-x86_64": "Linux x64" })) {
-            const item = platform === "darwin-universal" ? data.latest.installers?.[platform] : data.latest.platforms?.[platform];
+          const details = document.createElement("div"); details.className = "download-details";
+          const chooser = document.createElement("label"); chooser.textContent = "安装与更新";
+          const select = document.createElement("select"); select.setAttribute("aria-label", "查看平台安装与更新说明"); chooser.append(select); details.append(chooser);
+          /** Show only the selected published package's copy. */
+          function showPackage(platform) {
+            select.value = platform;
+            details.querySelectorAll(".download-copy").forEach((item) => item.remove());
+            const item = packages[platform];
+            for (const [title, content] of [["安装说明", item?.instructions], ["更新内容", item?.notes]]) {
+              if (!content?.trim()) continue;
+              const block = document.createElement("section"); block.className = "download-copy";
+              const heading = document.createElement("h3"); heading.textContent = title;
+              const copy = document.createElement("p"); copy.textContent = content;
+              block.append(heading, copy); details.append(block);
+            }
+          }
+          for (const [platform, name] of Object.entries({ "windows-x86_64": "Windows x64", "darwin-universal": "macOS 通用版", "darwin-aarch64": "macOS Apple Silicon", "darwin-x86_64": "macOS Intel", "linux-x86_64": "Linux x64" })) {
+            const item = packages[platform];
+            if ((platform === "darwin-aarch64" || platform === "darwin-x86_64") && !item) continue;
             if (platform.startsWith("linux") && !item) continue;
             let url;
             if (item?.url) {
@@ -109,18 +133,20 @@
             const title = document.createElement("strong"); title.textContent = name;
             const label = document.createElement("span");
             if (url) {
-              link.href = url; link.download = ""; label.textContent = platform === "darwin-universal" ? "安装包 · .dmg" : "下载安装包";
+              link.href = url; link.download = ""; label.textContent = `v${item.version} · ${platform === "darwin-universal" ? ".dmg" : "下载"}`;
+              link.addEventListener("click", () => showPackage(platform));
               link.addEventListener("click", startDownload);
+              const option = document.createElement("option"); option.value = platform; option.textContent = `${name} · v${item.version}`; select.append(option);
             } else { link.type = "button"; link.disabled = true; label.textContent = item ? "暂不可用" : "暂未发布"; }
             link.append(title, label); grid.append(link);
           }
-        }
-        for (const [title, content] of [["安装说明", data.instructions], ["更新内容", data.latest?.notes]]) {
-          if (!content?.trim()) continue;
-          const block = document.createElement("section"); block.className = "download-copy";
-          const heading = document.createElement("h3"); heading.textContent = title;
-          const copy = document.createElement("p"); copy.textContent = content;
-          block.append(heading, copy); document.querySelector(".download-card").append(block);
+          if (select.options.length) {
+            select.addEventListener("change", () => showPackage(select.value));
+            document.querySelector(".download-details")?.remove();
+            document.querySelector(".download-card").append(details);
+            const preferred = /Mac/i.test(navigator.platform) ? "darwin-universal" : /Linux/i.test(navigator.platform) ? "linux-x86_64" : "windows-x86_64";
+            showPackage([...select.options].some((item) => item.value === preferred) ? preferred : select.options[0].value);
+          }
         }
       } catch { status.textContent = "无法获取下载信息，请稍后刷新重试。"; status.className = "status err"; }
     }
@@ -131,14 +157,35 @@
         const response = await fetch(apiBase + "/content/catalog", { cache: "no-store" });
         if (!response.ok) return;
         const { data } = await response.json();
+        const gallery = document.getElementById("companion-gallery");
+        const track = document.createElement("div"), group = document.createElement("div");
+        track.className = "companion-track"; group.className = "companion-group";
+        track.append(group); gallery.replaceChildren(track);
+        /** Duplicate one full row only when it overflows, keeping the loop seamless. */
+        function updateCarousel() {
+          track.querySelector("[aria-hidden]")?.remove();
+          const distance = group.getBoundingClientRect().width + parseFloat(getComputedStyle(track).gap);
+          const scrolling = group.getBoundingClientRect().width > gallery.clientWidth;
+          gallery.classList.toggle("is-scrolling", scrolling);
+          if (scrolling) {
+            const copy = group.cloneNode(true); copy.setAttribute("aria-hidden", "true");
+            track.append(copy);
+            track.style.setProperty("--companion-distance", distance + "px");
+            track.style.setProperty("--companion-duration", distance / 32 + "s");
+            gallery.tabIndex = 0;
+          } else gallery.removeAttribute("tabindex");
+        }
         for (const character of data.characters || []) {
           const action = character.actions.find((item) => item.id === (character.defaultActionId || "idle"));
           if (!action || !/^[a-f0-9]{64}$/.test(action.sha256)) continue;
           const figure = document.createElement("figure"), image = document.createElement("img"), caption = document.createElement("figcaption");
           image.src = "/downloads/content/" + action.sha256 + ".png"; image.alt = character.name + "默认动作第一帧";
-          image.addEventListener("error", () => figure.remove(), { once: true });
-          caption.textContent = character.name; figure.append(image, caption); document.getElementById("companion-gallery").append(figure);
+          image.addEventListener("error", () => { figure.remove(); updateCarousel(); }, { once: true });
+          caption.textContent = character.name; figure.append(image, caption); group.append(figure);
         }
+        const observer = new ResizeObserver(updateCarousel);
+        observer.observe(gallery); observer.observe(group);
+        updateCarousel();
       } catch { /* Downloads remain available without the character catalog. */ }
     }
 
