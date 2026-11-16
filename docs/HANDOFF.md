@@ -15,7 +15,7 @@
 - 今日：桌面「打开留言页」改为 opener 调系统浏览器；本地测试桌面版本 `0.0.1`。
 - 今日：人物窗留言/提醒气泡样式贴合面板粉系（浅粉底、圆角、圆点尾、短出现动画）；并修复命中区域导致的气泡裁切。
 - 今日：全部数据表与字段增加 MySQL 中文 COMMENT（迁移 `20261116000000_add_table_column_comments`）；部署后 Navicat 可见。
-- 今日：品牌 Logo 换成双桌宠通用款；desktop/say 的 logo.png 与全部 `src-tauri/icons`（含 ico/icns）已同步。
+- 今日：品牌 Logo 已换成用户提供的 `logo.png`；desktop/say 与全部 `src-tauri/icons` 已同步。
 
 ## 验证与发布状态
 
