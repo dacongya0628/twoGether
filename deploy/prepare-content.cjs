@@ -13,7 +13,7 @@ const ID = /^[a-z][a-z0-9_-]{0,39}$/;
 const GENDERS = { nan: "male", nv: "female" };
 fs.mkdirSync(output, { recursive: true });
 fs.mkdirSync(seed, { recursive: true });
-if (!fs.existsSync(packRoot)) throw new Error(`缺少打包角色目录: ${packRoot}`);
+fs.mkdirSync(packRoot, { recursive: true });
 
 /** Copy pack characters into the desktop mirror without relying on fs.cpSync. */
 function copyDir(source, target) {
@@ -80,8 +80,9 @@ for (const genderKey of fs.readdirSync(packRoot).sort()) {
     catalog.characters.push(character);
   }
 }
-if (!catalog.characters.length) throw new Error("deploy/pack-characters 下没有可打包角色");
-catalog.revision = crypto.createHash("sha256").update(JSON.stringify(catalog.characters)).digest("hex");
+catalog.revision = catalog.characters.length
+  ? crypto.createHash("sha256").update(JSON.stringify(catalog.characters)).digest("hex")
+  : "empty";
 fs.writeFileSync(path.join(seed, "catalog.json"), JSON.stringify(catalog, null, 2));
 const fflateDir = path.dirname(serverRequire.resolve("fflate/package.json"));
 fs.copyFileSync(path.join(fflateDir, "umd/index.js"), path.join(root, "apps/say/admin/fflate.js"));

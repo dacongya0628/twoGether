@@ -24,7 +24,7 @@ TwoGether 提供桌面人物陪伴、提醒、网页留言和角色资源管理�
 | `tests/` | Node 测试；数据库测试使用独立测试库 |
 | `docs/` | 项目入口、交接说明和每日记录 |
 
-桌面版本以 `apps/desktop/package.json`、`apps/desktop/src-tauri/tauri.conf.json` 和 `Cargo.toml` 为准，当前均为 **0.0.2**。根 `package.json` 的 `0.1.0` 和网页包的版本不代表桌面发布版本。依赖使用 `pnpm-lock.yaml`；pnpm 固定为 `9.15.0`，Docker 与 Mac CI 使用 Node.js 22。
+桌面版本以 `apps/desktop/package.json`、`apps/desktop/src-tauri/tauri.conf.json` 和 `Cargo.toml` 为准，当前均为 **0.0.1**（本地测试基线）。根 `package.json` 的 `0.1.0` 和网页包的版本不代表桌面发布版本。依赖使用 `pnpm-lock.yaml`；pnpm 固定为 `9.15.0`，Docker 与 Mac CI 使用 Node.js 22。
 
 ## 数据保存
 
@@ -72,7 +72,7 @@ pnpm --filter @twogether/desktop build
 
 ## 角色资源与桌面行为
 
-- 打包角色素材放在 `deploy/pack-characters/nan|nv/<角色名>/<动作名>/*.png`：`nan` 男生、`nv` 女生；角色名与动作名即标识与显示名（如 `nan/xiaoming/huishou`）。角色名 / 动作名须小写字母开头，仅字母数字下划线短横线；每个角色必须有 `idle`。增删目录即可控制种子；`prepare-content.cjs` 同步镜像到 `apps/desktop/src/assets/characters/`（生成物，不入库）。桌面运行时仍从服务器同步已发布资源。旧版本指纹迁移逻辑仍保留。
+- 打包角色素材放在 `deploy/pack-characters/nan|nv/<角色名>/<动作名>/*.png`：`nan` 男生、`nv` 女生；角色名与动作名即标识与显示名（如 `nan/xiaoming/huishou`）。角色名 / 动作名须小写字母开头，仅字母数字下划线短横线；每个角色必须有 `idle`。允许空目录打出空种子，角色可在管理端创建；增删目录即可控制种子；`prepare-content.cjs` 同步镜像到 `apps/desktop/src/assets/characters/`（生成物，不入库）。桌面运行时仍从服务器同步已发布资源。旧版本指纹迁移逻辑仍保留。
 - 动作通过管理端上传 PNG 序列帧 ZIP：最多 512 帧，ZIP 最大 256 MiB、有效帧累计最大 512 MiB，单帧最大 20 MiB、宽高各不超过 2048px，同动作尺寸一致，按文件名数字顺序播放。
 - 角色 / 动作标识使用小写字母、数字、下划线、短横线，首位为字母；每个启用角色必须有启用且循环的默认动作。上传保存后点击“发布资源”，未变化的内容不新增修订。动作素材与预览文件在 `apps/say/downloads/content/`，桌面缓存到 IndexedDB。
 - 首次使用打开控制面板，由用户选角，不自动选第一个；卡片展示默认动作首帧。发布后通过 SSE 通知桌面同步所选人物，重连补查，失败保留上次完整缓存。

@@ -5,13 +5,13 @@
 ## 接手基线
 
 - 工作分支、未提交改动和远程同步情况：接手时执行 `git status --short`、`git branch --show-current`、`git log -5 --oneline` 核实。
-- 今日改动前 HEAD：`238524d`（兼容说明与仓库同步记录）；桌面版本仍为 `0.0.2`。
-- 今日未提交改动：打包角色目录迁移至 `deploy/pack-characters/`（见 [今日变更](changelog/2026-11-16.md)）。
+- 今日改动前 HEAD：`238524d`（兼容说明与仓库同步记录）。
+- 今日未提交改动：打包角色目录迁移至 `deploy/pack-characters/`；本地测试将桌面三处版本改为 `0.0.1`（见 [今日变更](changelog/2026-11-16.md)）。
 
 ## 已完成的代码
 
 - 此前：第一批体验、业务入库 MySQL、无效代码清理、文档中心；详见 [2026-11-15 记录](changelog/2026-11-15.md)。
-- 今日：打包角色目录为 `deploy/pack-characters/nan|nv/<角色名>/<动作名>/`；`nan` 男生、`nv` 女生，其后路径即名称；有目录则打进种子、删除则不包含；`prepare-content.cjs` 同步镜像到 `apps/desktop/src/assets/characters/`（生成物）。桌面运行时仍从服务器同步已发布资源。
+- 今日：打包角色目录为 `deploy/pack-characters/nan|nv/<角色名>/<动作名>/`；`nan` 男生、`nv` 女生，其后路径即名称；允许空目录打空种子，角色可在管理端创建；`prepare-content.cjs` 同步镜像到 `apps/desktop/src/assets/characters/`（生成物）。桌面运行时仍从服务器同步已发布资源。
 
 ## 验证与发布状态
 
