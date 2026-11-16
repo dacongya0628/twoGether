@@ -14,6 +14,7 @@ const props = defineProps<{
   character: CharacterId;
   fps: number;
   playback: number;
+  playOnce?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -148,7 +149,7 @@ async function play(actionId: ActionId) {
   stopLoop();
   const request = ++playRequest;
   const config = getAction(actionId, props.character);
-  playingLoop = config.loop;
+  playingLoop = config.loop && !props.playOnce;
   playingFrames = config.frames;
   frameDurationMs = 1000 / Math.max(1, config.fps * props.fps / 24);
   frameIndex = 0;

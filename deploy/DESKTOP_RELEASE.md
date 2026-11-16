@@ -4,11 +4,32 @@
 
 ## 版本与签名
 
-版本以 `apps/desktop/package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 为准；2026-11-15 核对均为 `0.0.2`。
+版本以 `apps/desktop/package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 为准；2026-11-16 核对均为 `0.0.1`。根目录 `package.json` 与网页包版本不代表桌面版本。
 
 原更新签名私钥放在 `apps/desktop/.tauri-updater.key`，或通过 `TAURI_SIGNING_PRIVATE_KEY` 安全配置。私钥不提交 Git、不上传服务器、不放进部署 ZIP。换电脑和构建另一平台都沿用原密钥；不要为重试重新生成。
 
 有密码时先设置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`，无密码无需设置。该值是签名私钥密码，不是管理端密码。
+
+## 以 0.0.1 作为初始发布
+
+本节适用于以当前源码 `0.0.1` 作为首次对外发布。桌面版本号、服务器是否首次安装、数据库是否为空是独立事项。已有用户安装 `0.0.1` 或更高版本时，同版本重新发布不会触发自动升级；给旧客户端更新应使用下方常规递增流程，并确保新版本高于已安装版本。
+
+1. 在本机项目根目录打开 PowerShell。先确认上述三处版本仍为 `0.0.1`，原签名私钥已就位；打包无需重建密钥或修改服务器数据库。当前本机环境有依赖时可直接下一步；新电脑先按 [项目说明](../docs/PROJECT.md) 配齐工具并执行 `pnpm install --frozen-lockfile`。
+2. 以当前版本打包 Windows：
+
+   ```powershell
+   .\build-desktop.cmd --current-version
+   ```
+
+   等待工具报告成功。输出在项目同级 `twoGether-releases/desktop/0.0.1/windows-x64/`，其中 `TwoGether_0.0.1_x64-setup.exe` 和 `TwoGether_0.0.1_x64-setup.exe.sig` 必须来自同次构建。Windows 本地构建只产生 Windows 包；没有 Mac 时按下方 GitHub Actions 章节另行构建 macOS，不会由服务器 ZIP 自动生成。
+3. 按 [服务器本地打包](SERVER_UPDATE.md#服务器本地打包) 生成服务器 ZIP 与 `.zip.sha256`。`-ServerOnly` 输出服务器源码 / 网页包，与上一步 Windows 安装包分开；两个流程都要执行。当前代码的正式构建接口是 `https://twogether.dacongya.cn/api/v1`，网页是 `https://twogether.dacongya.cn`。
+4. 上传 ZIP 与同名校验文件到 `/www/backup/twogether`。已有 TwoGether 站点按 [服务器更新命令](SERVER_UPDATE.md#服务器更新命令) 执行完整命令块（可从任意目录运行、以后原样复用）；尚未安装且目标目录为空时，改用 [宝塔首次安装](BAOTA_DEPLOY.md#首次安装) 的命令块。两种流程都由 `deploy/update.sh` 启动容器并自动运行数据库迁移；首次版本发布不要求删除现有项目、数据库或下载文件。
+5. 在宝塔确认网站运行目录为 `/apps/say`，按 [Nginx 配置](BAOTA_DEPLOY.md#nginx) 检查 API、角色资源鉴权代理、上传大小与 HTTPS。特别是 `/downloads/content/` 必须使用 API 代理，不能沿用旧静态 alias；脚本不会自动修改宝塔站点配置。然后按该文档检查并重载 Nginx。
+6. 按 [服务器验收](SERVER_UPDATE.md#手动确认结果) 确认健康接口返回 `status: ok`、`database: up`，打开管理端。仅新站点的初始账号在服务器项目 `.env` 查看；已有站点使用当前账号，不将本地管理数据库复制到线上。登录后在“账号设置”修改账号 / 密码。
+7. 在“角色与动作”核对服务器角色与动作并发布；只有默认动作的角色点击保持原样，测试随机互动需要至少一个额外动作。受限角色需在“用户管理”给对应桌面用户授权。
+8. 在“安装包与更新”选择 Windows x64、版本 `0.0.1`，上传步骤2的 `.exe` 和 `.exe.sig`，填写更新标题 / 备注、按需填写安装说明，保存后点击“发布更新”。Mac 文件按下方云端构建章节取得后独立上传发布。最后安装新包，验证角色同步、单击随机动作、拖动、留言与提醒。
+
+本流程不把本地 MySQL 的账号、用户、角色草稿与发布记录打进 ZIP；新站点使用打包种子或在管理端创建角色，已有站点保留线上数据库。下一次正常更新使用不带 `--current-version` 的 `build-desktop.cmd`，工具会递增版本；失败重试与同版本另一平台构建才继续使用 `--current-version`。
 
 ## 本机打包
 
@@ -18,7 +39,7 @@ Windows 需要 Node.js 22、pnpm 9.15.0、Rust、Visual Studio C++ Build Tools �
 pnpm release:desktop
 ```
 
-工具安装锁定依赖、递增补丁版本、同步三处版本文件并编译签名。当前 `0.0.2` 默认递增至 `0.0.3`；只保留当前版本或失败后重试：
+工具安装锁定依赖、递增补丁版本、同步三处版本文件并编译签名。当前 `0.0.1` 默认递增至 `0.0.2`；初始发布保留当前版本、失败后重试或构建同版本另一平台时执行：
 
 ```powershell
 pnpm release:desktop --current-version

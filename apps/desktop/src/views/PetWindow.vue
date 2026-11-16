@@ -45,13 +45,13 @@ const action = ref<ActionId>("idle");
 const characterId = ref<CharacterId>("");
 const availableActions = computed(() => getActions(characterId.value));
 const playback = ref(0);
-/** Extra space above the character for bubble, dot trail, and action orbs. */
+const playOnce = ref(false);
+/** Extra space above the character for bubbles, dot trails, and activity statistics. */
 const PET_TOP_UI = 150;
 let petHeight = DISPLAY_HEIGHT + PET_TOP_UI;
 let hitRegionTimer: number | undefined;
 const scale = ref(1);
 const fps = ref(CHARACTER_FPS);
-const menuOpen = ref(false);
 const bubbleText = ref("");
 const todayMailCount = ref(0);
 const activityVisible = ref(false);
@@ -65,7 +65,6 @@ const activityError = ref("");
 const keyboardSaving = ref(false);
 let activityTimer: number | undefined;
 let activityLoading = false;
-let menuTimer: number | undefined;
 let bubbleTimer: number | undefined;
 let closeInbox: (() => void) | undefined;
 let closeContent: (() => void) | undefined;
@@ -165,11 +164,11 @@ function formatBubbleText(text: string): string {
 }
 
 /** Replay supported actions; the renderer returns to the default after its last frame. */
-function playAction(next: ActionId) {
+function playAction(next: ActionId, once = false) {
   if (!availableActions.value.some((item) => item.actionId === next)) return;
   action.value = next;
+  playOnce.value = once;
   playback.value += 1;
-  menuOpen.value = false;
 }
 
 /** Keep the character, bubble, and hover controls inside the native window. */
@@ -178,24 +177,6 @@ async function onCharacterResize(size: { width: number; height: number }) {
   if (height === petHeight) return;
   petHeight = height;
   await setPetWindowScale(scale.value, petHeight);
-}
-
-function toggleMenu() {
-  menuOpen.value = !menuOpen.value;
-  if (menuTimer) {
-    window.clearTimeout(menuTimer);
-    menuTimer = undefined;
-  }
-  if (menuOpen.value) {
-    menuTimer = window.setTimeout(() => {
-      menuOpen.value = false;
-    }, 5000);
-  }
-}
-
-function onOrbClick(actionId: ActionId, event: MouseEvent) {
-  event.stopPropagation();
-  playAction(actionId);
 }
 
 /** Show bubble immediately (replace current); auto-hide after a short while. */
@@ -216,12 +197,14 @@ async function persistPosition() {
   await savePetState({ x: pos.x, y: pos.y, scale: scale.value });
 }
 
-/** Keep a click on the pet distinct from moving its window. */
+/** Play one random non-default action on click; dragging only moves the window. */
 async function onPetPointerDown(event: PointerEvent) {
   if (await startWindowDrag(event)) {
     await persistPosition();
   } else {
-    toggleMenu();
+    const defaultAction = getDefaultAction(characterId.value);
+    const choices = availableActions.value.filter((item) => item.actionId !== defaultAction && item.frames.length > 0);
+    if (choices.length) playAction(choices[Math.floor(Math.random() * choices.length)].actionId, true);
   }
 }
 
@@ -261,7 +244,7 @@ async function reportInstallation() {
 function updateHitRegions() {
   const ratio = window.devicePixelRatio;
   const regions = Array.from(
-    document.querySelectorAll<HTMLElement>(".pet-stage .stage, .pet-stage .activity-panel, .pet-stage .bubble, .pet-stage .bubble-tail, .pet-stage .envelope, .pet-stage .badge, .pet-stage .orb-layer"),
+    document.querySelectorAll<HTMLElement>(".pet-stage .stage, .pet-stage .activity-panel, .pet-stage .bubble, .pet-stage .bubble-tail, .pet-stage .envelope, .pet-stage .badge"),
     (element) => {
       const rect = element.getBoundingClientRect();
       if (rect.width < 1 || rect.height < 1) return null;
@@ -445,7 +428,6 @@ onUnmounted(() => {
   if (noticeTimer) window.clearInterval(noticeTimer);
   closeContent?.();
   hideActivity();
-  if (menuTimer) window.clearTimeout(menuTimer);
   if (bubbleTimer) window.clearTimeout(bubbleTimer);
   reminderRunner?.stop();
   closeInbox?.();
@@ -456,9 +438,9 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="pet-root" @mousedown.self="menuOpen = false">
+  <div class="pet-root">
     <div v-show="availableActions.length > 0" class="pet-stage" :style="{ transform: `translateX(-50%) scale(${scale})` }" @pointerleave="hideActivity">
-      <section v-if="activityVisible && !menuOpen && !bubbleText" class="activity-panel" aria-label="今日统计" @pointerenter="showActivity">
+      <section v-if="activityVisible && !bubbleText" class="activity-panel" aria-label="今日统计" @pointerenter="showActivity">
         <dl>
           <div><dt>今日陪伴时长</dt><dd>{{ companionTime }}</dd></div>
           <div><dt>今日键盘敲击次数</dt><dd>{{ activityStats ? `${activityStats.keyPresses.toLocaleString()} 次` : '--' }}</dd></div>
@@ -482,26 +464,12 @@ onUnmounted(() => {
         <span class="badge">{{ todayMailCount > 99 ? "99+" : todayMailCount }}</span>
       </button>
 
-      <div v-if="menuOpen" class="orb-layer" @wheel.prevent="($event.currentTarget as HTMLElement).scrollLeft += $event.deltaY || $event.deltaX">
-        <button
-          v-for="item in availableActions"
-          :key="item.actionId"
-          type="button"
-          class="orb"
-          :class="{ active: action === item.actionId }"
-          :title="item.label"
-          @mousedown.stop
-          @click="onOrbClick(item.actionId, $event)"
-        >
-          <span>{{ item.label.slice(0, 2) }}</span>
-        </button>
-      </div>
-
       <CharacterView
         :action="action"
         :character="characterId"
         :fps="fps"
         :playback="playback"
+        :play-once="playOnce"
         @resize="onCharacterResize"
         @finished="playAction(getDefaultAction(characterId))"
         @pointerenter="showActivity"
@@ -645,53 +613,6 @@ onUnmounted(() => {
     opacity: 1;
     transform: translate(-50%, -76px) scale(1);
   }
-}
-
-/* Keep dynamically added actions within the native window and scroll longer rows. */
-.orb-layer {
-  position: absolute;
-  left: 50%;
-  top: 0;
-  transform: translate(-50%, -56px);
-  display: flex;
-  width: max-content;
-  max-width: 280px;
-  overflow-x: auto;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 12px;
-  z-index: 5;
-  pointer-events: auto;
-}
-
-.orb {
-  pointer-events: auto;
-  flex: 0 0 auto;
-  width: 44px;
-  height: 44px;
-  border: 0;
-  border-radius: 50%;
-  background: rgba(47, 111, 237, 0.92);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-}
-
-.orb:hover {
-  background: #245bd0;
-}
-
-.orb.active {
-  background: #1f4fb8;
-  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.75);
-}
-
-.orb span {
-  pointer-events: none;
-  line-height: 1;
 }
 
 .envelope {
