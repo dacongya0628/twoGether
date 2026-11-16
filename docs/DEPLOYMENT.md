@@ -2,14 +2,22 @@
 
 服务器由维护者自行部署，无需向 AI 提供 SSH 凭据。操作步骤只在下列正文维护，本页作为入口。
 
-当前以 `0.0.1` 作为初始版本发布，请从 [初始发布操作清单](../deploy/DESKTOP_RELEASE.md#以-001-作为初始发布) 开始，包含桌面包、服务器 ZIP、宝塔配置、管理端上传与发布顺序。已有站点更新和空站点首次安装的命令分别链接到原操作正文。
+先按是否保留线上数据选择流程，站点目录是否为空不影响选择：
+
+| 场景 | 使用流程 | 数据处理 |
+| --- | --- | --- |
+| 测试阶段反复重新打包、完全覆盖，或首次安装 | [完全重新部署](../deploy/BAOTA_DEPLOY.md#完全重新部署) | 清空当前项目数据库与旧管理卷，归档旧项目和下载文件，重新生成 `.env`；保留 `.well-known` 等宝塔文件 |
+| 稳定后的日常更新 | [服务器日常更新](../deploy/SERVER_UPDATE.md) | 保留数据库、账号、角色、授权、下载文件与 `.env` |
+
+两种流程都先本地生成同一类型服务器 ZIP 与校验文件，再上传到 `/www/backup/twogether`，各自的服务器命令可原样复用。完整桌面与服务器发布顺序查看 [初始发布操作清单](../deploy/DESKTOP_RELEASE.md#以-001-作为初始发布)；当前桌面版本 `0.0.1` 与是否清空服务器数据是独立事项。
 
 | 任务 | 操作文档 |
 | --- | --- |
-| 新站点首次安装、宝塔与 Nginx | [BAOTA_DEPLOY.md](../deploy/BAOTA_DEPLOY.md) |
+| 首次安装、反复完全重新部署、宝塔与 Nginx | [BAOTA_DEPLOY.md](../deploy/BAOTA_DEPLOY.md) |
 | 现有服务器更新、打 ZIP、验收、备份与恢复 | [SERVER_UPDATE.md](../deploy/SERVER_UPDATE.md) |
 | Windows / Mac 本地打包、GitHub Actions、签名与管理端发布 | [DESKTOP_RELEASE.md](../deploy/DESKTOP_RELEASE.md) |
 | 旧数据迁移、Navicat、表用途与数据库测试 | [DATABASE.md](../deploy/DATABASE.md) |
+| 删除配置后 MySQL 1045、保留或清空数据的处理选择 | [DATABASE.md 故障处理](../deploy/DATABASE.md#删除配置后出现-mysql-1045) |
 
 ## 线上入口与路径
 
@@ -24,4 +32,4 @@
 | 资源与下载 | 项目内 `apps/say/downloads/` |
 | 上传 ZIP / 备份 | `/www/backup/twogether` |
 
-当前版本与部署状态查看 [交接说明](HANDOFF.md)。服务器升级保留原数据；首次安装不等于重置现有站点。旧的 `FRESH_DEPLOY.md` 版本重置流程已移除，Mac 云端构建已合入桌面发布文档。
+当前版本与部署状态查看 [交接说明](HANDOFF.md)。需要保留数据时使用日常更新；主动清空重装时使用完全重新部署，不混用命令。Mac 云端构建已合入桌面发布文档。

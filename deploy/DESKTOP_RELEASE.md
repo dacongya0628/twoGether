@@ -1,6 +1,6 @@
 # 桌面端打包与发布
 
-本文统一说明 Windows、本机 Mac 和 GitHub Actions 构建。服务器单独按 [日常更新](SERVER_UPDATE.md) 部署。
+本文统一说明 Windows、本机 Mac 和 GitHub Actions 构建。服务器按是否保留数据选择 [完全重新部署](BAOTA_DEPLOY.md#完全重新部署) 或 [日常更新](SERVER_UPDATE.md)。
 
 ## 版本与签名
 
@@ -23,13 +23,13 @@
 
    等待工具报告成功。输出在项目同级 `twoGether-releases/desktop/0.0.1/windows-x64/`，其中 `TwoGether_0.0.1_x64-setup.exe` 和 `TwoGether_0.0.1_x64-setup.exe.sig` 必须来自同次构建。Windows 本地构建只产生 Windows 包；没有 Mac 时按下方 GitHub Actions 章节另行构建 macOS，不会由服务器 ZIP 自动生成。
 3. 按 [服务器本地打包](SERVER_UPDATE.md#服务器本地打包) 生成服务器 ZIP 与 `.zip.sha256`。`-ServerOnly` 输出服务器源码 / 网页包，与上一步 Windows 安装包分开；两个流程都要执行。当前代码的正式构建接口是 `https://twogether.dacongya.cn/api/v1`，网页是 `https://twogether.dacongya.cn`。
-4. 上传 ZIP 与同名校验文件到 `/www/backup/twogether`。已有 TwoGether 站点按 [服务器更新命令](SERVER_UPDATE.md#服务器更新命令) 执行完整命令块（可从任意目录运行、以后原样复用）；尚未安装且目标目录为空时，改用 [宝塔首次安装](BAOTA_DEPLOY.md#首次安装) 的命令块。两种流程都由 `deploy/update.sh` 启动容器并自动运行数据库迁移；首次版本发布不要求删除现有项目、数据库或下载文件。
+4. 上传 ZIP 与同名校验文件到 `/www/backup/twogether`。测试阶段要清空旧数据、完全覆盖部署，或首次安装时，执行 [完全重新部署](BAOTA_DEPLOY.md#完全重新部署) 的命令块；站点目录可以已存在并含 `.well-known` 等文件。稳定后保留线上数据，改用 [服务器更新命令](SERVER_UPDATE.md#服务器更新命令)。两套命令都能从任意目录运行并原样复用，均由 `deploy/update.sh` 启动容器并执行迁移；仅桌面版本重新打包不要求清空服务器数据。
 5. 在宝塔确认网站运行目录为 `/apps/say`，按 [Nginx 配置](BAOTA_DEPLOY.md#nginx) 检查 API、角色资源鉴权代理、上传大小与 HTTPS。特别是 `/downloads/content/` 必须使用 API 代理，不能沿用旧静态 alias；脚本不会自动修改宝塔站点配置。然后按该文档检查并重载 Nginx。
-6. 按 [服务器验收](SERVER_UPDATE.md#手动确认结果) 确认健康接口返回 `status: ok`、`database: up`，打开管理端。仅新站点的初始账号在服务器项目 `.env` 查看；已有站点使用当前账号，不将本地管理数据库复制到线上。登录后在“账号设置”修改账号 / 密码。
+6. 按 [服务器验收](SERVER_UPDATE.md#手动确认结果) 确认健康接口返回 `status: ok`、`database: up`，打开管理端。完全重新部署后的新账号在服务器项目 `.env` 查看；日常更新继续使用现有账号，不将本地管理数据库复制到线上。登录后在“账号设置”修改账号 / 密码。
 7. 在“角色与动作”核对服务器角色与动作并发布；只有默认动作的角色点击保持原样，测试随机互动需要至少一个额外动作。受限角色需在“用户管理”给对应桌面用户授权。
 8. 在“安装包与更新”选择 Windows x64、版本 `0.0.1`，上传步骤2的 `.exe` 和 `.exe.sig`，填写更新标题 / 备注、按需填写安装说明，保存后点击“发布更新”。Mac 文件按下方云端构建章节取得后独立上传发布。最后安装新包，验证角色同步、单击随机动作、拖动、留言与提醒。
 
-本流程不把本地 MySQL 的账号、用户、角色草稿与发布记录打进 ZIP；新站点使用打包种子或在管理端创建角色，已有站点保留线上数据库。下一次正常更新使用不带 `--current-version` 的 `build-desktop.cmd`，工具会递增版本；失败重试与同版本另一平台构建才继续使用 `--current-version`。
+本流程不把本地 MySQL 的账号、用户、角色草稿与发布记录打进 ZIP；完全重新部署使用打包种子或在管理端创建角色，日常更新保留线上数据库。服务器重部署不会自动重置桌面版本；下一次正常桌面更新使用不带 `--current-version` 的 `build-desktop.cmd`，工具会递增版本；失败重试与同版本另一平台构建才继续使用 `--current-version`。
 
 ## 本机打包
 

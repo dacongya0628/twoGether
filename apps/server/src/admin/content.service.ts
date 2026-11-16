@@ -1,6 +1,6 @@
 import { Injectable, Logger, NotFoundException, OnModuleInit } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { Subject } from "rxjs";
@@ -22,7 +22,8 @@ export class ContentService implements OnModuleInit {
   async onModuleInit(): Promise<void> {
     mkdirSync(join(this.downloads, "content"), { recursive: true });
     const imported = await this.repository.initialize(() => this.legacyState());
-    if (imported) this.logger.log("Imported legacy content into MySQL; original files have been preserved");
+    if (imported) this.logger.log("Imported legacy content into MySQL; original management files have been preserved");
+    await this.cleanupResources();
   }
 
   /** Read old files only for an uninitialized database; keep the originals untouched. */
@@ -77,7 +78,23 @@ export class ContentService implements OnModuleInit {
       try { rmSync(file, { force: true }); }
       catch { this.logger.warn("Could not remove a replaced installer"); }
     }
+    if (write) await this.cleanupResources();
     return result;
+  }
+
+  /** Recheck committed references under the upload lock before removing orphaned character files. */
+  private async cleanupResources(): Promise<void> {
+    try {
+      await this.repository.mutate((state) => {
+        const referenced = new Set([...state.characters, ...state.catalog.characters]
+          .flatMap((character) => character.actions.flatMap((action) => [action.url, action.preview])));
+        for (const file of readdirSync(join(this.downloads, "content"), { withFileTypes: true })) {
+          if (!file.isFile() || !/^[a-f0-9]{64}\.(zip|png)$/.test(file.name) || referenced.has(`/downloads/content/${file.name}`)) continue;
+          try { rmSync(join(this.downloads, "content", file.name), { force: true }); }
+          catch { this.logger.warn(`Could not remove unused character resource: ${file.name}`); }
+        }
+      });
+    } catch { this.logger.warn("Could not clean unused character resources; cleanup will retry on the next management save or restart"); }
   }
 
   /** Load management data from MySQL. */
