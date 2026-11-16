@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import CharacterView from "../character/CharacterView.vue";
-import { CHARACTER_FPS, getAction, getActions, getCharacters, getDefaultAction, contentRevision, type ActionId, type CharacterId } from "../character/animations";
+import { CHARACTER_FPS, DISPLAY_HEIGHT, getAction, getActions, getCharacters, getDefaultAction, contentRevision, type ActionId, type CharacterId } from "../character/animations";
 import { contentProgress, restoreContent, subscribeContent, syncContent } from "../character/content";
 import {
   getWindowPosition,
@@ -45,7 +45,10 @@ const action = ref<ActionId>("idle");
 const characterId = ref<CharacterId>("");
 const availableActions = computed(() => getActions(characterId.value));
 const playback = ref(0);
-let petHeight = 380;
+/** Extra space above the character for bubble, dot trail, and action orbs. */
+const PET_TOP_UI = 150;
+let petHeight = DISPLAY_HEIGHT + PET_TOP_UI;
+let hitRegionTimer: number | undefined;
 const scale = ref(1);
 const fps = ref(CHARACTER_FPS);
 const menuOpen = ref(false);
@@ -169,9 +172,9 @@ function playAction(next: ActionId) {
   menuOpen.value = false;
 }
 
-/** Keep the character and hover controls inside the native window. */
+/** Keep the character, bubble, and hover controls inside the native window. */
 async function onCharacterResize(size: { width: number; height: number }) {
-  const height = size.height + 106;
+  const height = size.height + PET_TOP_UI;
   if (height === petHeight) return;
   petHeight = height;
   await setPetWindowScale(scale.value, petHeight);
@@ -200,9 +203,11 @@ function showBubble(text: string) {
   const next = text.trim();
   if (!next) return;
   bubbleText.value = formatBubbleText(next);
+  scheduleHitRegionRefresh();
   if (bubbleTimer) window.clearTimeout(bubbleTimer);
   bubbleTimer = window.setTimeout(() => {
     bubbleText.value = "";
+    scheduleHitRegionRefresh();
   }, BUBBLE_MS);
 }
 
@@ -259,6 +264,7 @@ function updateHitRegions() {
     document.querySelectorAll<HTMLElement>(".pet-stage .stage, .pet-stage .activity-panel, .pet-stage .bubble, .pet-stage .bubble-tail, .pet-stage .envelope, .pet-stage .badge, .pet-stage .orb-layer"),
     (element) => {
       const rect = element.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1) return null;
       const x = Math.floor(rect.left * ratio);
       const y = Math.floor(rect.top * ratio);
       return {
@@ -268,8 +274,20 @@ function updateHitRegions() {
         height: Math.ceil(rect.bottom * ratio) - y,
       };
     },
-  );
+  ).filter((region): region is NonNullable<typeof region> => !!region);
   void setPetHitRegions(regions);
+}
+
+/** Windows SetWindowRgn clips painting; refresh after bubble layout/animation. */
+function scheduleHitRegionRefresh() {
+  void nextTick(() => {
+    updateHitRegions();
+    if (hitRegionTimer) window.clearTimeout(hitRegionTimer);
+    hitRegionTimer = window.setTimeout(() => {
+      updateHitRegions();
+      hitRegionTimer = undefined;
+    }, 220);
+  });
 }
 
 /** Reconnect the inbox with the current character without changing its share code. */
@@ -423,6 +441,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  if (hitRegionTimer) window.clearTimeout(hitRegionTimer);
   if (noticeTimer) window.clearInterval(noticeTimer);
   closeContent?.();
   hideActivity();
@@ -449,7 +468,7 @@ onUnmounted(() => {
           <span :title="activityStats?.keyboardStatus === 'permission_required' ? '请在 macOS 系统设置的隐私与安全性中允许输入监控，授权后重启应用。' : keyboardStatus" role="status">{{ keyboardStatus }}</span>
         </div>
       </section>
-      <div v-if="bubbleText" class="bubble">{{ bubbleText }}<span class="bubble-tail" aria-hidden="true"></span></div>
+      <div v-if="bubbleText" class="bubble">{{ bubbleText }}<span class="bubble-tail" aria-hidden="true"><i></i><i></i><i></i></span></div>
 
       <button
         v-if="todayMailCount > 0"
@@ -570,34 +589,62 @@ onUnmounted(() => {
   position: absolute;
   left: 50%;
   top: 0;
-  transform: translate(-50%, -88px);
   z-index: 6;
   /* Width follows JS 15-char lines; do not max-width or CSS will re-wrap. */
   width: max-content;
   max-width: none;
-  padding: 10px 12px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.96);
-  color: #1f2a37;
-  font-size: 14px;
-  line-height: 1.45;
+  padding: 11px 14px;
+  border: 1px solid #f0d4de;
+  border-radius: 18px;
+  background: #fff8fa;
+  color: #3e3a44;
+  font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
   text-align: center;
   white-space: pre-line;
   word-break: keep-all;
   overflow-wrap: normal;
   pointer-events: none;
   box-sizing: border-box;
+  /* Keep inside PET_TOP_UI; too high and pet-root overflow clips the bubble. */
+  transform: translate(-50%, -76px);
+  animation: bubble-in 200ms ease-out;
 }
 
+/* Cute trail of dots toward the character (not a rotated square / triangle). */
 .bubble-tail {
   position: absolute;
   left: 50%;
-  bottom: -7px;
-  width: 12px;
-  height: 12px;
-  margin-left: -6px;
-  background: rgba(255, 255, 255, 0.96);
-  transform: rotate(45deg);
+  bottom: -22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 14px;
+  margin-left: -7px;
+}
+
+.bubble-tail i {
+  display: block;
+  border: 1px solid #f0d4de;
+  border-radius: 50%;
+  background: #fff8fa;
+}
+
+.bubble-tail i:nth-child(1) { width: 8px; height: 8px; }
+.bubble-tail i:nth-child(2) { width: 6px; height: 6px; }
+.bubble-tail i:nth-child(3) { width: 4px; height: 4px; }
+
+@keyframes bubble-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, calc(-76px + 6px)) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -76px) scale(1);
+  }
 }
 
 /* Keep dynamically added actions within the native window and scroll longer rows. */
@@ -649,8 +696,8 @@ onUnmounted(() => {
 
 .envelope {
   position: absolute;
-  right: -8px;
-  top: 28%;
+  right: 0;
+  bottom: 8px;
   z-index: 7;
   width: 44px;
   height: 44px;
