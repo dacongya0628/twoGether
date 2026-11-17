@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { getVersion } from "@tauri-apps/api/app";
 import { emit, emitTo, listen } from "@tauri-apps/api/event";
-import { Bell, Check, Copy, Eye, EyeOff, Hand, Heart, Inbox, Info, MessageCircle, Plus, RefreshCw, Send, Settings, Smile, Trash2, Users } from "lucide-vue-next";
+import { Bell, Check, Copy, Eye, EyeOff, Hand, Heart, Inbox, Info, LockKeyhole, MessageCircle, Plus, RefreshCw, Send, Settings, Smile, Trash2, Users, X } from "lucide-vue-next";
 import { CHARACTER_FPS, getActions, getCharacters, type ActionId, type CharacterId } from "../character/animations";
-import { contentProgress, restoreContent, syncContent, type ContentProgress } from "../character/content";
+import { clearUnusedContent, contentProgress, getContentCacheUsage, restoreContent, syncContent, type ContentCacheUsage, type ContentProgress } from "../character/content";
 import WeekdayPicker from "../components/WeekdayPicker.vue";
 import { ensureInboxCode, loadPetState, savePetState } from "../desktop/storage";
-import { desktopUser, loadDesktopUser, saveNickname } from "../desktop/user";
+import { connectDesktopUser, desktopUser, loadDesktopUser, saveNickname } from "../desktop/user";
 import {
   emitAction,
   emitAlwaysOnTop,
@@ -24,7 +24,7 @@ import {
 } from "../desktop/events";
 import { setPetVisible } from "../desktop/window";
 import { createInboxCode } from "../desktop/inbox";
-import { apiRequest } from "../api/client";
+import { apiRequest, IS_TEST_BUILD } from "../api/client";
 import { clearMails, loadMails, type InboxMail } from "../desktop/inbox-mail";
 import { EMPTY_UPDATE_PROGRESS, EVENT_UPDATE_PROGRESS, EVENT_UPDATE_QUERY, EVENT_UPDATE_REQUEST, type UpdateMode, type UpdateProgress } from "../desktop/updater";
 import { isQuietTime, normalizeQuietHours } from "../desktop/quiet-hours";
@@ -92,11 +92,15 @@ const updateStatus = computed(() => ({
   idle: "", checking: "正在检查更新…", confirming: `发现 v${updateProgress.value.version}，等待确认`,
   downloading: `正在下载 v${updateProgress.value.version}`, installing: "下载已校验，正在启动安装…",
   restarting: "安装完成，正在重启…", current: "当前已是最新版本", cancelled: "已稍后安装",
-  unavailable: "请在桌面应用中检查更新", error: updateProgress.value.error,
+  unavailable: updateProgress.value.error || "请在桌面应用中检查更新", error: updateProgress.value.error,
 })[updateProgress.value.stage]);
 let unlistenUpdate: (() => void) | undefined;
 const contentStatus = ref("");
 const contentBusy = ref(false);
+const cacheUsage = ref<ContentCacheUsage | null>(null);
+const cacheBusy = ref(false);
+const cacheStatus = ref("");
+const cacheError = ref(false);
 const quietHours = ref(normalizeQuietHours());
 const quietSaving = ref(false);
 const quietError = ref("");
@@ -121,6 +125,121 @@ const availableActions = computed(() => getActions(characterId.value));
 const unreadCount = computed(() => mails.value.filter((item) => !item.read).length);
 const characterChoices = computed(getCharacters);
 const failedPreviews = ref<Record<string, boolean>>({});
+interface DiscoverableCharacter {
+  id: string;
+  name: string;
+  gender: string;
+  accessMode: "public" | "request" | "invite";
+  canUse: boolean;
+  status: "available" | "none" | "pending" | "approved" | "rejected" | "revoked" | "disabled";
+  reason: string;
+  reviewNote: string;
+}
+const discoverableCharacters = ref<DiscoverableCharacter[]>([]);
+const lockedCharacters = computed(() => discoverableCharacters.value.filter((item) => !item.canUse));
+const discoveryBusy = ref(false);
+const discoveryStatus = ref("");
+const discoveryReady = ref(false);
+const accessBusy = ref(false);
+const inviteDraft = ref("");
+const accessStatus = ref("");
+const applicationDialog = ref<HTMLDialogElement | null>(null);
+const applyingCharacter = ref<{ id: string; name: string; inviteCode?: string } | null>(null);
+const applicationReason = ref("");
+const applicationStatus = ref("");
+const accessStatusNames: Record<string, string> = { none: "可申请", pending: "待审核", rejected: "已拒绝", revoked: "授权已撤销", disabled: "受限资源已停用" };
+let discoveryTimer: number | undefined;
+
+/** Refresh safe metadata independently so discovery failures cannot invalidate offline artwork. */
+async function refreshDiscovery() {
+  if (discoveryBusy.value) return;
+  discoveryBusy.value = true;
+  try {
+    await connectDesktopUser();
+    discoverableCharacters.value = await apiRequest<DiscoverableCharacter[]>("/desktop-user/characters", { token: desktopUser.value?.token, signal: AbortSignal.timeout(15_000) });
+    discoveryReady.value = true;
+    discoveryStatus.value = "";
+  } catch {
+    discoveryReady.value = false;
+    discoveryStatus.value = "申请状态暂时无法连接，请联网后刷新";
+  } finally { discoveryBusy.value = false; }
+}
+
+/** Open an application against the current identity with an optional private invitation. */
+function openApplication(character: { id: string; name: string; inviteCode?: string; reason?: string }) {
+  applyingCharacter.value = character;
+  applicationReason.value = character.reason ?? "";
+  applicationStatus.value = "";
+  applicationDialog.value?.showModal();
+}
+
+/** Resolve only the invited role's label before asking the user to submit an application. */
+async function resolveInvitation() {
+  if (accessBusy.value || !inviteDraft.value.trim()) return;
+  accessBusy.value = true; accessStatus.value = "";
+  try {
+    await connectDesktopUser();
+    const character = await apiRequest<{ id: string; name: string }>("/desktop-user/invitation", { method: "POST", token: desktopUser.value?.token, body: { code: inviteDraft.value.trim() }, signal: AbortSignal.timeout(15_000) });
+    openApplication({ ...character, inviteCode: inviteDraft.value.trim() });
+  } catch (error) { accessStatus.value = error instanceof Error ? error.message : "邀请码验证失败"; }
+  finally { accessBusy.value = false; }
+}
+
+/** Submit once and keep failed form copy available for a deliberate retry. */
+async function submitApplication() {
+  const character = applyingCharacter.value;
+  if (accessBusy.value || !character) return;
+  accessBusy.value = true; applicationStatus.value = "";
+  try {
+    await apiRequest(`/desktop-user/characters/${encodeURIComponent(character.id)}/apply`, { method: "POST", token: desktopUser.value?.token, body: { reason: applicationReason.value, inviteCode: character.inviteCode }, signal: AbortSignal.timeout(15_000) });
+    applicationDialog.value?.close(); applyingCharacter.value = null; applicationReason.value = "";
+    inviteDraft.value = ""; accessStatus.value = "申请已提交，等待管理员审核";
+    await refreshDiscovery();
+  } catch (error) { applicationStatus.value = error instanceof Error ? error.message : "申请提交失败"; }
+  finally { accessBusy.value = false; }
+}
+
+watch(activeTab, (tab) => { if (tab === "pet") void refreshDiscovery(); });
+
+/** Refresh managed resource sizes after selection changes or either window finishes syncing. */
+async function refreshCacheUsage() {
+  try { cacheUsage.value = await getContentCacheUsage(characterId.value); }
+  catch { cacheUsage.value = null; }
+}
+
+watch([characterId, syncProgress], () => {
+  if (!syncProgress.value) void refreshCacheUsage();
+});
+
+/** Limit maintenance to resource binaries, preserving identities and working offline artwork. */
+async function manageCache(action: "clear" | "download") {
+  if (cacheBusy.value || contentBusy.value || syncProgress.value) return;
+  if (action === "download" && !characterId.value) return;
+  cacheBusy.value = true;
+  cacheError.value = false;
+  cacheStatus.value = action === "clear" ? "正在清理闲置资源…" : "正在重新下载当前伙伴…";
+  try {
+    if (action === "clear") {
+      const freed = await clearUnusedContent(characterId.value);
+      cacheStatus.value = `已清理 ${updateBytes(freed)}${characterId.value ? "，当前伙伴的离线资源已保留" : ""}`;
+    } else {
+      await syncContent(characterId.value, true);
+      if (!getCharacters().some((item) => item.id === characterId.value)) {
+        characterId.value = "";
+        await savePetState({ characterId: "" });
+        await emitCharacter("");
+        cacheStatus.value = "当前伙伴已下架或授权已变更，请重新选择";
+      } else cacheStatus.value = "当前伙伴已重新下载";
+      await emit("twogether://content/sync", { reload: true });
+    }
+  } catch (error) {
+    cacheError.value = true;
+    cacheStatus.value = `${action === "clear" ? "清理" : "重新下载"}失败：${error instanceof Error ? error.message : String(error)}`;
+  } finally {
+    await refreshCacheUsage();
+    cacheBusy.value = false;
+  }
+}
 
 /** Refresh published artwork while retaining the current offline resources on failure. */
 async function refreshContent(notify = true) {
@@ -148,7 +267,7 @@ async function refreshContent(notify = true) {
     contentStatus.value = `${getCharacters().length ? "同步失败，继续使用已缓存的发布资源" : "同步失败，暂无可用的角色资源"}：${detail}`;
     return false;
   }
-  finally { contentBusy.value = false; }
+  finally { contentBusy.value = false; void refreshDiscovery(); }
 }
 
 const sayPageBase = import.meta.env.VITE_SAY_PAGE_URL ?? "https://twogether.dacongya.cn";
@@ -334,10 +453,12 @@ onMounted(async () => {
     autoStart.value = false;
   }
   await restoreContent("");
+  await refreshCacheUsage();
   unlistenProgress = await listen<ContentProgress | null>("twogether://content/progress", ({ payload }) => {
     remoteContentProgress.value = payload?.characterId === characterId.value ? payload : null;
   });
   void syncContent("").then(() => {
+    void refreshDiscovery();
     nicknameDraft.value = desktopUser.value?.nickname ?? "";
     if (!ownerName.value && nicknameDraft.value) {
       ownerName.value = nicknameDraft.value;
@@ -346,13 +467,16 @@ onMounted(async () => {
     contentStatus.value = characterId.value ? "" : "请选择一个角色";
   }).catch(() => {
     contentStatus.value = "角色列表加载失败，请稍后重试";
+    void refreshDiscovery();
   });
   unlistenContent = await listen<{ updated: boolean }>("twogether://content/updated", async ({ payload }) => {
+    void refreshDiscovery();
     await restoreContent("");
     failedPreviews.value = {};
     if (characterId.value && !getCharacters().some((item) => item.id === characterId.value)) characterId.value = "";
     contentStatus.value = characterId.value ? payload.updated ? "伙伴资源已更新" : "所选角色已同步" : "请选择一个角色";
   });
+  discoveryTimer = window.setInterval(() => { if (activeTab.value === "pet" && document.visibilityState === "visible") void refreshDiscovery(); }, 30_000);
 });
 
 /** Update the automatic user's nickname and the desktop's existing greeting name together. */
@@ -385,6 +509,7 @@ onUnmounted(() => {
   unlistenUpdate?.();
   unlistenNotices?.();
   if (quietTimer) window.clearInterval(quietTimer);
+  if (discoveryTimer) window.clearInterval(discoveryTimer);
   unlistenContent?.();
   unlistenProgress?.();
   unlistenMail?.();
@@ -620,13 +745,13 @@ async function openSharePage() {
         <button v-if="updateBusy || updateProgress.stage === 'error'" type="button" class="update-summary" @click="activeTab = 'settings'">{{ updateBusy ? updateStatus : '更新失败，点击重试' }}</button>
         <div class="online"><i /> 陪你度过今天</div>
         <p>下载 {{ statistics?.downloads ?? "—" }} · 安装 {{ statistics?.installs ?? "—" }}</p>
-        <span>v{{ appVersion || "—" }}</span>
+        <span>v{{ appVersion || "—" }}{{ IS_TEST_BUILD ? ' · 测试版' : '' }}</span>
       </div>
     </aside>
 
     <div class="workspace">
       <header class="page-header">
-        <div><p>TwoGether / 控制面板</p><h1>{{ tabs.find((tab) => tab.id === activeTab)?.label }}</h1></div>
+        <div><p>{{ IS_TEST_BUILD ? 'TwoGether Dev' : 'TwoGether' }} / 控制面板</p><h1>{{ tabs.find((tab) => tab.id === activeTab)?.label }}</h1></div>
         <button type="button" class="icon-button visibility" :title="petVisible ? '隐藏伙伴' : '显示伙伴'" :aria-label="petVisible ? '隐藏伙伴' : '显示伙伴'" @click="togglePetVisible">
           <Eye v-if="petVisible" :size="19" /><EyeOff v-else :size="19" />
         </button>
@@ -651,21 +776,31 @@ async function openSharePage() {
           </template>
         </section>
         <section class="section">
-          <div class="section-heading"><h2>选择你的伙伴</h2><button type="button" class="icon-button" :title="characterId ? '同步所选角色' : '刷新角色列表'" :aria-label="characterId ? '同步所选角色' : '刷新角色列表'" :disabled="contentBusy || !!syncProgress" @click="refreshContent()"><RefreshCw :size="16" :class="{ spinning: contentBusy || !!syncProgress }" /></button></div>
+          <div class="section-heading"><h2>选择你的伙伴</h2><button type="button" class="icon-button" :title="characterId ? '同步所选角色' : '刷新角色列表'" :aria-label="characterId ? '同步所选角色' : '刷新角色列表'" :disabled="contentBusy || cacheBusy || !!syncProgress" @click="refreshContent()"><RefreshCw :size="16" :class="{ spinning: contentBusy || !!syncProgress }" /></button></div>
           <div v-if="syncProgress" class="content-progress" role="status" aria-live="polite">
             <div><span>{{ syncProgress.total ? `已就绪 ${syncProgress.completed} / ${syncProgress.total} 个动作` : '正在加载角色列表' }}</span><strong v-if="syncProgress.total">{{ syncProgress.percent }}%</strong></div>
             <progress :value="syncProgress.total ? syncProgress.percent : undefined" max="100" aria-label="角色同步进度"></progress>
             <p>{{ syncProgress.detail }}</p>
           </div>
           <p v-else-if="contentStatus" class="status character-status" role="status">{{ contentStatus }}</p>
-          <p v-if="!characterChoices.length" class="status character-status" role="status">暂无可用角色</p>
+          <p v-if="!characterChoices.length" class="status character-status" role="status">{{ lockedCharacters.length ? '暂无已解锁角色' : '暂无可用角色' }}</p>
           <div class="character-options" role="group" aria-label="角色选择">
             <label v-for="choice in characterChoices" :key="choice.id" class="character-option" :class="[choice.id, { selected: characterId === choice.id }]">
-              <input v-model="characterId" type="radio" name="character" :value="choice.id" :disabled="contentBusy || !!syncProgress" @change="onCharacterChange" />
+              <input v-model="characterId" type="radio" name="character" :value="choice.id" :disabled="contentBusy || cacheBusy || !!syncProgress" @change="onCharacterChange" />
               <div class="portrait"><img v-if="choice.preview && !failedPreviews[choice.preview]" :src="choice.preview" :alt="`${choice.label}默认动作第一帧`" loading="lazy" @error="failedPreviews[choice.preview] = true" /><span v-else class="preview-unavailable">预览暂不可用</span></div>
               <div class="character-caption"><span>{{ choice.label }}</span><Check v-if="characterId === choice.id" :size="16" /></div>
             </label>
           </div>
+          <div v-if="lockedCharacters.length" class="access-list" aria-label="角色授权申请">
+            <article v-for="choice in lockedCharacters" :key="choice.id" class="access-row">
+              <LockKeyhole :size="18" class="access-lock" />
+              <div class="access-copy"><strong>{{ choice.name }}</strong><span class="status">{{ accessStatusNames[choice.status] || '可申请' }}</span><p v-if="choice.reviewNote" class="status review-copy">{{ choice.reviewNote }}</p></div>
+              <button v-if="choice.accessMode === 'request' && choice.status !== 'disabled'" type="button" class="button" :disabled="choice.status === 'pending' || accessBusy || !discoveryReady" @click="openApplication(choice)"><Send :size="14" />{{ choice.status === 'pending' ? '待审核' : choice.status === 'rejected' || choice.status === 'revoked' ? '重新申请' : '申请使用' }}</button>
+            </article>
+          </div>
+          <form class="invitation-form" @submit.prevent="resolveInvitation"><label class="field">角色邀请码<input v-model="inviteDraft" maxlength="35" autocomplete="off" spellcheck="false" placeholder="TG-…" :disabled="accessBusy" /></label><button type="submit" class="button" :disabled="accessBusy || !inviteDraft.trim()"><Plus :size="16" />{{ accessBusy ? '处理中…' : '添加邀请角色' }}</button></form>
+          <p v-if="accessStatus" class="status" role="status">{{ accessStatus }}</p>
+          <p v-if="discoveryStatus" class="status" role="status">{{ discoveryStatus }}</p>
         </section>
         <section class="section">
           <div class="section-heading"><h2>小小互动</h2></div>
@@ -809,13 +944,23 @@ async function openSharePage() {
           <div class="section-heading"><h2>启动设置</h2></div>
           <label class="setting-row"><span>开机自启</span><input v-model="autoStart" class="toggle" type="checkbox" @change="onAutoStartChange" /></label>
         </section>
+        <section class="section" aria-label="角色资源缓存">
+          <div class="section-heading"><h2>角色资源缓存</h2><span class="tag">{{ cacheUsage ? updateBytes(cacheUsage.totalBytes) : '读取不可用' }}</span></div>
+          <dl class="cache-usage"><div><dt>当前伙伴</dt><dd>{{ cacheUsage ? updateBytes(cacheUsage.currentBytes) : '—' }}</dd></div><div><dt>可清理资源</dt><dd>{{ cacheUsage ? updateBytes(cacheUsage.unusedBytes) : '—' }}</dd></div></dl>
+          <div class="cache-actions">
+            <button type="button" class="button" :disabled="cacheBusy || contentBusy || !!syncProgress || !cacheUsage?.unusedBytes" @click="manageCache('clear')"><Trash2 :size="16" />清理闲置资源</button>
+            <button type="button" class="button" :disabled="cacheBusy || contentBusy || !!syncProgress || !characterId" @click="manageCache('download')"><RefreshCw :size="16" :class="{ spinning: cacheBusy && !!syncProgress }" />重新下载当前伙伴</button>
+          </div>
+          <p v-if="cacheStatus" class="status" :class="{ error: cacheError }" role="status">{{ cacheStatus }}</p>
+        </section>
         <section class="section">
           <div class="section-heading"><h2>版本更新</h2><span class="tag mint">v{{ appVersion || "—" }}</span></div>
-          <div class="segmented" role="group" aria-label="更新安装方式">
+          <p v-if="IS_TEST_BUILD" class="status">本地测试版 · 使用独立测试安装包更新</p>
+          <div v-if="!IS_TEST_BUILD" class="segmented" role="group" aria-label="更新安装方式">
             <label :class="{ selected: updateMode === 'confirm' }"><input v-model="updateMode" type="radio" name="updateMode" value="confirm" @change="onUpdateModeChange" />确认后安装</label>
             <label :class="{ selected: updateMode === 'auto' }"><input v-model="updateMode" type="radio" name="updateMode" value="auto" @change="onUpdateModeChange" />自动安装</label>
           </div>
-          <button type="button" class="button" :disabled="updateBusy" @click="onCheckUpdate"><RefreshCw :size="16" :class="{ spinning: updateBusy }" />{{ updateBusy ? "更新进行中…" : updateProgress.stage === 'error' ? "重试更新" : "检查更新" }}</button>
+          <button v-if="!IS_TEST_BUILD" type="button" class="button" :disabled="updateBusy" @click="onCheckUpdate"><RefreshCw :size="16" :class="{ spinning: updateBusy }" />{{ updateBusy ? "更新进行中…" : updateProgress.stage === 'error' ? "重试更新" : "检查更新" }}</button>
           <div v-if="updateProgress.stage === 'downloading'" class="content-progress update-download" role="status">
             <div><span>{{ updateStatus }}</span><strong>{{ updatePercent === undefined ? '下载中' : `${updatePercent}%` }}</strong></div>
             <progress :value="updatePercent" max="100" aria-label="软件更新下载进度" />
@@ -851,6 +996,14 @@ async function openSharePage() {
         </section>
       </div>
     </div>
+    <dialog ref="applicationDialog" class="access-dialog" @cancel="accessBusy && $event.preventDefault()" @close="applyingCharacter = null">
+      <form @submit.prevent="submitApplication">
+        <div class="section-heading"><h2>{{ applyingCharacter?.name }}</h2><button type="button" class="icon-button" title="关闭申请" aria-label="关闭申请" :disabled="accessBusy" @click="applicationDialog?.close()"><X :size="18" /></button></div>
+        <label class="field">申请说明（选填）<textarea v-model="applicationReason" maxlength="500" rows="4" :disabled="accessBusy"></textarea></label>
+        <p v-if="applicationStatus" class="status error" role="alert">{{ applicationStatus }}</p>
+        <div class="commands"><button type="button" class="button" :disabled="accessBusy" @click="applicationDialog?.close()">取消</button><button type="submit" class="button primary" :disabled="accessBusy"><Send :size="16" />{{ accessBusy ? '提交中…' : '提交申请' }}</button></div>
+      </form>
+    </dialog>
   </main>
 </template>
 
@@ -875,7 +1028,7 @@ button, label, summary { -webkit-tap-highlight-color: transparent; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .5; }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid #b94c6d; outline-offset: 3px; }
-.sidebar { display: flex; flex-direction: column; min-height: 0; padding: 26px 14px 18px; background: #fff5f7; border-right: 1px solid #f2e7eb; }
+.sidebar { display: flex; flex-direction: column; min-height: 0; padding: 26px 14px 18px; background: #fff5f7; border-right: 1px solid #f2e7eb; overflow-y: auto; }
 .brand { display: flex; align-items: center; gap: 7px; color: inherit; text-decoration: none; margin-bottom: 34px; }
 .brand img { width: 35px; height: 44px; object-fit: contain; }
 .brand span { display: grid; gap: 6px; }
@@ -903,7 +1056,7 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
 .tag { display: inline-block; padding: 3px 7px; border-radius: 4px; background: #fff0f4; color: #ad5a75; font-size: 10px; font-weight: 500; }
 .tag.mint { background: #edf7f1; color: #59856b; }
 .count { color: #a29ba6; font-size: 11px; font-weight: 400; }
-.character-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.character-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 110px), 1fr)); gap: 10px; }
 .character-option { position: relative; display: grid; border: 1px solid #e9e7ed; border-radius: 8px; overflow: hidden; cursor: pointer; background: #f6f8fb; }
 .character-option.female { background: #fff5f7; }
 .character-option.selected { border-color: #cc7893; box-shadow: 0 0 0 1px #cc7893; }
@@ -922,14 +1075,19 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
 .onboarding-steps li > span { display: inline-grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--line); border-radius: 50%; font-size: 10px; }
 .onboarding-actions { display: flex; flex-wrap: wrap; gap: 0 10px; }
 .onboarding-actions a { text-decoration: none; }
-.action-list { display: flex; flex-wrap: wrap; gap: 10px; }
-.action-button { display: flex; align-items: center; justify-content: center; gap: 9px; min-width: 0; flex: 1; height: 46px; padding: 0 9px; border: 1px solid #e9e5e9; border-radius: 7px; background: #fff; }
+.action-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 128px), 1fr)); gap: 10px; }
+.action-button { display: flex; align-items: center; justify-content: center; gap: 9px; min-width: 0; min-height: 46px; padding: 10px 9px; border: 1px solid #e9e5e9; border-radius: 7px; background: #fff; }
 .action-button:hover { background: #fff5f8; border-color: #dda0b5; }
-.action-button svg { color: #b66b83; }
+.action-button svg { flex-shrink: 0; color: #b66b83; }
+.action-button span { min-width: 0; overflow-wrap: anywhere; line-height: 1.6; }
 .slider-row { display: grid; grid-template-columns: 70px minmax(0, 1fr) 47px; align-items: center; gap: 14px; min-height: 42px; }
 .slider-row input { width: 100%; accent-color: #c57591; }
 .slider-row output { color: #8f7e8c; font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; }
+.cache-usage { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.cache-usage dt { color: var(--muted); font-size: 11px; }
+.cache-usage dd { margin: 6px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.cache-actions { display: flex; flex-wrap: wrap; gap: 0 10px; }
 .toggle { appearance: none; width: 32px; height: 19px; flex: 0 0 32px; margin: 0; border-radius: 12px; border: 1px solid #d8d5dd; background: #e8e5eb; cursor: pointer; transition: background .15s; }
 .toggle::before { content: ""; display: block; width: 13px; height: 13px; margin: 2px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px #0001; transition: transform .15s; }
 .toggle:checked { background: #bd718d; border-color: #bd718d; }
@@ -972,6 +1130,21 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
 .content-progress p { margin: 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .content-progress.update-download { margin: 14px 0 0; }
 .status.error { color: #b34a62; }
+.access-list { margin-top: 16px; border-top: 1px solid var(--line); }
+.access-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.access-lock { color: var(--accent); }
+.access-copy { display: grid; gap: 4px; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+.access-copy .status { margin: 0; }
+.review-copy { white-space: pre-wrap; }
+.access-row .button { margin: 0; padding-inline: 10px; }
+.invitation-form { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.invitation-form .field { flex: 1; min-width: min(100%, 170px); margin: 0; }
+.invitation-form .button { margin: 0; }
+.access-dialog { width: min(440px, calc(100% - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; padding: 22px; border: 1px solid #eddee7; border-radius: 8px; background: #fff; color: var(--ink); }
+.access-dialog::backdrop { background: #3e354655; }
+.access-dialog .section-heading { align-items: center; }
+.access-dialog h2 { overflow-wrap: anywhere; min-width: 0; font-size: 16px; }
+.access-dialog .commands { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .segmented { display: grid; grid-template-columns: 1fr 1fr; background: #f6f3f7; padding: 4px; border-radius: 7px; gap: 4px; }
 .segmented label { position: relative; display: grid; place-items: center; min-height: 34px; border-radius: 5px; color: #8e808f; font-size: 12px; cursor: pointer; }
 .segmented label.selected { background: #fff; color: var(--accent); box-shadow: 0 1px 3px #0000000a; }

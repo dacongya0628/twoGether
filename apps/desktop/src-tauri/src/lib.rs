@@ -101,6 +101,13 @@ pub fn run() {
             activity::set_keyboard_counting
         ])
         .setup(|app| {
+            // Keep installed test builds distinguishable from the production application.
+            if let Some(window) = app.get_webview_window("pet") {
+                window.set_title(&app.package_info().name)?;
+            }
+            if let Some(window) = app.get_webview_window("panel") {
+                window.set_title(&format!("{} 控制面板", app.package_info().name))?;
+            }
             activity::init(app.handle())?;
             let show_pet = MenuItem::with_id(app, "show_pet", "显示角色", true, None::<&str>)?;
             let hide_pet = MenuItem::with_id(app, "hide_pet", "隐藏角色", true, None::<&str>)?;
@@ -112,7 +119,7 @@ pub fn run() {
             let _tray = TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .menu(&menu)
-                .tooltip("TwoGether")
+                .tooltip(app.package_info().name.clone())
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show_pet" => set_pet_shown(app, true),
                     "hide_pet" => set_pet_shown(app, false),

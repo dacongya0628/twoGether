@@ -1,8 +1,16 @@
 {
+  "productName": "TwoGether Dev",
+  "mainBinaryName": "TwoGetherDev",
+  "identifier": "com.twogether.desktop.dev",
+  "build": {
+    "beforeBuildCommand": "pnpm build:test"
+  },
+  "bundle": {
+    "createUpdaterArtifacts": false
+  },
   "plugins": {
     "updater": {
-      "endpoints": ["http://127.0.0.1:5926/api/v1/content/update?platform={{target}}-{{arch}}"],
-      "dangerousInsecureTransportProtocol": true
+      "endpoints": []
     }
   }
 }

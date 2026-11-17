@@ -1,4 +1,5 @@
 import { LazyStore } from "@tauri-apps/plugin-store";
+import { IS_TEST_BUILD } from "../api/client";
 
 export interface InboxMail {
   id: string;
@@ -8,13 +9,13 @@ export interface InboxMail {
 }
 
 const MAX_MAILS = 200;
-const store = new LazyStore("inbox-mail.json");
+const store = new LazyStore(IS_TEST_BUILD ? "inbox-mail.dev.json" : "inbox-mail.json");
 let database: Promise<IDBDatabase> | undefined;
 
 /** Open shared transactional mail storage without changing the legacy settings file. */
 function db(): Promise<IDBDatabase> {
   return database ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open("twogether-inbox", 1);
+    const request = indexedDB.open(IS_TEST_BUILD ? "twogether-inbox-dev" : "twogether-inbox", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("mail");
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);

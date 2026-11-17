@@ -2,6 +2,11 @@ name: Build macOS Installer
 
 on:
   workflow_dispatch:
+    inputs:
+      test-build:
+        description: Build a separate local test installer
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,26 +32,38 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Build signed universal installer
+      - name: Build ad-hoc application and signed updater
         id: build
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_SIGNING_IDENTITY: '-'
           CI: 'true'
+          TEST_BUILD: ${{ inputs.test-build }}
         run: |
-          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            echo 'Add the TAURI_SIGNING_PRIVATE_KEY repository secret before building.' >&2
-            exit 1
+          if [ "$TEST_BUILD" = true ]; then
+            pnpm release:desktop --test
+            artifact_root="$(cd "$GITHUB_WORKSPACE/../twoGether-releases/desktop-test" && pwd -P)"
+            echo 'app-name=TwoGether Dev' >> "$GITHUB_OUTPUT"
+          else
+            if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+              echo 'Add the TAURI_SIGNING_PRIVATE_KEY repository secret before building.' >&2
+              exit 1
+            fi
+            pnpm release:desktop --current-version
+            artifact_root="$(cd "$GITHUB_WORKSPACE/../twoGether-releases/desktop" && pwd -P)"
+            echo 'app-name=TwoGether' >> "$GITHUB_OUTPUT"
           fi
-          pnpm release:desktop --current-version
-          artifact_root="$(cd "$GITHUB_WORKSPACE/../twoGether-releases/desktop" && pwd -P)"
           echo "artifact-root=$artifact_root" >> "$GITHUB_OUTPUT"
+
+      - name: Verify application signature
+        run: |
+          codesign --verify --deep --strict --verbose=2 "$GITHUB_WORKSPACE/apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos/${{ steps.build.outputs.app-name }}.app"
 
       - name: Upload installer and updater files
         uses: actions/upload-artifact@v4
         with:
-          name: TwoGether-macos-universal
+          name: TwoGether-macos-universal${{ inputs.test-build && '-test' || '' }}
           path: ${{ steps.build.outputs.artifact-root }}/*/macos-universal/*
           if-no-files-found: error
           retention-days: 14

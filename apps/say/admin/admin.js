@@ -8,6 +8,9 @@ let previewUrls = [], previewTimer, previewIndex = 0, previewRunning = false, pr
 let noticeTimer;
 const contactUrls = {};
 let users = [], editingUser = "", userSearchRequest = 0;
+let editingApplication = "", applicationSearchRequest = 0;
+const accessNames = { public: "公开", request: "可申请", invite: "仅邀请" };
+const applicationNames = { pending: "待审核", approved: "已通过", rejected: "已拒绝" };
 const resourcePreviews = new Map();
 
 /** Load draft artwork with the administrator credential while keeping immutable previews reusable. */
@@ -55,10 +58,42 @@ function openUser(user) {
     const label = node("label", undefined, "user-grant");
     const input = node("input"); input.type = "checkbox"; input.name = "characterIds"; input.value = character.id;
     input.checked = user.grants.some((grant) => grant.characterId === character.id);
-    label.append(input, node("span", `${character.name} · ${character.restricted ? "受限" : "公开"}`)); grants.append(label);
+    label.append(input, node("span", `${character.name} · ${accessNames[character.accessMode] || (character.restricted ? "仅邀请" : "公开")}`)); grants.append(label);
   }
   if (!characters.length) grants.append(node("p", "还没有可授权的角色", "muted"));
   $("#user-dialog").showModal();
+}
+
+/** Render a compact, escaped review queue without exposing installation credentials. */
+async function refreshApplications() {
+  const requestId = ++applicationSearchRequest, form = $("#application-search");
+  const applications = await request(`/users/applications?status=${encodeURIComponent(form.elements.status.value)}&search=${encodeURIComponent(form.elements.search.value.trim())}`);
+  if (requestId !== applicationSearchRequest) return;
+  $("#application-count").textContent = applications.length === 100 ? "当前显示100条，请按用户筛选；待审核按申请先后排列" : `${applications.length} 条申请`;
+  const list = $("#application-list"); list.replaceChildren();
+  if (!applications.length) { const row = node("tr"), cell = node("td", "暂无申请"); cell.colSpan = 6; row.append(cell); list.append(row); }
+  for (const item of applications) {
+    const row = node("tr"), user = node("td"), status = node("td"), actions = node("td");
+    user.append(node("strong", item.user.nickname), node("p", item.user.code, "muted user-code"));
+    status.append(node("span", applicationNames[item.status] || item.status, `badge${item.status === "pending" ? " draft" : ""}`));
+    const reason = node("td", item.reason || "未填写", "application-copy"); reason.title = item.reason;
+    row.append(user, node("td", item.characterName), reason, status, node("td", new Date(item.updatedAt).toLocaleString()));
+    actions.append(command(item.status === "pending" ? "审核" : "查看", () => openApplication(item), "", "edit")); row.append(actions); list.append(row);
+  }
+}
+
+/** Keep the requested role, applicant and decision together in one review dialog. */
+function openApplication(item) {
+  editingApplication = item.id;
+  $("#application-user").textContent = `${item.user.nickname} · ${item.user.code}${item.user.enabled ? "" : " · 用户已停用"}`;
+  $("#application-character").textContent = item.characterName;
+  $("#application-reason").textContent = item.reason || "未填写申请说明";
+  const form = $("#application-form"); form.reset();
+  form.elements.status.value = item.status === "pending" ? "approved" : item.status;
+  form.elements.reviewNote.value = item.reviewNote;
+  form.elements.status.disabled = form.elements.reviewNote.disabled = item.status !== "pending";
+  form.querySelector('[type="submit"]').hidden = item.status !== "pending";
+  $("#application-dialog").showModal();
 }
 
 /** Announce success or failure without replacing the user's in-progress form. */
@@ -131,6 +166,8 @@ function logout() {
   for (const preview of resourcePreviews.values()) preview.then((url) => { if (url) URL.revokeObjectURL(url); });
   resourcePreviews.clear();
   userSearchRequest++; users = []; $("#user-list").replaceChildren();
+  applicationSearchRequest++; $("#application-list").replaceChildren();
+  $("#invitation-code").value = "";
   $("#account-form").reset();
   sessionStorage.removeItem("twogether-admin");
   document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());
@@ -172,7 +209,7 @@ function selectedCharacter() { return state.characters.find((item) => item.id ==
 /** Compare only published character data when reporting pending resource changes. */
 function hasDraft() {
   const characters = state.characters.filter((item) => item.enabled).map((item) => ({ ...item, actions: item.actions.filter((action) => action.enabled) }));
-  const fields = ["id", "name", "gender", "enabled", "restricted", "defaultActionId", "actions", "fps", "loop", "sha256", "url", "preview", "frameCount"];
+  const fields = ["id", "name", "gender", "enabled", "restricted", "accessMode", "defaultActionId", "actions", "fps", "loop", "sha256", "url", "preview", "frameCount"];
   return JSON.stringify(characters, fields) !== JSON.stringify(state.catalog.characters, fields);
 }
 
@@ -219,7 +256,7 @@ function render() {
     $("#selected-character-name").textContent = character.name;
     $("#character-kind").textContent = character.gender === "female" ? "女生" : "男生";
     $("#character-kind").className = `badge${character.gender === "female" ? " draft" : " neutral"}`;
-    $("#selected-character-info").textContent = `${character.id} · ${character.restricted ? "仅授权用户" : "公开"} · ${character.enabled ? "已启用" : "已停用"}`;
+    $("#selected-character-info").textContent = `${character.id} · ${accessNames[character.accessMode] || (character.restricted ? "仅邀请" : "公开")} · ${character.enabled ? "已启用" : "已停用"}`;
     $("#action-count").textContent = `${character.actions.length} 个`;
     const preview = character.actions.find((item) => item.id === (character.defaultActionId ?? "idle"))?.preview;
     $("#character-preview").hidden = !preview;
@@ -439,7 +476,9 @@ function openCharacter(character) {
   form.elements.name.value = character?.name || "";
   form.elements.gender.value = character?.gender || "male";
   form.elements.enabled.checked = character?.enabled ?? true;
-  form.elements.restricted.value = String(character?.restricted ?? false);
+  form.elements.accessMode.value = character?.accessMode || (character?.restricted ? "invite" : "public");
+  $("#character-invitation").hidden = !character || form.elements.accessMode.value !== "invite";
+  $("#invitation-result").hidden = true; $("#invitation-code").value = ""; $("#invitation-status").textContent = "";
   $("#delete-character").hidden = !character;
   $("#character-dialog-title").textContent = character ? "编辑角色" : "新增角色";
   $("#character-dialog").showModal(); form.elements.name.focus();
@@ -503,9 +542,21 @@ document.querySelectorAll("[data-tab]").forEach((button) => button.addEventListe
   $("#page-heading").textContent = button.querySelector("span").textContent;
   document.querySelectorAll(".view").forEach((view) => { view.hidden = view.id !== button.dataset.tab; });
   document.querySelectorAll("[data-tab]").forEach((tab) => { tab.classList.toggle("active", tab === button); if (tab === button) tab.setAttribute("aria-current", "page"); else tab.removeAttribute("aria-current"); });
-  if (button.dataset.tab === "users") run(refreshUsers);
+  if (button.dataset.tab === "users") run(async () => { await refresh(); await refreshUsers(); await refreshApplications(); });
 }));
 $("#user-search").addEventListener("submit", (event) => { event.preventDefault(); run(refreshUsers); });
+document.querySelectorAll("[data-user-view]").forEach((button) => button.addEventListener("click", () => {
+  const applications = button.dataset.userView === "applications";
+  $("#user-accounts").hidden = applications; $("#user-applications").hidden = !applications;
+  document.querySelectorAll("[data-user-view]").forEach((item) => { item.classList.toggle("active", item === button); item.setAttribute("aria-pressed", String(item === button)); });
+  run(applications ? refreshApplications : refreshUsers);
+}));
+$("#application-search").addEventListener("submit", (event) => { event.preventDefault(); run(refreshApplications); });
+$("#application-search").elements.status.addEventListener("change", () => run(refreshApplications));
+$("#application-form").addEventListener("submit", (event) => { event.preventDefault(); const form = event.currentTarget; run(async () => {
+  await request(`/users/applications/${encodeURIComponent(editingApplication)}`, "PUT", { status: form.elements.status.value, reviewNote: form.elements.reviewNote.value });
+  $("#application-dialog").close(); await refreshApplications(); await refreshUsers(); notify("审核已保存，桌面端联网后同步");
+}); });
 $("#user-form").addEventListener("submit", (event) => { event.preventDefault(); const form = event.currentTarget; run(async () => {
   await request(`/users/${encodeURIComponent(editingUser)}`, "PUT", { enabled: form.elements.enabled.checked, characterIds: new FormData(form).getAll("characterIds") });
   $("#user-dialog").close(); await refreshUsers(); notify("用户授权已保存");
@@ -518,10 +569,27 @@ $("#cancel-action").addEventListener("click", () => {
 $("#new-character").addEventListener("click", () => openCharacter());
 $("#empty-new-character").addEventListener("click", () => openCharacter());
 $("#edit-character").addEventListener("click", () => openCharacter(selectedCharacter()));
+$("#character-form").elements.accessMode.addEventListener("change", () => {
+  $("#character-invitation").hidden = !editingCharacter || $("#character-form").elements.accessMode.value !== "invite";
+});
+$("#generate-invitation").addEventListener("click", () => run(async () => {
+  if (state.characters.find((item) => item.id === editingCharacter)?.accessMode !== "invite") throw new Error("请先保存角色的仅邀请设置，再打开角色资料生成邀请码");
+  const result = await request(`/users/invitations/${encodeURIComponent(editingCharacter)}`, "POST");
+  $("#invitation-code").value = result.code; $("#invitation-result").hidden = false;
+  $("#invitation-status").textContent = "新邀请码已生成，请复制给对方；角色发布为仅邀请后可提交申请。";
+}));
+$("#revoke-invitation").addEventListener("click", () => run(async () => {
+  await request(`/users/invitations/${encodeURIComponent(editingCharacter)}`, "DELETE");
+  $("#invitation-code").value = ""; $("#invitation-result").hidden = true; $("#invitation-status").textContent = "邀请码已停用，已有申请和授权保留。";
+}));
+$("#copy-invitation").addEventListener("click", () => run(async () => {
+  try { await navigator.clipboard.writeText($("#invitation-code").value); notify("邀请码已复制"); }
+  catch { $("#invitation-code").select(); notify("请复制选中的邀请码", true); }
+}));
 $("#character-form").addEventListener("submit", (event) => { event.preventDefault(); const form = event.currentTarget; run(async () => {
   const id = form.elements.id.value;
   if (!editingCharacter && state.characters.some((item) => item.id === id)) throw new Error("该角色标识已存在");
-  await request(`/characters/${id}`, "PUT", { name: form.elements.name.value, gender: form.elements.gender.value, enabled: form.elements.enabled.checked, restricted: form.elements.restricted.value === "true" });
+  await request(`/characters/${id}`, "PUT", { name: form.elements.name.value, gender: form.elements.gender.value, enabled: form.elements.enabled.checked, accessMode: form.elements.accessMode.value });
   selectedId = id; $("#character-dialog").close(); await refresh(); notify("角色已保存，发布后生效");
 }); });
 /** Confirm deletion from either the character detail or its edit dialog. */

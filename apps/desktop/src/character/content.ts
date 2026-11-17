@@ -1,6 +1,6 @@
 import { unzip } from "fflate";
 import { shallowRef } from "vue";
-import { apiBaseUrl } from "../api/client";
+import { apiBaseUrl, IS_TEST_BUILD } from "../api/client";
 import { connectDesktopUser, desktopHeaders } from "../desktop/user";
 import { applyCharacterCatalog, getActions, type AnimationConfig } from "./animations";
 
@@ -36,10 +36,22 @@ let database: Promise<IDBDatabase> | undefined;
 let loadedRevision = "";
 let activeCharacter: Catalog["characters"][number] | undefined;
 
+export interface ContentCacheUsage {
+  totalBytes: number;
+  currentBytes: number;
+  unusedBytes: number;
+}
+
+/** Serialize downloads, offline restoration and cleanup across both webviews. */
+async function withContentLock<T>(operation: () => Promise<T>): Promise<T> {
+  return typeof navigator !== "undefined" && navigator.locks
+    ? navigator.locks.request("twogether-content", operation) : operation();
+}
+
 /** Open persistent resource storage shared by the panel and pet windows. */
 function db(): Promise<IDBDatabase> {
   return database ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open("twogether-content", 1);
+    const request = indexedDB.open(IS_TEST_BUILD ? "twogether-content-dev" : "twogether-content", 1);
     request.onupgradeneeded = () => {
       request.result.createObjectStore("packs");
       request.result.createObjectStore("settings");
@@ -68,6 +80,46 @@ async function write(store: string, key: string, value: unknown): Promise<void> 
     tx.oncomplete = () => resolve();
     tx.onerror = tx.onabort = () => reject(tx.error);
   });
+}
+
+/** Inspect cached binary sizes without loading every archive into memory at once. */
+async function inspectCache(characterId: string, removeUnused = false): Promise<ContentCacheUsage> {
+  const database = await db();
+  return new Promise((resolve, reject) => {
+    const tx = database.transaction(["packs", "settings"], removeUnused ? "readwrite" : "readonly");
+    const usage = { totalBytes: 0, currentBytes: 0, unusedBytes: 0 };
+    const catalog = tx.objectStore("settings").get("catalog");
+    const request = tx.objectStore("settings").get(`character:${characterId}`);
+    request.onsuccess = () => {
+      const characters = [(catalog.result as Catalog | undefined)?.characters?.find((item) => item.id === characterId), request.result as Catalog["characters"][number] | undefined, activeCharacter?.id === characterId ? activeCharacter : undefined];
+      const keep = new Set(characters.flatMap((item) => item?.actions.flatMap((action) => [action.sha256, `preview:${action.sha256}`]) ?? []));
+      const cursor = tx.objectStore("packs").openCursor();
+      cursor.onsuccess = () => {
+        const item = cursor.result;
+        if (!item) return;
+        const size = item.value instanceof Blob ? item.value.size : item.value instanceof ArrayBuffer ? item.value.byteLength : 0;
+        usage.totalBytes += size;
+        if (keep.has(String(item.key))) usage.currentBytes += size;
+        else {
+          usage.unusedBytes += size;
+          if (removeUnused) item.delete();
+        }
+        item.continue();
+      };
+    };
+    tx.oncomplete = () => resolve(usage);
+    tx.onerror = tx.onabort = () => reject(tx.error);
+  });
+}
+
+/** Count only managed character archives and previews, leaving personal data untouched. */
+export function getContentCacheUsage(characterId: string): Promise<ContentCacheUsage> {
+  return inspectCache(characterId);
+}
+
+/** Retain the selected character's offline artwork and remove unused cached binaries. */
+export async function clearUnusedContent(characterId: string): Promise<number> {
+  return (await withContentLock(() => inspectCache(characterId, true))).unusedBytes;
 }
 
 /** Constrain remotely supplied identifiers, archive URLs and resource counts. */
@@ -100,11 +152,11 @@ function expand(bytes: Uint8Array): Promise<Record<string, Uint8Array>> {
 }
 
 /** Fetch immutable archives from the configured public website serving downloads. */
-async function fetchPack(action: RemoteAction, onDownload?: (loaded: number, total: number) => void): Promise<ArrayBuffer> {
-  const cached = await read<ArrayBuffer>("packs", action.sha256);
+async function fetchPack(action: RemoteAction, onDownload?: (loaded: number, total: number) => void, forceDownload = false): Promise<ArrayBuffer> {
+  const cached = forceDownload ? undefined : await read<ArrayBuffer>("packs", action.sha256);
   if (cached) return cached;
   const url = new URL(action.url, import.meta.env.VITE_SAY_PAGE_URL ?? apiBaseUrl());
-  const response = await fetch(url, { headers: await desktopHeaders(), signal: AbortSignal.timeout(15 * 60_000) });
+  const response = await fetch(url, { headers: await desktopHeaders(), cache: forceDownload ? "reload" : "default", signal: AbortSignal.timeout(15 * 60_000) });
   if (!response.ok || Number(response.headers.get("content-length")) > 270 * 1024 * 1024) throw new Error("资源下载失败或超出大小限制");
   const total = Number(response.headers.get("content-length")) || 0;
   const reader = response.body?.getReader();
@@ -154,11 +206,11 @@ async function privatePreview(hash: string, online: boolean): Promise<string | u
 }
 
 /** Load only the selected character while retaining all published choices and working resources on failure. */
-async function activate(catalog: Catalog, online: boolean, characterId: string) {
+async function activate(catalog: Catalog, online: boolean, characterId: string, forceDownload = false) {
   validate(catalog);
   const selected = catalog.characters.find((item) => item.id === characterId);
   const revision = JSON.stringify([catalog.revision, selected?.id ?? ""]);
-  if (revision === loadedRevision) return;
+  if (revision === loadedRevision && !forceDownload) return;
   const fractions = new Map<string, number>();
   let completed = 0;
   /** Report actual download and frame-validation work across concurrent actions. */
@@ -180,7 +232,7 @@ async function activate(catalog: Catalog, online: boolean, characterId: string) 
       for (let start = 0; start < selectedActions.length; start += 3) {
         const batch = await Promise.allSettled(selectedActions.slice(start, start + 3).map(async (action) => {
           const previous = activeCharacter?.id === character.id ? activeCharacter.actions.find((item) => item.id === action.id) : undefined;
-          const cached = previous?.sha256 === action.sha256 ? getActions(character.id).find((item) => item.actionId === action.id) : undefined;
+          const cached = !forceDownload && previous?.sha256 === action.sha256 ? getActions(character.id).find((item) => item.actionId === action.id) : undefined;
           if (cached?.frames.length) {
             urls.push(...cached.frames);
             completed++;
@@ -191,7 +243,7 @@ async function activate(catalog: Catalog, online: boolean, characterId: string) 
           const bytes = online ? await fetchPack(action, (loaded, total) => {
             const size = `${(loaded / 1024 / 1024).toFixed(1)} MB${total ? ` / ${(total / 1024 / 1024).toFixed(1)} MB` : ""}`;
             report(action, total ? Math.min(.8, loaded / total * .8) : 0, `正在下载：${action.name} · ${size}`);
-          }) : await read<ArrayBuffer>("packs", action.sha256);
+          }, forceDownload) : await read<ArrayBuffer>("packs", action.sha256);
           if (!bytes) throw new Error("本地资源不完整");
           report(action, .8, `正在解压：${action.name}`);
           const files = await expand(new Uint8Array(bytes));
@@ -228,11 +280,13 @@ async function activate(catalog: Catalog, online: boolean, characterId: string) 
       if (preview?.startsWith("blob:")) urls.push(preview);
       characters.push({ id: character.id, name: character.name, preview, defaultActionId: character.defaultActionId ?? "idle", actions });
     }
+    if (selected) await write("settings", `character:${selected.id}`, selected);
     if (online) await write("settings", "catalog", catalog);
     const previous = activeUrls.splice(0, activeUrls.length, ...urls);
     activeCharacter = selected;
     loadedRevision = revision;
-    applyCharacterCatalog(JSON.stringify([selected?.id ?? "", selected]), characters);
+    // Re-decoded frames must restart rendering even when the published hashes are unchanged.
+    applyCharacterCatalog(JSON.stringify([selected?.id ?? "", selected, characters.find((item) => item.id === selected?.id)?.actions.map((item) => item.frames[0])]), characters);
     const retained = new Set(urls);
     previous.filter((url) => !retained.has(url)).forEach((url) => URL.revokeObjectURL(url));
   } catch (error) {
@@ -243,15 +297,22 @@ async function activate(catalog: Catalog, online: boolean, characterId: string) 
 }
 
 /** Restore offline resources immediately; synchronization failures leave them available. */
-export async function restoreContent(characterId: string): Promise<boolean> {
-  try {
-    const catalog = await read<Catalog>("settings", "catalog");
-    if (catalog) {
-      await activate(catalog, false, characterId);
-      return !characterId || catalog.characters.some((item) => item.id === characterId);
-    }
-  } catch { /* Leave the character list empty when no complete published cache is available. */ }
-  return false;
+export async function restoreContent(characterId: string, reload = false): Promise<boolean> {
+  return withContentLock(async () => {
+    try {
+      const catalog = await read<Catalog>("settings", "catalog");
+      if (catalog) {
+        try { await activate(catalog, false, characterId, reload); }
+        catch (error) {
+          const cached = await read<Catalog["characters"][number]>("settings", `character:${characterId}`);
+          if (!cached || !catalog.characters.some((item) => item.id === characterId)) throw error;
+          await activate({ ...catalog, revision: `${catalog.revision}:offline-cache`, characters: catalog.characters.map((item) => item.id === characterId ? cached : item) }, false, characterId, reload);
+        }
+        return !characterId || catalog.characters.some((item) => item.id === characterId);
+      }
+    } catch { /* Leave the character list empty when no complete published cache is available. */ }
+    return false;
+  });
 }
 
 /** Remove revoked choices before any artwork downloads can fail and trigger offline fallback. */
@@ -266,19 +327,19 @@ async function pruneRevoked(catalog: Catalog, characterId: string): Promise<void
 }
 
 /** Deduplicate checks for the same character and serialize selection changes within each window. */
-export function syncContent(characterId: string): Promise<void> {
-  if (pending) return pendingCharacterId === characterId ? pending : pending.catch(() => {}).then(() => syncContent(characterId));
+export function syncContent(characterId: string, forceDownload = false): Promise<void> {
+  if (pending) return pendingCharacterId === characterId && !forceDownload ? pending : pending.catch(() => {}).then(() => syncContent(characterId, forceDownload));
   pendingCharacterId = characterId;
   contentProgress.value = { characterId, completed: 0, total: 0, percent: 0, detail: "正在获取角色目录…" };
-  return pending = (async () => {
+  return pending = withContentLock(async () => {
     await connectDesktopUser().catch(() => {});
     const response = await fetch(`${apiBaseUrl()}/content/catalog`, { headers: await desktopHeaders(), cache: "no-store", signal: AbortSignal.timeout(15_000) });
     if (!response.ok) throw new Error("无法获取角色目录");
     const json = await response.json();
     const catalog = validate(json.data);
     await pruneRevoked(catalog, characterId);
-    await activate(catalog, true, characterId);
-  })().finally(() => { pending = undefined; contentProgress.value = null; });
+    await activate(catalog, true, characterId, forceDownload);
+  }).finally(() => { pending = undefined; contentProgress.value = null; });
 }
 
 /** Listen for published revisions, including missed changes on reconnect, without polling. */

@@ -1,4 +1,5 @@
 const DEFAULT_BASE = "https://twogether.dacongya.cn/api/v1";
+export const IS_TEST_BUILD = import.meta.env.MODE === "development";
 
 export class ApiError extends Error {
   constructor(

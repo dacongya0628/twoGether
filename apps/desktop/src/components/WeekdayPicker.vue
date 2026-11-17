@@ -23,4 +23,7 @@ label { position: relative; display: grid; place-items: center; height: 32px; bo
 label.selected { border-color: #e89bac; background: #fff0f4; color: #a74160; }
 input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 label:focus-within { outline: 2px solid #b74769; outline-offset: 2px; }
+@media (max-width: 360px) {
+  .weekdays { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 </style>

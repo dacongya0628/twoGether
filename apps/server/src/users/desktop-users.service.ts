@@ -65,6 +65,8 @@ export class DesktopUsersService {
     if (typeof body.enabled !== "boolean" || !Array.isArray(body.characterIds) || body.characterIds.length > 40 || body.characterIds.some((id) => typeof id !== "string" || !/^[a-z][a-z0-9_-]{0,39}$/.test(id))) throw new BadRequestException("用户状态或角色授权不正确");
     const ids = [...new Set(body.characterIds as string[])];
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM SiteSettings WHERE id = 1 FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM DesktopUser WHERE id = ${userId} FOR UPDATE`;
       if (!await tx.desktopUser.findUnique({ where: { id: userId } })) throw new NotFoundException("用户不存在");
       const characters = await tx.contentCharacter.findMany({ where: { id: { in: ids } }, select: { id: true } });
       if (ids.some((id) => !characters.some((item) => item.id === id))) throw new BadRequestException("授权中包含不存在的角色");
@@ -72,6 +74,6 @@ export class DesktopUsersService {
       await tx.characterGrant.deleteMany({ where: { userId } });
       if (ids.length) await tx.characterGrant.createMany({ data: ids.map((characterId) => ({ userId, characterId })) });
       return { ok: true };
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 }

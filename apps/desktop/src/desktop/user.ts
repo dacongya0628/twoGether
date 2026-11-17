@@ -1,5 +1,5 @@
 import { shallowRef } from "vue";
-import { apiBaseUrl, apiRequest } from "../api/client";
+import { apiBaseUrl, apiRequest, IS_TEST_BUILD } from "../api/client";
 
 interface DesktopUser {
   token: string;
@@ -15,7 +15,7 @@ let connecting: Promise<void> | undefined;
 /** Share one durable per-environment installation credential between both desktop windows. */
 function db(): Promise<IDBDatabase> {
   return database ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open("twogether-user", 1);
+    const request = indexedDB.open(IS_TEST_BUILD ? "twogether-user-dev" : "twogether-user", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("identity");
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);

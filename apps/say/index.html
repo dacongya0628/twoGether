@@ -6,7 +6,7 @@
   <title>TwoGether · 桌面陪伴与下载</title>
   <meta name="description" content="TwoGether，让喜欢的角色陪你度过每一天。选择桌面伙伴，接收朋友留言，安排贴心提醒。下载 Windows 和 macOS 版本。" />
   <link rel="icon" type="image/png" href="/logo.png?v=20261116" />
-  <link rel="stylesheet" href="./say.css?v=016platform" />
+  <link rel="stylesheet" href="./say.css?v=017spacing" />
   <script>
     // Preserve previously shared recipient links after separating the two pages.
     if (new URLSearchParams(location.search).has("code")) location.replace("./message.html" + location.search + location.hash);
@@ -123,6 +123,14 @@
               const heading = document.createElement("h3"); heading.textContent = title;
               const copy = document.createElement("p"); copy.textContent = content;
               block.append(heading, copy); details.append(block);
+            }
+            if (platform.startsWith("darwin")) {
+              const block = document.createElement("section"); block.className = "download-copy";
+              const heading = document.createElement("h3"); heading.textContent = "Mac 首次打开";
+              const copy = document.createElement("p");
+              copy.textContent = "当前 Mac 版本尚未经过 Apple 公证。请确认安装包来自 TwoGether 官网，再进行以下操作。\n将 TwoGether 拖入“应用程序”后打开一次。如果提示“无法检查是否包含恶意软件”或“无法验证开发者”，关闭提示，前往“系统设置 → 隐私与安全性”，点击“仍要打开”，按提示验证并再次打开。旧版 macOS 对应入口为“系统偏好设置 → 安全性与隐私”。\n如果系统明确提示包含恶意软件或应用已损坏，请停止打开并联系开发者。";
+              const help = document.createElement("a"); help.href = "https://support.apple.com/zh-cn/102445"; help.textContent = "查看 Apple 官方打开说明"; help.target = "_blank"; help.rel = "noopener noreferrer";
+              block.append(heading, copy, help); details.append(block);
             }
           }
           for (const [platform, name] of Object.entries({ "windows-x86_64": "Windows x64", "darwin-universal": "macOS 通用版", "darwin-aarch64": "macOS Apple Silicon", "darwin-x86_64": "macOS Intel", "linux-x86_64": "Linux x64" })) {

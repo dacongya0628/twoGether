@@ -45,10 +45,11 @@ textarea:disabled { background: #f4f1f5; cursor: not-allowed; }
 .btn-secondary { margin-top: 13px; color: #786373; border-color: #e3dbe2; background: #fff; }
 .btn-secondary:hover:not(:disabled) { background: #fff2f6; }
 .action-row { display: flex; gap: 9px; flex-wrap: wrap; }
-.btn-action { color: #487797; background: #edf5fc; border-color: #d8e7f3; min-width: 80px; }
+.btn-action { color: #487797; background: #edf5fc; border-color: #d8e7f3; min-width: 80px; max-width: 100%; overflow-wrap: anywhere; }
 .btn-action:hover:not(:disabled) { background: #dfedf8; }
 button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .status { min-height: 20px; font-size: 12px; line-height: 1.7; margin: 17px 0 0; color: var(--muted); overflow-wrap: anywhere; }
+.status:empty { display: none; }
 .status.ok { color: var(--ok); }
 .status.err { color: var(--danger); }
 .download-card { min-width: 0; padding: 26px; background: #fff3f6; border-top: 3px solid #d6a1b6; }
@@ -81,7 +82,7 @@ a.download-btn:hover { border-color: #c7869f; background: #fffbfd; }
 .donate-item figcaption { margin-top: 8px; font-size: 11px; color: var(--muted); }
 .foot { border-top: 1px solid var(--line); padding: 22px 0; margin: 30px 0 0; font-size: 11px; text-align: center; color: #a294a0; }
 .site-nav { margin-left: auto; display: flex; gap: 24px; font-size: 13px; }
-.site-nav a, .developer-section a, .product-link a { color: var(--accent); text-underline-offset: 4px; }
+.site-nav a, .developer-section a, .product-link a, .download-copy a { color: var(--accent); text-underline-offset: 4px; }
 .developer-section { margin-top: 36px; border-top: 1px solid var(--line); padding-top: 26px; }
 .developer-section h2 { margin: 0 0 12px; font-size: 16px; }
 .developer-section .hint { overflow-wrap: anywhere; }

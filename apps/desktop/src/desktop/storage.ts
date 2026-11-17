@@ -1,4 +1,5 @@
 import { LazyStore } from "@tauri-apps/plugin-store";
+import { IS_TEST_BUILD } from "../api/client";
 import { CHARACTER_FPS, type CharacterId } from "../character/animations";
 import {
   DEFAULT_REMINDERS,
@@ -44,7 +45,7 @@ const DEFAULT_STATE: PetWindowState = {
   onboardingComplete: false,
 };
 
-const store = new LazyStore("pet-settings.json");
+const store = new LazyStore(IS_TEST_BUILD ? "pet-settings.dev.json" : "pet-settings.json");
 
 /** Normalize FPS to a usable number (avoids false/NaN from bad cache). */
 function normalizeFps(value: unknown): number {

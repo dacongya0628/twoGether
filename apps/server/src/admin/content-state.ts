@@ -53,6 +53,7 @@ export class ContentState {
     for (const release of this.state.releases) release.instructions ??= this.state.instructions;
     // Existing characters keep idle as their default without changing published artwork.
     for (const character of [...this.state.characters, ...this.state.catalog.characters]) {
+      character.accessMode ??= character.restricted ? "invite" : "public";
       if (!character.defaultActionId && character.actions.some((action) => action.id === "idle")) character.defaultActionId = "idle";
     }
     this.removeBuiltinActions();
@@ -208,11 +209,15 @@ export class ContentState {
     if (!["male", "female"].includes(String(body.gender)) || typeof body.enabled !== "boolean") throw new BadRequestException("角色性别或启用状态不正确");
     if (body.restricted !== undefined && typeof body.restricted !== "boolean") throw new BadRequestException("角色访问权限不正确");
     let character = this.state.characters.find((item) => item.id === characterId);
+    const accessMode = body.accessMode ?? (body.restricted === undefined ? character?.accessMode ?? (character?.restricted ? "invite" : "public") : body.restricted ? "invite" : "public");
+    if (!["public", "request", "invite"].includes(String(accessMode))) throw new BadRequestException("角色开放范围不正确");
     if (!character) {
       if (this.state.characters.length >= 40) throw new BadRequestException("角色数量上限为40");
       character = { id: characterId, name, gender: body.gender as "male" | "female", enabled: body.enabled, restricted: body.restricted === true, actions: [] };
       this.state.characters.push(character);
     } else Object.assign(character, { name, gender: body.gender, enabled: body.enabled, restricted: body.restricted ?? character.restricted ?? false });
+    character.accessMode = accessMode as ContentCharacter["accessMode"];
+    character.restricted = accessMode !== "public";
     return character;
   }
 

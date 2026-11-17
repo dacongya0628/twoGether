@@ -25,6 +25,7 @@ function fixture(saved) {
   } };
   const modules = new Map();
   function load(name) {
+    if (name === 'api/client') return { IS_TEST_BUILD: false };
     if (name === 'character/vue') return createRequire(path.join(desktop, 'package.json'))('vue');
     if (name === '@tauri-apps/plugin-store') return { LazyStore };
     if (modules.has(name)) return modules.get(name);

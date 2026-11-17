@@ -130,7 +130,7 @@ impl Activity {
 
 /// Start one native tracker for the process, independent of webview visibility.
 pub(crate) fn init(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let store = app.store("activity-stats.json")?;
+    let store = app.store(if app.config().identifier.ends_with(".dev") { "activity-stats.dev.json" } else { "activity-stats.json" })?;
     let saved = store.get("today").and_then(|value| serde_json::from_value(value).ok()).unwrap_or_default();
     let activity = Arc::new(Activity { tracker: Mutex::new(Tracker::new(saved, Local::now(), platform::awake_ms(), platform::session_active())),
         store, saving: Mutex::new(()) });

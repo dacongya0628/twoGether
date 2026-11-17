@@ -23,10 +23,11 @@ function versionJson(source, version) {
 
 /** Build signed desktop artifacts and collect only the files accepted by the administrator. */
 function main() {
-  const { values } = parseArgs({ options: { "current-version": { type: "boolean" }, help: { type: "boolean" } } });
+  const { values } = parseArgs({ options: { "current-version": { type: "boolean" }, test: { type: "boolean" }, help: { type: "boolean" } } });
   if (values.help) {
     console.log("pnpm release:desktop                   自动递增版本号并打包。");
     console.log("pnpm release:desktop --current-version 沿用当前版本，适用于重试或另一个平台。");
+    console.log("pnpm release:desktop --test            独立本地测试包，不递增版本、不需要更新签名。");
     return;
   }
   const mac = process.platform === "darwin";
@@ -41,7 +42,8 @@ function main() {
   const current = JSON.parse(configSource.replace(/^\uFEFF/, "")).version;
   const parts = /^(\d+)\.(\d+)\.(\d+)$/.exec(current);
   if (!parts) throw new Error("桌面版本号必须为三段数字，例如 0.1.4。");
-  const version = values["current-version"] ? current : `${parts[1]}.${parts[2]}.${Number(parts[3]) + 1}`;
+  const version = values.test || values["current-version"] ? current : `${parts[1]}.${parts[2]}.${Number(parts[3]) + 1}`;
+  const productName = values.test ? "TwoGether Dev" : "TwoGether";
   const cargoSections = cargoSource.split(/(?=^\[)/m);
   const packageIndex = cargoSections.findIndex((section) => section.startsWith("[package]"));
   if (packageIndex < 0 || !/^version\s*=\s*"[^"]+"/m.test(cargoSections[packageIndex])) throw new Error("Cargo.toml 缺少 [package] 下的 version。");
@@ -49,19 +51,22 @@ function main() {
 
   const env = { ...process.env };
   env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ??= "";
-  if (!env.TAURI_SIGNING_PRIVATE_KEY) {
+  if (!values.test && !env.TAURI_SIGNING_PRIVATE_KEY) {
     const key = path.join(root, "apps/desktop/.tauri-updater.key");
     if (!fs.existsSync(key)) throw new Error("缺少 apps/desktop/.tauri-updater.key，请先放回原来的更新签名私钥。");
     env.TAURI_SIGNING_PRIVATE_KEY = key;
   }
-  console.log(`桌面打包：${current} → ${version}（${mac ? "macOS 通用版" : "Windows x64"}）`);
+  console.log(`桌面打包：${current} → ${version}（${values.test ? "本地测试版 · " : ""}${mac ? "macOS 通用版" : "Windows x64"}）`);
   run("pnpm", ["install", "--frozen-lockfile"], env);
   if (mac) run("rustup", ["target", "add", "aarch64-apple-darwin", "x86_64-apple-darwin"], env);
-  fs.writeFileSync(configPath, versionJson(configSource, version));
-  fs.writeFileSync(packagePath, versionJson(packageSource, version));
-  fs.writeFileSync(cargoPath, cargoSections.join(""));
+  if (!values.test) {
+    fs.writeFileSync(configPath, versionJson(configSource, version));
+    fs.writeFileSync(packagePath, versionJson(packageSource, version));
+    fs.writeFileSync(cargoPath, cargoSections.join(""));
+  }
 
   const buildArgs = ["--filter", "@twogether/desktop", "tauri", "build"];
+  if (values.test) buildArgs.push("--config", "src-tauri/tauri.dev.conf.json");
   if (mac) buildArgs.push("--target", "universal-apple-darwin", "--bundles", "app,dmg");
   else buildArgs.push("--bundles", "nsis");
   run("pnpm", buildArgs, env);
@@ -69,27 +74,27 @@ function main() {
   const bundle = path.join(root, "apps/desktop/src-tauri/target", mac ? "universal-apple-darwin/release/bundle" : "release/bundle");
   let artifacts;
   if (mac) {
-    const dmgs = fs.readdirSync(path.join(bundle, "dmg")).filter((name) => name.startsWith(`TwoGether_${version}_`) && name.endsWith(".dmg"));
+    const dmgs = fs.readdirSync(path.join(bundle, "dmg")).filter((name) => name.startsWith(`${productName}_${version}_`) && name.endsWith(".dmg"));
     if (dmgs.length !== 1) throw new Error("未找到唯一匹配当前版本的 DMG 安装包。");
-    artifacts = [path.join(bundle, "dmg", dmgs[0]), path.join(bundle, "macos/TwoGether.app.tar.gz"), path.join(bundle, "macos/TwoGether.app.tar.gz.sig")];
+    artifacts = values.test ? [path.join(bundle, "dmg", dmgs[0])] : [path.join(bundle, "dmg", dmgs[0]), path.join(bundle, "macos/TwoGether.app.tar.gz"), path.join(bundle, "macos/TwoGether.app.tar.gz.sig")];
   } else {
-    const installer = path.join(bundle, "nsis", `TwoGether_${version}_x64-setup.exe`);
-    artifacts = [installer, `${installer}.sig`];
+    const installer = path.join(bundle, "nsis", `${productName}_${version}_x64-setup.exe`);
+    artifacts = values.test ? [installer] : [installer, `${installer}.sig`];
   }
   for (const artifact of artifacts) {
     if (!fs.existsSync(artifact) || !fs.statSync(artifact).size) throw new Error(`安装包或签名缺失、内容为空：${artifact}`);
   }
-  const output = path.join(path.dirname(root), "twoGether-releases/desktop", version, mac ? "macos-universal" : "windows-x64");
+  const output = path.join(path.dirname(root), values.test ? "twoGether-releases/desktop-test" : "twoGether-releases/desktop", version, mac ? "macos-universal" : "windows-x64");
   fs.mkdirSync(output, { recursive: true });
   for (const artifact of artifacts) fs.copyFileSync(artifact, path.join(output, path.basename(artifact)));
   console.log(`\n打包完成。版本号：${version}\n上传文件所在目录：${output}`);
   artifacts.forEach((artifact) => console.log(`  ${path.basename(artifact)}`));
-  console.log("打开 https://twogether.dacongya.cn/admin/ 的“安装包与更新”，上传以上文件，填写此版本号和更新备注，保存后发布。");
+  console.log(values.test ? "此为独立本地测试包，连接 http://127.0.0.1:5926；请先启动本地服务，不上传正式管理端。" : "打开 https://twogether.dacongya.cn/admin/ 的“安装包与更新”，上传以上文件，填写此版本号和更新备注，保存后发布。");
 }
 
 try {
   main();
 } catch (error) {
-  console.error(`\n${error.message}\n如果版本已递增，修复错误后沿用当前版本重试：pnpm release:desktop --current-version`);
+  console.error(`\n${error.message}\n修复错误后重试：pnpm release:desktop ${process.argv.includes("--test") ? "--test" : "--current-version"}`);
   process.exitCode = 1;
 }

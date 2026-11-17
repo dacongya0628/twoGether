@@ -53,6 +53,7 @@ export class ContentRepository {
     const convert = (stage: string): ContentCharacter[] => characters.filter((item) => item.stage === stage).map((item) => ({
       id: item.id, name: item.name, gender: item.gender as ContentCharacter["gender"], enabled: item.enabled,
       restricted: item.restricted,
+      accessMode: item.accessMode as ContentCharacter["accessMode"],
       ...(item.defaultActionId ? { defaultActionId: item.defaultActionId } : {}),
       actions: item.actions.map(({ stage: _stage, characterId: _characterId, sortOrder: _order, ...action }) => action),
     }));
@@ -105,7 +106,7 @@ export class ContentRepository {
         const oldIndex = previous.findIndex((item) => item.id === character.id);
         const old = previous[oldIndex];
         const { actions, defaultActionId, ...fields } = character;
-        const data = { ...fields, restricted: fields.restricted ?? false, defaultActionId: defaultActionId ?? null, sortOrder };
+        const data = { ...fields, restricted: fields.restricted ?? false, accessMode: fields.accessMode ?? (fields.restricted ? "invite" : "public"), defaultActionId: defaultActionId ?? null, sortOrder };
         if (!old || oldIndex !== sortOrder || !isDeepStrictEqual({ ...old, actions: [] }, { ...character, actions: [] })) {
           await tx.contentCharacter.upsert({ where: { stage_id: { stage, id: character.id } }, create: { stage, ...data }, update: data });
         }
@@ -126,6 +127,8 @@ export class ContentRepository {
     }
     const characterIds = [...new Set([...state.characters, ...state.catalog.characters].map((item) => item.id))];
     await tx.characterGrant.deleteMany({ where: { characterId: { notIn: characterIds } } });
+    await tx.characterApplication.deleteMany({ where: { characterId: { notIn: characterIds } } });
+    await tx.characterInvite.deleteMany({ where: { characterId: { notIn: characterIds } } });
     for (const removed of before?.releases ?? []) if (!state.releases.some((item) => item.id === removed.id)) {
       await tx.desktopRelease.delete({ where: { id: removed.id } });
     }

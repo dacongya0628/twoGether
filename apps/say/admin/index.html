@@ -6,9 +6,9 @@
   <meta name="robots" content="noindex, nofollow" />
   <title>TwoGether 管理端</title>
   <link rel="icon" type="image/png" href="/logo.png?v=20261116" />
-  <link rel="stylesheet" href="./admin.css?v=016releases" />
+  <link rel="stylesheet" href="./admin.css?v=017access" />
   <script src="./fflate.js?v=014" defer></script>
-  <script src="./admin.js?v=016releases" defer></script>
+  <script src="./admin.js?v=017access" defer></script>
 </head>
 <body>
   <div id="notice" role="status" aria-live="polite"></div><progress id="progress" max="100" hidden></progress>
@@ -66,8 +66,15 @@
         </aside>
       </section>
       <section id="users" class="view" hidden>
+        <div class="user-views" role="group" aria-label="用户管理视图"><button type="button" data-user-view="accounts" class="active">全部用户</button><button type="button" data-user-view="applications">授权申请</button></div>
+        <div id="user-accounts">
         <div class="page-title"><h2>用户管理</h2><form id="user-search" class="user-search"><input name="search" type="search" maxlength="80" placeholder="用户码或昵称" aria-label="用户码或昵称" /><button type="submit">查询</button></form></div>
         <div class="page-body"><p id="user-count" class="muted" role="status"></p><div class="user-table-scroll"><table class="user-table"><thead><tr><th>用户码</th><th>昵称</th><th>受限资源</th><th>授权角色</th><th>最近连接</th><th>操作</th></tr></thead><tbody id="user-list"></tbody></table></div></div>
+        </div>
+        <div id="user-applications" hidden>
+          <div class="page-title"><h2>授权申请</h2><form id="application-search" class="user-search"><select name="status" aria-label="申请状态"><option value="pending">待审核</option><option value="approved">已通过</option><option value="rejected">已拒绝</option><option value="all">全部状态</option></select><input name="search" type="search" maxlength="80" placeholder="用户码或昵称" aria-label="申请用户码或昵称" /><button type="submit" title="刷新申请"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#search" /></svg>查询</button></form></div>
+          <div class="page-body"><p id="application-count" class="muted" role="status"></p><div class="user-table-scroll"><table class="user-table application-table"><thead><tr><th>用户</th><th>申请角色</th><th>申请说明</th><th>状态</th><th>最近更新</th><th>操作</th></tr></thead><tbody id="application-list"></tbody></table></div></div>
+        </div>
       </section>
       <section id="releases" class="view" hidden>
         <div class="page-title"><div><h2>安装包与更新</h2><p id="latest-version" class="muted"></p></div><button id="new-release" class="primary" type="button"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#upload" /></svg>上传安装包</button></div>
@@ -110,8 +117,15 @@
   </main>
   <dialog id="character-dialog"><form id="character-form">
     <div class="dialog-heading"><div><p class="dialog-caption">角色资料</p><h2 id="character-dialog-title">编辑角色</h2></div><button type="button" class="icon close-dialog" title="关闭" aria-label="关闭"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#close" /></svg></button></div>
-    <div class="fields"><label>角色名称<input name="name" maxlength="40" required /></label><label>角色标识<input name="id" pattern="[a-z][a-z0-9_\-]{0,39}" maxlength="40" required placeholder="例如 female" /></label><label>性别<select name="gender"><option value="male">男生</option><option value="female">女生</option></select></label><label class="check"><span>启用角色</span><input class="toggle" name="enabled" type="checkbox" checked /></label><label class="wide">开放范围<select name="restricted"><option value="false">公开 · 所有用户可用</option><option value="true">受限 · 仅授权用户可用</option></select></label></div>
+    <div class="fields"><label>角色名称<input name="name" maxlength="40" required /></label><label>角色标识<input name="id" pattern="[a-z][a-z0-9_\-]{0,39}" maxlength="40" required placeholder="例如 female" /></label><label>性别<select name="gender"><option value="male">男生</option><option value="female">女生</option></select></label><label class="check"><span>启用角色</span><input class="toggle" name="enabled" type="checkbox" checked /></label><label class="wide">开放范围<select name="accessMode"><option value="public">公开 · 所有用户可用</option><option value="request">可申请 · 展示名称，审核后可用</option><option value="invite">仅邀请 · 隐藏，凭邀请码申请</option></select></label></div>
+    <div id="character-invitation" class="invitation-area" hidden><h3>角色邀请</h3><p class="hint">邀请码用于提交申请，仍需审核通过。重新生成后旧码失效；已有申请和授权保留。</p><div class="commands"><button type="button" id="generate-invitation">生成 / 更换邀请码</button><button type="button" id="revoke-invitation" class="danger">停用邀请码</button></div><div id="invitation-result" class="invitation-result" hidden><input id="invitation-code" readonly aria-label="本次生成的邀请码" /><button id="copy-invitation" class="icon" type="button" title="复制邀请码" aria-label="复制邀请码"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#copy" /></svg></button></div><p id="invitation-status" class="muted" role="status"></p></div>
     <div class="dialog-footer"><button id="delete-character" class="danger" type="button"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#trash" /></svg>删除角色</button><span class="spacer"></span><button type="button" class="close-dialog">取消</button><button class="primary" type="submit"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#save" /></svg>保存角色</button></div>
+  </form></dialog>
+  <dialog id="application-dialog"><form id="application-form">
+    <div class="dialog-heading"><div><p class="dialog-caption" id="application-user"></p><h2 id="application-character">审核申请</h2></div><button type="button" class="icon close-dialog" title="关闭" aria-label="关闭"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#close" /></svg></button></div>
+    <p id="application-reason" class="application-reason"></p>
+    <label>审核结果<select name="status"><option value="approved">通过并授权</option><option value="rejected">拒绝申请</option></select></label><label class="review-note">给用户的备注（选填）<textarea name="reviewNote" maxlength="500" rows="3"></textarea></label>
+    <div class="dialog-footer"><button type="button" class="close-dialog">取消</button><button class="primary" type="submit"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#save" /></svg>确认审核</button></div>
   </form></dialog>
   <dialog id="user-dialog"><form id="user-form">
     <div class="dialog-heading"><div><p class="dialog-caption" id="user-dialog-code"></p><h2 id="user-dialog-title">角色授权</h2></div><button type="button" class="icon close-dialog" title="关闭" aria-label="关闭"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#close" /></svg></button></div>

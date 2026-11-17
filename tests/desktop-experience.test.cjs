@@ -25,6 +25,7 @@ function fixture(start = "2026-11-15T23:00:00") {
     async save() {}
   }
   function load(name) {
+    if (name === "../api/client") return { IS_TEST_BUILD: false };
     if (name === "@tauri-apps/plugin-store") return { LazyStore: Store };
     if (name === "./notify") return { notifySystem: async (title, text) => notifications.push(text) };
     if (modules.has(name)) return modules.get(name);
@@ -140,7 +141,7 @@ test("system-only reminders retain their presentation mode after quiet hours", a
 });
 
 /** Exercise updater stages using the installed plugin contract without installing software. */
-function updaterFixture() {
+function updaterFixture(testBuild = false) {
   const states = [];
   const calls = [];
   let accepted = true, fail = "", available = true, total = 100, releaseCheck;
@@ -159,6 +160,7 @@ function updaterFixture() {
     async install() { calls.push("install"); if (fail === "install") throw new Error("disk full"); },
   };
   const mocks = {
+    "../api/client": { IS_TEST_BUILD: testBuild },
     "@tauri-apps/api/core": { isTauri: () => true },
     "@tauri-apps/api/event": { emitTo: async (_, __, state) => states.push(structuredClone(state)) },
     "@tauri-apps/plugin-dialog": { ask: async () => accepted },
@@ -193,6 +195,14 @@ test("updater reports real bytes, separates installation, replays state and clos
   assert(f.states.some(s => s.stage === "installing"));
   await f.publishUpdateProgress();
   assert.equal(f.states.at(-1).stage, "restarting");
+});
+
+test("test builds cannot install production updates", async () => {
+  const f = updaterFixture(true);
+  assert.equal(await f.checkForUpdate("auto"), "unavailable");
+  assert.equal(await f.checkForUpdate("confirm"), "unavailable");
+  assert.deepEqual(f.calls, []);
+  assert.match(f.states.at(-1).error, /测试版/);
 });
 
 test("unknown download sizes remain indeterminate and cancelled updates never download", async () => {

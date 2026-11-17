@@ -1,4 +1,5 @@
 import { LazyStore } from "@tauri-apps/plugin-store";
+import { IS_TEST_BUILD } from "../api/client";
 import { notifySystem } from "./notify";
 import { isQuietTime, normalizeQuietHours, type QuietHours } from "./quiet-hours";
 
@@ -19,7 +20,7 @@ export interface NoticeState {
   reminders: number;
 }
 
-const store = new LazyStore("notice-queue.json");
+const store = new LazyStore(IS_TEST_BUILD ? "notice-queue.dev.json" : "notice-queue.json");
 const LIMIT = 100;
 export const EVENT_NOTICE_QUEUE = "twogether://notices/changed";
 

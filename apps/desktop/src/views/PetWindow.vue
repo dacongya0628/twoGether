@@ -334,7 +334,7 @@ onMounted(async () => {
     playAction(getDefaultAction(characterId.value));
     connectInbox(inboxCode);
   }));
-  unsubscribers.push(await listen("twogether://content/sync", () => { void restoreContent(characterId.value); }));
+  unsubscribers.push(await listen<{ reload?: boolean }>("twogether://content/sync", ({ payload }) => { void restoreContent(characterId.value, payload?.reload === true); }));
 
   reminderRunner = new ReminderRunner((text, settings) => noticeQueue.enqueue(text, "reminder", settings.notifyBubble, settings.notifySystem), true);
   reminderRunner.restart(state.reminders);
@@ -509,11 +509,11 @@ onUnmounted(() => {
   z-index: 6;
   width: 268px;
   padding: 8px 12px;
-  border: 1px solid #d8e0e8;
+  border: 1px solid #f0d4de;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.97);
-  color: #1f2a37;
-  font-family: system-ui, sans-serif;
+  background: #fff8fa;
+  color: #3e3a44;
+  font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
   font-size: 12px;
   line-height: 24px;
   cursor: default;
@@ -538,8 +538,8 @@ onUnmounted(() => {
 }
 
 .activity-controls {
-  border-top: 1px solid #e6ebf0;
-  color: #596777;
+  border-top: 1px solid #f0d4de;
+  color: #85818b;
 }
 
 .activity-controls label {
@@ -551,7 +551,7 @@ onUnmounted(() => {
 
 .activity-controls input {
   margin: 0;
-  accent-color: #2f6fed;
+  accent-color: #b94c6d;
 }
 
 .bubble {

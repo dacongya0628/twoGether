@@ -3,6 +3,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
 import { emitTo } from "@tauri-apps/api/event";
+import { IS_TEST_BUILD } from "../api/client";
 
 export type UpdateMode = "confirm" | "auto";
 export interface UpdateProgress {
@@ -41,8 +42,8 @@ export function checkForUpdate(mode: UpdateMode): Promise<"current" | "cancelled
 /** Separate signed download from installation so each stage has honest progress and errors. */
 async function runUpdate(mode: UpdateMode): Promise<"current" | "cancelled" | "installed" | "unavailable"> {
   report({ ...EMPTY_UPDATE_PROGRESS, stage: "checking" });
-  if (!isTauri()) {
-    report({ stage: "unavailable" });
+  if (IS_TEST_BUILD || !isTauri()) {
+    report({ stage: "unavailable", error: IS_TEST_BUILD ? "测试版请使用独立测试安装包更新" : "" });
     return "unavailable";
   }
   let update: Awaited<ReturnType<typeof check>> = null;

@@ -17,6 +17,7 @@ export interface ContentCharacter {
   enabled: boolean;
   defaultActionId?: string;
   restricted?: boolean;
+  accessMode?: "public" | "request" | "invite";
   actions: ContentAction[];
 }
 

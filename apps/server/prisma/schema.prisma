@@ -207,6 +207,7 @@ model ContentCharacter {
   gender          String          @db.VarChar(16)
   enabled         Boolean
   restricted      Boolean         @default(false)
+  accessMode      String          @default("public") @db.VarChar(16)
   defaultActionId String?         @db.VarChar(40)
   sortOrder       Int
   actions         ContentAction[]
@@ -306,6 +307,29 @@ model DesktopUser {
   createdAt  DateTime         @default(now())
   lastSeenAt DateTime         @default(now())
   grants     CharacterGrant[]
+  applications CharacterApplication[]
+}
+
+model CharacterApplication {
+  id          String      @id @default(cuid())
+  userId      String
+  characterId String      @db.VarChar(40)
+  reason      String      @db.VarChar(500)
+  status      String      @default("pending") @db.VarChar(16)
+  reviewNote  String      @default("") @db.VarChar(500)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  reviewedAt  DateTime?
+  user        DesktopUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, characterId])
+  @@index([status, updatedAt])
+}
+
+model CharacterInvite {
+  characterId String   @id @db.VarChar(40)
+  codeHash    String   @unique @db.VarChar(64)
+  updatedAt   DateTime @updatedAt
 }
 
 model CharacterGrant {

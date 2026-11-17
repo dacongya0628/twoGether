@@ -18,8 +18,12 @@
 | 首次安装、反复完全重新部署、宝塔与 Nginx | [BAOTA_DEPLOY.md](../deploy/BAOTA_DEPLOY.md) |
 | 现有服务器更新、打 ZIP、验收、备份与恢复 | [SERVER_UPDATE.md](../deploy/SERVER_UPDATE.md) |
 | Windows / Mac 本地打包、GitHub Actions、签名与管理端发布 | [DESKTOP_RELEASE.md](../deploy/DESKTOP_RELEASE.md) |
-| Mac提示无法检查恶意软件，配置Developer ID正式签名与公证 | [Apple正式签名与公证](../deploy/DESKTOP_RELEASE.md#apple-正式签名与公证) |
+| 独立本地测试安装包，与正式数据和更新隔离 | [独立本地测试包](../deploy/DESKTOP_RELEASE.md#独立本地测试包) |
+| 当前免费发布方案：EXE / DMG、临时签名与管理端发布 | [免费发布方案](../deploy/DESKTOP_RELEASE.md#当前采用的免费发布方案) |
+| Mac提示无法检查恶意软件，首次打开与实机验收 | [Mac免费版安装](../deploy/DESKTOP_RELEASE.md#mac-免费版首次安装与验收) |
+| 后续可选：Developer ID正式签名与公证 | [Apple正式签名与公证](../deploy/DESKTOP_RELEASE.md#apple-正式签名与公证) |
 | 旧数据迁移、Navicat、表用途与数据库测试 | [DATABASE.md](../deploy/DATABASE.md) |
+| 角色可申请 / 仅邀请、旧受限角色迁移与上线顺序 | [角色申请与邀请升级](../deploy/DATABASE.md#角色申请与邀请升级) |
 | 删除配置后 MySQL 1045、保留或清空数据的处理选择 | [DATABASE.md 故障处理](../deploy/DATABASE.md#删除配置后出现-mysql-1045) |
 | 首页 / 管理端 / 网页图标403，公开网页权限修复 | [BAOTA_DEPLOY.md 网页权限](../deploy/BAOTA_DEPLOY.md#首页管理端或图标-403) |
 
