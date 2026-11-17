@@ -16,6 +16,39 @@ const { AllExceptionsFilter } = server("./dist/common/filters/http-exception.fil
 const { zipSync } = server("fflate");
 const { database, databaseTest } = require("./helpers/database.cjs");
 
+test("review-result migration preserves legacy decisions and runs idempotently", databaseTest, async () => {
+  const db = await database();
+  try {
+    const secret = "tg_" + crypto.randomBytes(32).toString("hex");
+    const user = await db.prisma.desktopUser.create({ data: { code: "LEGACY000004", nickname: "Legacy", secretHash: crypto.createHash("sha256").update(secret).digest("hex") } });
+    await db.prisma.$executeRawUnsafe("ALTER TABLE CharacterApplication DROP INDEX CharacterApplication_userId_resultReadAt_idx, DROP COLUMN resultReadAt");
+    const reviewedAt = new Date("2026-11-16T08:00:00.123Z");
+    for (const status of ["approved", "rejected", "pending"]) {
+      await db.prisma.$executeRaw`INSERT INTO CharacterApplication (id, userId, characterId, reason, status, reviewNote, updatedAt, reviewedAt) VALUES (${status}, ${user.id}, ${status}, 'legacy request', ${status}, 'legacy note', ${reviewedAt}, ${status === "pending" ? null : reviewedAt})`;
+    }
+    await db.prisma.$executeRaw`DELETE FROM _prisma_migrations WHERE migration_name = '20261117160000_application_result_read'`;
+    const url = new URL(process.env.TEST_DATABASE_URL);
+    url.pathname = "/" + (await db.prisma.$queryRaw`SELECT DATABASE() AS name`)[0].name;
+    // Apply the actual deployment command twice against a populated pre-upgrade schema.
+    for (let attempt = 0; attempt < 2; attempt++) require("node:child_process").execFileSync(process.execPath, [server.resolve("prisma/build/index.js"), "migrate", "deploy"], {
+      cwd: path.resolve(__dirname, "../apps/server"), env: { ...process.env, DATABASE_URL: url.href }, stdio: "pipe",
+    });
+    const rows = await db.prisma.characterApplication.findMany({ orderBy: { id: "asc" } });
+    assert.equal(rows.length, 3);
+    assert(rows.every(row => row.resultReadAt === null && row.reviewNote === "legacy note" && row.reason === "legacy request"));
+    assert.deepEqual(rows.map(row => [row.status, row.reviewedAt?.toISOString() ?? null]), [["approved", reviewedAt.toISOString()], ["pending", null], ["rejected", reviewedAt.toISOString()]]);
+    const { CharacterAccessService } = server("./dist/users/character-access.service");
+    const { DesktopUsersService } = server("./dist/users/desktop-users.service");
+    const access = new CharacterAccessService(db.prisma, new DesktopUsersService(db.prisma));
+    const request = { headers: { authorization: "Bearer " + secret } };
+    assert.deepEqual((await access.results(request)).map(row => row.id), ["approved", "rejected"]);
+    await access.readResult(request, "approved", reviewedAt.toISOString());
+    assert.deepEqual((await access.results(request)).map(row => row.id), ["rejected"]);
+    assert.equal(await db.prisma.desktopUser.count(), 1);
+    assert.equal(await db.prisma.characterApplication.count(), 3);
+  } finally { await db.close(); }
+});
+
 test("automatic desktop identities, grants and protected archives enforce server permissions", databaseTest, async () => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "twogether-users-test-"));
   process.env.ADMIN_DATA_DIR = path.join(temp, "admin");
