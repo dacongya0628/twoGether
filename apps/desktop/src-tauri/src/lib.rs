@@ -1,8 +1,10 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
     AppHandle, Manager, WindowEvent,
 };
+use tauri_plugin_dialog::DialogExt;
 
 mod activity;
 
@@ -83,6 +85,26 @@ fn set_pet_visible(app: AppHandle, visible: bool) {
     set_pet_shown(&app, visible);
 }
 
+/// Save a PNG data URL through the system save dialog for Moments-style sharing.
+#[tauri::command]
+fn save_share_image(app: AppHandle, data_url: String) -> Result<String, String> {
+    let raw = data_url
+        .strip_prefix("data:image/png;base64,")
+        .ok_or_else(|| "分享图无效".to_string())?;
+    let bytes = STANDARD.decode(raw).map_err(|error| error.to_string())?;
+    let name = format!("twogether-{}.png", chrono::Local::now().format("%Y%m%d-%H%M%S"));
+    let path = app
+        .dialog()
+        .file()
+        .add_filter("PNG 图片", &["png"])
+        .set_file_name(&name)
+        .blocking_save_file()
+        .ok_or_else(|| "已取消保存".to_string())?;
+    let path = path.into_path().map_err(|_| "无法保存到所选位置".to_string())?;
+    std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
+    Ok(path.display().to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -97,6 +119,7 @@ pub fn run() {
             open_panel,
             set_pet_visible,
             set_pet_hit_regions,
+            save_share_image,
             activity::get_activity_stats,
             activity::set_keyboard_counting,
             activity::set_app_usage_counting,

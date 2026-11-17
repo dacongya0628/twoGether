@@ -7,8 +7,9 @@
 - [x] 任务 A：陪伴时长、活跃/摸鱼、连续天数、历史累计、输入统计（键+鼠）；头顶简报 + 控制面板「陪伴统计」。
 - [x] 任务 B：独立「软件使用」开关（默认关）、前台软件停留、可清空；本机分享图预览/保存 PNG。
 - [x] 软件区改为**图标网格**（不显示名称，悬停可见）；Windows 从可执行文件提取图标；无路径时占位；macOS 图标未接。
-- [x] `cargo test --lib activity::` 8项通过；`pnpm --filter @twogether/desktop build` 通过。
-- [ ] 未改版本号或密钥；未打安装包；Windows 实机图标观感、macOS 图标、键鼠权限、跨日与分享图仍待验收。细则见 [产品规划](PRODUCT_EVOLUTION.md#陪伴统计增强方案)。
+- [x] 图标下时长改为紧凑格式防换行；分享图含当前伙伴形象；`save_share_image` 系统另存为便于发朋友圈。
+- [x] `cargo test --lib activity::` 8项通过；`pnpm --filter @twogether/desktop build` 通过；本轮补丁另验 `cargo check` 通过。
+- [ ] 未改版本号或密钥；未打安装包；Windows 实机图标/分享保存/朋友圈、macOS 图标、键鼠权限、跨日仍待验收。细则见 [产品规划](PRODUCT_EVOLUTION.md#陪伴统计增强方案)。
 
 ## 最新验收：0.0.4
 

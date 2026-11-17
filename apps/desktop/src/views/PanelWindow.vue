@@ -472,6 +472,17 @@ function formatActivityDuration(ms: number | undefined) {
   return `${Math.floor(seconds / 3600)}时${Math.floor(seconds / 60) % 60}分${seconds % 60}秒`;
 }
 
+/** Compact duration for the small app-icon tiles to avoid wrapping. */
+function formatCompactDuration(ms: number) {
+  const seconds = Math.floor(ms / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = seconds % 60;
+  if (hours > 0) return `${hours}h${minutes}m`;
+  if (minutes > 0) return `${minutes}分${rest}秒`;
+  return `${rest}秒`;
+}
+
 const activityCompanion = computed(() => formatActivityDuration(activityStats.value?.companionMs));
 const activityActive = computed(() => {
   if (!activityStats.value) return "—";
@@ -587,55 +598,87 @@ function loadShareImage(src: string) {
   });
 }
 
-/** Build a local share card from today's companion and top app icons. */
+/** Build a local share card with the current partner, companion totals, and top apps. */
 async function buildShareImage() {
   if (!activityStats.value) {
     shareStatus.value = "统计尚未就绪";
     return;
   }
   await refreshAppIcons();
+  const partner = characterChoices.value.find((item) => item.id === characterId.value);
   const canvas = document.createElement("canvas");
   canvas.width = 720;
-  canvas.height = 900;
+  canvas.height = 1080;
   const ctx = canvas.getContext("2d");
   if (!ctx) {
     shareStatus.value = "无法生成分享图";
     return;
   }
-  const gradient = ctx.createLinearGradient(0, 0, 720, 900);
+  const gradient = ctx.createLinearGradient(0, 0, 720, 1080);
   gradient.addColorStop(0, "#fff4f7");
   gradient.addColorStop(1, "#f7e6ec");
   ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, 720, 900);
+  ctx.fillRect(0, 0, 720, 1080);
   ctx.fillStyle = "#3e3a44";
   ctx.font = "700 36px Microsoft YaHei, sans-serif";
-  ctx.fillText("TwoGether 今日陪伴", 48, 80);
+  ctx.fillText("TwoGether 今日陪伴", 48, 72);
   ctx.font = "400 20px Microsoft YaHei, sans-serif";
   ctx.fillStyle = "#85818b";
-  ctx.fillText(new Date().toLocaleDateString("zh-CN"), 48, 120);
+  ctx.fillText(new Date().toLocaleDateString("zh-CN"), 48, 108);
+
+  ctx.fillStyle = "#fff";
+  ctx.strokeStyle = "#f0d4de";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(48, 140, 624, 320, 24);
+  ctx.fill();
+  ctx.stroke();
+  const preview = partner?.preview;
+  if (preview) {
+    const image = await loadShareImage(preview);
+    if (image) {
+      const maxW = 240;
+      const maxH = 260;
+      const scale = Math.min(maxW / image.width, maxH / image.height, 1);
+      const drawW = Math.max(1, Math.round(image.width * scale));
+      const drawH = Math.max(1, Math.round(image.height * scale));
+      ctx.drawImage(image, 80 + Math.round((240 - drawW) / 2), 170 + Math.round((260 - drawH) / 2), drawW, drawH);
+    }
+  } else {
+    ctx.fillStyle = "#f7e6ec";
+    ctx.beginPath();
+    ctx.roundRect(110, 200, 180, 200, 20);
+    ctx.fill();
+    ctx.fillStyle = "#85818b";
+    ctx.font = "400 18px Microsoft YaHei, sans-serif";
+    ctx.fillText("暂无伙伴形象", 140, 310);
+  }
   ctx.fillStyle = "#3e3a44";
-  ctx.font = "600 24px Microsoft YaHei, sans-serif";
-  ctx.fillText(`今日陪伴  ${activityCompanion.value}`, 48, 190);
-  ctx.fillText(`连续陪伴  ${activityStats.value.streakDays} 天`, 48, 240);
-  ctx.fillText(`累计陪伴  ${activityTotal.value}`, 48, 290);
+  ctx.font = "700 28px Microsoft YaHei, sans-serif";
+  ctx.fillText(partner?.label || "未选择伙伴", 360, 230);
   ctx.font = "600 22px Microsoft YaHei, sans-serif";
-  ctx.fillText("今日软件", 48, 360);
+  ctx.fillText(`今日  ${activityCompanion.value}`, 360, 290);
+  ctx.fillText(`连续  ${activityStats.value.streakDays} 天`, 360, 340);
+  ctx.fillText(`累计  ${activityTotal.value}`, 360, 390);
+
+  ctx.font = "600 22px Microsoft YaHei, sans-serif";
+  ctx.fillText("今日软件", 48, 520);
   const apps = rankedApps.value.slice(0, 8);
   if (!activityStats.value.appUsageEnabled) {
     ctx.font = "400 20px Microsoft YaHei, sans-serif";
     ctx.fillStyle = "#85818b";
-    ctx.fillText("未开启软件统计", 48, 420);
+    ctx.fillText("未开启软件统计", 48, 580);
   } else if (!apps.length) {
     ctx.font = "400 20px Microsoft YaHei, sans-serif";
     ctx.fillStyle = "#85818b";
-    ctx.fillText("暂无软件停留记录", 48, 420);
+    ctx.fillText("暂无软件停留记录", 48, 580);
   } else {
     for (let index = 0; index < apps.length; index += 1) {
       const item = apps[index];
       const col = index % 4;
       const row = Math.floor(index / 4);
       const left = 48 + col * 160;
-      const top = 400 + row * 140;
+      const top = 560 + row * 140;
       ctx.fillStyle = "#fff";
       ctx.strokeStyle = "#f0d4de";
       ctx.lineWidth = 1;
@@ -656,28 +699,30 @@ async function buildShareImage() {
       ctx.fillStyle = "#85818b";
       ctx.font = "600 14px Microsoft YaHei, sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(formatActivityDuration(item.ms), left + 60, top + 78);
+      ctx.fillText(formatCompactDuration(item.ms), left + 60, top + 78);
       ctx.textAlign = "left";
     }
   }
   ctx.fillStyle = "#85818b";
   ctx.font = "400 16px Microsoft YaHei, sans-serif";
-  ctx.fillText("仅本机生成 · 不上传服务器", 48, 850);
+  ctx.fillText("保存后可发朋友圈 · 仅本机生成", 48, 1020);
   sharePreview.value = canvas.toDataURL("image/png");
-  shareStatus.value = "已生成本地预览";
+  shareStatus.value = "已生成本地预览，可保存后发朋友圈";
 }
 
-/** Download the preview PNG without uploading. */
-function downloadShareImage() {
+/** Save the PNG through the system dialog so it can be posted to Moments. */
+async function downloadShareImage() {
   if (!sharePreview.value) {
     shareStatus.value = "请先生成分享图";
     return;
   }
-  const link = document.createElement("a");
-  link.href = sharePreview.value;
-  link.download = `twogether-share-${new Date().toISOString().slice(0, 10)}.png`;
-  link.click();
-  shareStatus.value = "已开始保存到本机";
+  try {
+    const path = await invoke<string>("save_share_image", { dataUrl: sharePreview.value });
+    shareStatus.value = `已保存：${path}（可发朋友圈）`;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    shareStatus.value = message.includes("取消") ? "已取消保存" : `保存失败：${message}`;
+  }
 }
 
 /** Poll activity only on the dedicated tab to avoid background IPC noise. */
@@ -1277,16 +1322,16 @@ async function openSharePage() {
             <li v-for="item in rankedApps" :key="item.path || item.name" :title="`${item.name} · ${formatActivityDuration(item.ms)}`">
               <img v-if="item.path && appIcons[item.path]" :src="appIcons[item.path]" alt="" />
               <span v-else class="app-icon-fallback" aria-hidden="true"></span>
-              <em>{{ formatActivityDuration(item.ms) }}</em>
+              <em>{{ formatCompactDuration(item.ms) }}</em>
             </li>
           </ul>
         </section>
         <section class="section" aria-label="分享图">
           <div class="section-heading"><h2>分享图</h2><span class="tag">仅本机</span></div>
-          <p class="status">根据今日陪伴与软件 Top5 生成本地预览，默认不上传服务器。</p>
+          <p class="status">含当前伙伴形象、今日陪伴与软件停留；保存 PNG 后可发朋友圈，默认不上传服务器。</p>
           <div class="cache-actions">
             <button type="button" class="button primary" :disabled="!activityStats" @click="buildShareImage"><Heart :size="16" />生成分享图</button>
-            <button type="button" class="button" :disabled="!sharePreview" @click="downloadShareImage"><Copy :size="16" />保存到本机</button>
+            <button type="button" class="button" :disabled="!sharePreview" @click="downloadShareImage"><Copy :size="16" />保存图片</button>
           </div>
           <p v-if="shareStatus" class="status" role="status">{{ shareStatus }}</p>
           <figure v-if="sharePreview" class="share-preview"><img :src="sharePreview" alt="今日陪伴分享图预览" /></figure>
@@ -1483,6 +1528,10 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
   font-variant-numeric: tabular-nums;
   text-align: center;
   line-height: 1.2;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .share-preview { margin: 12px 0 0; }
 .share-preview img { width: min(100%, 360px); border: 1px solid var(--line, #f0d4de); border-radius: 12px; background: #fff; }

@@ -28,6 +28,7 @@
     "notification:default",
     "updater:default",
     "dialog:allow-ask",
+    "dialog:allow-save",
     "process:allow-restart",
     {
       "identifier": "opener:allow-open-url",
