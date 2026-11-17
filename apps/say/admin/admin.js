@@ -10,6 +10,7 @@ let noticeTimer;
 const contactUrls = {};
 let users = [], editingUser = "", userSearchRequest = 0;
 let editingApplication = "", applicationSearchRequest = 0;
+let applicationStream, applicationReconnectTimer, applicationRetryDelay = 1000, applicationSummaryKey = "";
 const accessNames = { public: "公开", request: "可申请", invite: "仅邀请" };
 const applicationNames = { pending: "待审核", approved: "已通过", rejected: "已拒绝" };
 const resourcePreviews = new Map();
@@ -81,6 +82,70 @@ async function refreshApplications() {
     row.append(user, node("td", item.characterName), reason, status, node("td", new Date(item.updatedAt).toLocaleString()));
     actions.append(command(item.status === "pending" ? "审核" : "查看", () => openApplication(item), "", "edit")); row.append(actions); list.append(row);
   }
+}
+
+/** Render pushed counts independently of search filters and in-progress editing forms. */
+async function renderApplicationSummary(summary) {
+  const count = Number(summary.count) || 0, key = `${count}:${summary.updatedAt || ""}`;
+  const badge = $("#pending-application-count"), alert = $("#application-alert");
+  badge.textContent = count > 99 ? "99+" : String(count); badge.hidden = !count;
+  badge.title = `${count} 条待审核申请`;
+  alert.textContent = `${count} 条申请待审核`; alert.hidden = !count;
+  document.title = count ? `（${count} 条待审核）TwoGether 管理端` : "TwoGether 管理端";
+  if (key !== applicationSummaryKey) {
+    if (count) notify(`有 ${count} 条角色申请待审核`);
+    if (!$("#users").hidden && !$("#user-applications").hidden && !working && !$("#application-dialog").open) void refreshApplications().catch(() => {});
+  }
+  applicationSummaryKey = key;
+}
+
+/** Keep the administrator credential in a header while consuming the private SSE stream. */
+function startApplicationNotifications() {
+  if (applicationStream || !token) return;
+  clearTimeout(applicationReconnectTimer);
+  const session = token, controller = new AbortController();
+  applicationStream = controller;
+  void (async () => {
+    let reader, idleTimer;
+    /** Reconnect a stalled proxy connection when even heartbeat bytes stop arriving. */
+    const resetIdle = () => { clearTimeout(idleTimer); idleTimer = setTimeout(() => controller.abort(), 60_000); };
+    try {
+      resetIdle();
+      const response = await fetch(`${api}/users/applications/events`, { headers: { Authorization: `Bearer ${session}`, Accept: "text/event-stream" }, cache: "no-store", signal: controller.signal });
+      if (response.status === 401) { if (session === token && applicationStream === controller) logout(); return; }
+      if (!response.ok || !response.body || !response.headers.get("Content-Type")?.includes("text/event-stream")) throw new Error("申请通知连接失败");
+      reader = response.body.getReader();
+      const decoder = new TextDecoder(); let buffer = "";
+      while (applicationStream === controller && session === token) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        resetIdle();
+        buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n");
+        let boundary;
+        while ((boundary = buffer.indexOf("\n\n")) !== -1) {
+          const lines = buffer.slice(0, boundary).split("\n"); buffer = buffer.slice(boundary + 2);
+          if (lines.find(line => line.startsWith("event:"))?.slice(6).trim() !== "applications") continue;
+          let summary;
+          try { summary = JSON.parse(lines.filter(line => line.startsWith("data:")).map(line => line.slice(5).replace(/^ /, "")).join("\n")); }
+          catch { continue; }
+          if (!Number.isInteger(summary?.count) || summary.count < 0) continue;
+          if (applicationStream !== controller || session !== token) return;
+          applicationRetryDelay = 1000;
+          await renderApplicationSummary(summary);
+        }
+        if (buffer.length > 65_536) throw new Error("申请通知格式错误");
+      }
+    } catch { /* Connection snapshots recover missed applications after network failures. */ }
+    finally {
+      clearTimeout(idleTimer);
+      await reader?.cancel().catch(() => {});
+      if (applicationStream === controller && session === token) {
+        applicationStream = undefined;
+        applicationReconnectTimer = setTimeout(startApplicationNotifications, applicationRetryDelay);
+        applicationRetryDelay = Math.min(30_000, applicationRetryDelay * 2);
+      }
+    }
+  })();
 }
 
 /** Keep the requested role, applicant and decision together in one review dialog. */
@@ -162,6 +227,9 @@ async function run(callback) {
 
 /** Drop the token and close editor dialogs on logout or session expiry. */
 function logout() {
+  const stream = applicationStream; applicationStream = undefined; stream?.abort();
+  clearTimeout(applicationReconnectTimer); applicationRetryDelay = 1000; applicationSummaryKey = "";
+  $("#pending-application-count").hidden = true; $("#application-alert").hidden = true; document.title = "TwoGether 管理端";
   closeAction();
   token = "";
   for (const preview of resourcePreviews.values()) preview.then((url) => { if (url) URL.revokeObjectURL(url); });
@@ -225,6 +293,7 @@ async function refresh() {
   $("#workspace").hidden = false;
   $("#login-view").hidden = true;
   $("#logout").hidden = false;
+  startApplicationNotifications();
 }
 
 /** Render character metadata, action cards and release history. */
@@ -588,6 +657,14 @@ document.querySelectorAll("[data-tab]").forEach((button) => button.addEventListe
 }));
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) { clearPreview(); showPreviewCover(); }
+  else if (token && !applicationStream) startApplicationNotifications();
+});
+$("#application-alert").addEventListener("click", () => {
+  if (working) return;
+  $("#application-search").reset();
+  $("#user-accounts").hidden = true; $("#user-applications").hidden = false;
+  document.querySelectorAll("[data-user-view]").forEach((item) => { const active = item.dataset.userView === "applications"; item.classList.toggle("active", active); item.setAttribute("aria-pressed", String(active)); });
+  document.querySelector('[data-tab="users"]').click();
 });
 $("#user-search").addEventListener("submit", (event) => { event.preventDefault(); run(refreshUsers); });
 document.querySelectorAll("[data-user-view]").forEach((button) => button.addEventListener("click", () => {

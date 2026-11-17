@@ -136,6 +136,16 @@ test("automatic desktop identities, grants and protected archives enforce server
     const decisions = await Promise.all(["approved", "rejected"].map(status => call(`admin/users/applications/${applicationId}`, "PUT", { status }, admin)));
     assert.deepEqual(decisions.map(item => item.status).sort(), [200, 409]);
     const decision = await db.prisma.characterApplication.findUniqueOrThrow({ where: { id: applicationId } });
+    assert.equal((await call("desktop-user/application-results")).status, 401);
+    const unread = (await call("desktop-user/application-results", "GET", undefined, device)).data;
+    assert.equal(unread.length, 1); assert.equal(unread[0].status, decision.status);
+    assert(!JSON.stringify(unread).includes("actions"));
+    const readRoute = `desktop-user/application-results/${applicationId}/read`;
+    await call(readRoute, "PUT", { reviewedAt: decision.reviewedAt.toISOString() }, newcomer);
+    await call(readRoute, "PUT", { reviewedAt: new Date(0).toISOString() }, device);
+    assert.equal((await call("desktop-user/application-results", "GET", undefined, device)).data.length, 1);
+    await call(readRoute, "PUT", { reviewedAt: decision.reviewedAt.toISOString() }, device);
+    assert.equal((await call("desktop-user/application-results", "GET", undefined, device)).data.length, 0);
     assert.equal(await db.prisma.characterGrant.count({ where: { userId, characterId: "private" } }), decision.status === "approved" ? 1 : 0);
     // Direct grants remain usable; switching to invite-only hides the role from new viewers.
     await call(`admin/users/${userId}`, "PUT", { enabled: true, characterIds: [] }, admin);

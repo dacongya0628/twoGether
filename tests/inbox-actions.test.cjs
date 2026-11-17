@@ -10,6 +10,29 @@ const { SendInboxActionDto } = server('./dist/messages/dto/send-inbox-action.dto
 const { validateSync } = server('class-validator');
 const { database, databaseTest } = require('./helpers/database.cjs');
 
+test('personal characters receive text mail without advertising private identifiers or actions', async () => {
+  const fs = require('node:fs'), vm = require('node:vm');
+  const desktop = createRequire(path.resolve(__dirname, '../apps/desktop/package.json'));
+  const ts = desktop('typescript'), exports = {};
+  let stream, target;
+  const source = fs.readFileSync(path.resolve(__dirname, '../apps/desktop/src/desktop/inbox.ts'), 'utf8');
+  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, {
+    exports, URLSearchParams, AbortController,
+    require: name => name === '../api/client' ? { apiBaseUrl: () => 'https://example.test/api/v1' }
+      : name === '../character/animations' ? { getActions: () => [{ actionId: 'private-wave' }] }
+      : name === './user' ? { desktopHeaders: async () => ({}) }
+      : { fetchEventSource: async (url, options) => { target = url; stream = options; } },
+  });
+  const messages = [], actions = [];
+  const close = exports.subscribeInbox('ABCDEF', { onMessage: text => messages.push(text), onAction: id => actions.push(id) }, 'local_private');
+  await new Promise(resolve => setImmediate(resolve));
+  assert(!target.includes('local_private')); assert(!target.includes('private-wave'));
+  stream.onmessage({ data: JSON.stringify({ text: 'hello' }) });
+  stream.onmessage({ data: JSON.stringify({ actionId: 'private-wave' }) });
+  assert.deepEqual(messages, ['hello']); assert.deepEqual(actions, []);
+  close(); assert.equal(stream.signal.aborted, true);
+});
+
 test('new clients expose character actions while old clients keep their capabilities', async () => {
   const hub = new InboxHub();
   await hub.subscribe('ABCDEF', {}, 'male');

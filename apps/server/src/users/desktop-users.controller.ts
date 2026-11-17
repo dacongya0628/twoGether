@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, Header, Post, Put, Query, Param, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Header, Post, Put, Query, Param, Req, Sse, UseGuards, type MessageEvent } from "@nestjs/common";
+import { concatMap, interval, merge, of, type Observable } from "rxjs";
 import { randomUUID } from "node:crypto";
 import type { Request } from "express";
 import { AdminGuard } from "../admin/admin-auth";
@@ -16,6 +17,15 @@ export class DesktopUsersController {
   /** Save the automatic user's editable nickname. */
   @Put("nickname") async nickname(@Req() req: Request, @Body() body: Record<string, unknown>) { return { data: await this.users.nickname(req, body.nickname) }; }
 
+  /** Load private unread review results after a push or reconnect. */
+  @Get("application-results")
+  @Header("Cache-Control", "private, no-store")
+  async results(@Req() req: Request) { return { data: await this.access.results(req) }; }
+
+  /** Persist explicit acknowledgement against the exact review shown to the user. */
+  @Put("application-results/:id/read")
+  async readResult(@Req() req: Request, @Param("id") id: string, @Body() body: Record<string, unknown>) { return { data: await this.access.readResult(req, id, body.reviewedAt) }; }
+
   /** List safe discovery metadata separately from the downloadable character catalog. */
   @Get("characters")
   @Header("Cache-Control", "private, no-store")
@@ -31,7 +41,24 @@ export class DesktopUsersController {
 @Controller("admin/users")
 @UseGuards(AdminGuard)
 export class AdminDesktopUsersController {
-  constructor(private readonly users: DesktopUsersService, private readonly content: ContentService, private readonly access: CharacterAccessService) {}
+  constructor(private readonly users: DesktopUsersService, private readonly content: ContentService, private readonly access: CharacterAccessService, private readonly guard: AdminGuard) {}
+
+  /** Push committed queue changes and a reconnect snapshot; heartbeats never query applications. */
+  @Sse("applications/events")
+  @Header("X-Accel-Buffering", "no")
+  @Header("Cache-Control", "private, no-store")
+  applicationEvents(@Req() req: Request): Observable<MessageEvent> {
+    return merge(
+      merge(of(null), this.access.applicationUpdates).pipe(concatMap(async () => {
+        await this.guard.authorize(req);
+        return { type: "applications", data: await this.access.applicationSummary() };
+      })),
+      interval(25_000).pipe(concatMap(async () => {
+        await this.guard.authorize(req);
+        return { type: "heartbeat", data: "" };
+      })),
+    );
+  }
 
   /** List authorization requests with safe user profile fields. */
   @Get("applications") async applications(@Query("status") status = "pending", @Query("search") search = "") {

@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import CharacterView from "../character/CharacterView.vue";
 import { CHARACTER_FPS, DISPLAY_HEIGHT, getAction, getActions, getCharacters, getDefaultAction, contentRevision, type ActionId, type CharacterId } from "../character/animations";
-import { contentProgress, restoreContent, subscribeContent, syncContent } from "../character/content";
+import { contentNotice, contentProgress, ensureAction, restoreContent, subscribeContent, syncContent } from "../character/content";
 import {
   getWindowPosition,
   openPanelWindow,
@@ -17,6 +17,7 @@ import {
 } from "../desktop/window";
 import { ensureInboxCode, ensureInstallId, loadPetState, savePetState } from "../desktop/storage";
 import { apiRequest } from "../api/client";
+import { syncApplicationResults } from "../desktop/application-results";
 import {
   emitInboxMail,
   EVENT_OWNER_NAME,
@@ -46,6 +47,7 @@ const characterId = ref<CharacterId>("");
 const availableActions = computed(() => getActions(characterId.value));
 const playback = ref(0);
 const playOnce = ref(false);
+let actionRequest = 0;
 /** Extra space above the character for bubbles, dot trails, and activity statistics. */
 const PET_TOP_UI = 150;
 let petHeight = DISPLAY_HEIGHT + PET_TOP_UI;
@@ -164,11 +166,39 @@ function formatBubbleText(text: string): string {
 }
 
 /** Replay supported actions; the renderer returns to the default after its last frame. */
-function playAction(next: ActionId, once = false) {
+async function playAction(next: ActionId, once = false) {
   if (!availableActions.value.some((item) => item.actionId === next)) return;
+  const request = ++actionRequest;
+  const character = characterId.value;
+  void emitTo("panel", "twogether://action/error", "").catch(() => {});
+  try {
+    await ensureAction(character, next);
+  } catch (error) {
+    if (request === actionRequest && character === characterId.value) {
+      const message = `动作加载失败：${error instanceof Error ? error.message : String(error)}，请重试`;
+      showBubble(message);
+      void emitTo("panel", "twogether://action/error", message).catch(() => {});
+    }
+    return;
+  }
+  if (request !== actionRequest || character !== characterId.value) return;
   action.value = next;
   playOnce.value = once;
   playback.value += 1;
+}
+
+/** Return to idle without superseding a newer interaction that is still downloading. */
+function finishAction() {
+  action.value = getDefaultAction(characterId.value);
+  playOnce.value = false;
+  playback.value += 1;
+}
+
+/** Recover optional rendering failures through the verified default and allow another attempt. */
+function onActionFailure() {
+  showBubble("动作显示失败，请重试");
+  void emitTo("panel", "twogether://action/error", "动作显示失败，请重试").catch(() => {});
+  if (action.value !== getDefaultAction(characterId.value)) finishAction();
 }
 
 /** Keep the character, bubble, and hover controls inside the native window. */
@@ -203,7 +233,7 @@ async function onPetPointerDown(event: PointerEvent) {
     await persistPosition();
   } else {
     const defaultAction = getDefaultAction(characterId.value);
-    const choices = availableActions.value.filter((item) => item.actionId !== defaultAction && item.frames.length > 0);
+    const choices = availableActions.value.filter((item) => item.actionId !== defaultAction);
     if (choices.length) playAction(choices[Math.floor(Math.random() * choices.length)].actionId, true);
   }
 }
@@ -402,21 +432,31 @@ onMounted(async () => {
   );
   await restoreContent(characterId.value);
   closeContent = subscribeContent(async () => {
-    const previous = contentRevision.value;
+    let resultText = "";
+    await syncApplicationResults().then(async results => {
+      if (results.length) resultText = results.length === 1 ? `${results[0].characterName}申请${results[0].status === "approved" ? "已通过" : "未通过"}` : `有${results.length}条新的授权审核结果`;
+      await emitTo("panel", "twogether://applications/updated", null);
+    }).catch(() => {});
+    const previous = contentNotice.value?.id;
     try {
       await syncContent(characterId.value);
-      const updated = !!previous && previous !== contentRevision.value;
-      if (updated && characterId.value && !isQuietTime(quietHours)) {
+      const updated = !!contentNotice.value && previous !== contentNotice.value.id;
+      if (updated && !resultText && characterId.value && !isQuietTime(quietHours)) {
         noticeQueue.pauseFor(BUBBLE_MS + 500);
         showBubble("伙伴资源已更新");
       }
       await emitTo("panel", "twogether://content/updated", { updated });
     } catch (error) {
-      if (characterId.value && !isQuietTime(quietHours)) {
+      if (!resultText && characterId.value && !isQuietTime(quietHours)) {
         noticeQueue.pauseFor(BUBBLE_MS + 500);
         showBubble("资源同步失败，将自动重试");
       }
       throw error;
+    } finally {
+      if (resultText && !isQuietTime(quietHours)) {
+        noticeQueue.pauseFor(BUBBLE_MS + 500);
+        showBubble(resultText);
+      }
     }
   });
   void checkForUpdate(state.updateMode).catch(() => {
@@ -425,6 +465,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  actionRequest++;
   if (hitRegionTimer) window.clearTimeout(hitRegionTimer);
   if (noticeTimer) window.clearInterval(noticeTimer);
   closeContent?.();
@@ -472,7 +513,8 @@ onUnmounted(() => {
         :playback="playback"
         :play-once="playOnce"
         @resize="onCharacterResize"
-        @finished="playAction(getDefaultAction(characterId))"
+        @finished="finishAction"
+        @failed="onActionFailure"
         @pointerenter="showActivity"
         @drag-start="onPetPointerDown"
         @open-panel="openPanelWindow"

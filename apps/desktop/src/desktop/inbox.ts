@@ -22,8 +22,10 @@ export interface InboxHandlers {
 
 /** Open SSE to receive say-messages / remote actions. Returns a close function. */
 export function subscribeInbox(code: string, handlers: InboxHandlers, characterId: CharacterId): () => void {
-  const actionIds = getActions(characterId).map((item) => item.actionId);
-  const params = new URLSearchParams({ characterId, actionIds: actionIds.join(",") });
+  // Personal imports keep text mail without advertising private character or action identifiers.
+  const personal = characterId.startsWith("local_");
+  const actionIds = personal ? [] : getActions(characterId).map((item) => item.actionId);
+  const params = new URLSearchParams({ characterId: personal ? "local" : characterId, actionIds: actionIds.join(",") || "idle" });
   const url = `${apiBaseUrl()}/inbox/${encodeURIComponent(code)}/stream?${params}`;
   const controller = new AbortController();
   void desktopHeaders().then((headers) => {

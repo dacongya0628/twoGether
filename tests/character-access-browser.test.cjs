@@ -3,6 +3,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
+const http = require("node:http");
+const { createRequire } = require("node:module");
 const root = path.resolve(__dirname, "..");
 const browserTest = { skip: !process.env.TEST_BROWSER_MODULE, timeout: 60000 };
 
@@ -14,7 +16,8 @@ async function fixture() {
   await context.addInitScript(() => {
     if (!location.hostname) return;
     sessionStorage.setItem("twogether-admin", "fixture-admin");
-    const stores = new Map(), callbacks = new Map(); let id = 0;
+    const stores = new Map(), callbacks = new Map(), listeners = new Map(); let id = 0;
+    window.__fixtureEmit = (event, payload) => callbacks.get(listeners.get(event))?.({ event, id: 0, payload });
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: "panel" }, currentWebview: { label: "panel" } },
@@ -25,9 +28,10 @@ async function fixture() {
         if (command === "plugin:store|entries") return [...store];
         if (command === "plugin:store|get") return [store.get(args.key), store.has(args.key)];
         if (command === "plugin:store|set") store.set(args.key, args.value);
-        if (command === "plugin:event|listen") return ++id;
+        if (command === "plugin:event|listen") { listeners.set(args.event, args.handler); return ++id; }
         if (command === "plugin:app|version") return "0.0.1";
         if (command === "plugin:autostart|is_enabled") return false;
+        if (command === "plugin:dialog|message") return "Yes";
         return null;
       },
     };
@@ -36,20 +40,40 @@ async function fixture() {
   const roles = ["可申请伙伴", "A".repeat(40)].map((name, index) => ({ id: `request${index}`, name, gender: "female", enabled: true, restricted: true, accessMode: "request", actions: [] }));
   const discovery = roles.map((item, index) => ({ ...item, canUse: false, status: index ? "rejected" : "none", reason: "", reviewNote: index ? "<img src=x onerror=alert(1)> 暂不开放" : "" }));
   const application = { id: "application1", user, characterId: roles[0].id, characterName: roles[0].name, reason: "请让我使用这个角色\n谢谢", status: "pending", reviewNote: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  const streams = new Set(), streamRequests = [], results = [];
+  let streamStatus = 200;
+  /** Push actual streamed bytes so browser decoding, lifecycle and reconnects are exercised. */
+  const push = () => {
+    const data = { count: application.status === "pending" ? 1 : 0, updatedAt: application.status === "pending" ? application.updatedAt : null };
+    for (const response of streams) response.write(`event: applications\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+  const eventServer = http.createServer((request, response) => {
+    response.setHeader("Access-Control-Allow-Origin", "*");
+    response.setHeader("Access-Control-Allow-Headers", "Authorization, Accept");
+    if (request.method === "OPTIONS") { response.writeHead(204); response.end(); return; }
+    streamRequests.push({ authorization: request.headers.authorization, url: request.url });
+    response.writeHead(streamStatus, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+    if (streamStatus !== 200) { response.end(); return; }
+    response.flushHeaders(); streams.add(response); response.on("close", () => streams.delete(response)); push();
+  });
+  await new Promise(resolve => eventServer.listen(0, "127.0.0.1", resolve));
   const state = { characters: roles, catalog: { revision: "fixture", characters: roles }, releases: [], latest: null, defaultInstructions: {}, developer: { name: "Test", email: "", wechatQr: "", qqQr: "" } };
   await context.route("**/*", route => {
     const request = route.request(), url = new URL(request.url()), p = url.pathname, method = request.method();
     if (p.includes("/api/")) {
       const body = request.postDataJSON(); requests.push({ path: p, method, body, authorization: request.headers().authorization });
       let data = {};
+      if (p.endsWith("/admin/users/applications/events")) return route.continue();
       if (p.endsWith("/admin/state")) data = state;
       else if (p.endsWith("/admin/account")) data = { username: "admin" };
       else if (p.endsWith("/admin/users/applications")) data = [application];
-      else if (p.endsWith("/admin/users/applications/application1")) { Object.assign(application, body); data = { ok: true }; }
+      else if (p.endsWith("/admin/users/applications/application1")) { Object.assign(application, body); push(); data = { ok: true }; }
       else if (p.endsWith("/admin/users")) data = [user];
       else if (p.includes("/admin/users/invitations/")) data = { code: method === "DELETE" ? "" : `TG-${"1".repeat(32)}` };
       else if (p.includes("/admin/characters/")) { Object.assign(roles.find(item => p.endsWith(item.id)), body); data = roles[0]; }
       else if (p.endsWith("/desktop-user/session")) data = user;
+      else if (p.endsWith("/desktop-user/application-results")) data = results;
+      else if (p.endsWith("/application-results/review1/read")) { results.splice(0); data = { ok: true }; }
       else if (p.endsWith("/desktop-user/characters")) data = discovery;
       else if (p.endsWith("/desktop-user/invitation")) data = { id: "invited", name: "邀请伙伴" };
       else if (p.endsWith("/apply")) { const role = discovery.find(item => p.includes(`/${item.id}/`)); if (role) role.status = "pending"; data = { id: "new-application", status: "pending" }; }
@@ -60,8 +84,74 @@ async function fixture() {
     const file = path.join(root, url.port === "5900" ? "apps/desktop/dist" : "apps/say", p.endsWith("/") ? p + "index.html" : p);
     return fs.existsSync(file) && fs.statSync(file).isFile() ? route.fulfill({ path: file }) : route.fulfill({ status: 404 });
   });
-  return { browser, context, requests, errors, roles, discovery, application };
+  return { browser, context, requests, errors, roles, discovery, application, streams, streamRequests, results, push, adminUrl: `http://127.0.0.1:${eventServer.address().port}/admin/`,
+    disconnect: () => { for (const response of streams) response.end(); },
+    setStreamStatus: status => { streamStatus = status; },
+    close: async () => { await browser.close(); for (const response of streams) response.end(); await new Promise(resolve => eventServer.close(resolve)); },
+  };
 }
+
+test("desktop imports, previews, edits and deletes personal characters with a readable tutorial", browserTest, async () => {
+  const f = await fixture();
+  try {
+    const page = await f.context.newPage(); await page.goto("http://localhost:5900/?window=panel");
+    await page.getByRole("button", { name: "导入角色", exact: true }).click();
+    const editor = page.locator("dialog[open]");
+    await editor.getByLabel("角色名称", { exact: true }).fill("我的本地伙伴");
+    const desktop = createRequire(path.join(root, "apps/desktop/package.json"));
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6XcAAAAASUVORK5CYII=", "base64");
+    const buffer = Buffer.from(desktop("fflate").zipSync({ "frame_0000.png": png, "frame_0001.png": png }));
+    await editor.locator('input[type="file"]').setInputFiles({ name: "idle.zip", mimeType: "application/zip", buffer });
+    await editor.getByRole("button", { name: "预览本地动作" }).click();
+    await editor.getByRole("button", { name: "保存到本机" }).waitFor();
+    await page.waitForFunction(() => document.querySelector('.local-dialog canvas')?.getContext('2d').getImageData(0, 0, 280, 274).data.some(value => value));
+    for (const width of [320, 640, 1000]) {
+      await page.setViewportSize({ width, height: 780 });
+      const overflow = await editor.evaluate(dialog => dialog.scrollWidth > dialog.clientWidth + 1 || dialog.getBoundingClientRect().right > innerWidth + 1);
+      assert.equal(overflow, false);
+    }
+    await page.screenshot({ path: path.join(os.tmpdir(), "twogether-local-editor.png") });
+    await editor.getByRole("button", { name: "保存到本机" }).click();
+    await page.locator(".local-row strong").getByText("我的本地伙伴", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "打开本地角色导入教程" }).click();
+    await page.getByRole("heading", { name: "本地角色导入教程" }).waitFor();
+    assert(await page.locator("dialog[open]").getByText("2. 一个动作一个ZIP", { exact: true }).isVisible());
+    await page.screenshot({ path: path.join(os.tmpdir(), "twogether-local-guide.png") });
+    await page.getByRole("button", { name: "关闭导入教程" }).click();
+    await page.getByRole("button", { name: "编辑本地角色我的本地伙伴" }).click();
+    await editor.getByLabel("角色名称", { exact: true }).fill("新名字");
+    await editor.getByRole("button", { name: "保存到本机" }).click();
+    await page.getByRole("button", { name: "删除本地角色新名字" }).click();
+    await page.getByText("本地角色已删除", { exact: true }).waitFor();
+    assert.equal(await page.locator(".local-row").count(), 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test("desktop shows private review copy across tabs and acknowledges it before reload", browserTest, async () => {
+  const f = await fixture();
+  try {
+    f.results.push({ id: "review1", characterId: "request0", characterName: "申请伙伴", status: "rejected", reviewNote: "暂不开放 <img src=x onerror=alert(1)>", reviewedAt: "2026-11-17T08:00:00.000Z" });
+    const page = await f.context.newPage(); await page.goto("http://localhost:5900/?window=panel");
+    await page.getByLabel("授权审核结果").waitFor();
+    await page.getByRole("button", { name: "偏好设置", exact: true }).click();
+    assert(await page.getByText("申请伙伴 · 申请未通过", { exact: true }).isVisible());
+    assert.equal(await page.locator(".application-result img").count(), 0);
+    for (const width of [320, 640, 1000]) {
+      await page.setViewportSize({ width, height: 780 });
+      assert.equal(await page.locator(".application-results").evaluate(item => item.scrollWidth > item.clientWidth + 1), false);
+    }
+    await page.screenshot({ path: path.join(os.tmpdir(), "twogether-review-result.png") });
+    await page.getByRole("button", { name: "标记审核结果已读" }).click();
+    await page.waitForFunction(() => !document.querySelector(".application-result"));
+    await page.waitForTimeout(150);
+    const acknowledgement = f.requests.find(item => item.path.endsWith("/review1/read"));
+    assert.equal(acknowledgement.body.reviewedAt, "2026-11-17T08:00:00.000Z");
+    await page.reload(); await page.getByRole("button", { name: "导入角色", exact: true }).waitFor();
+    assert.equal(await page.locator(".application-result").count(), 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
 
 /** Detect clipped new controls while respecting the administrator's intentional table scrolling. */
 async function layout(page) {
@@ -102,19 +192,116 @@ test("desktop applies under its automatic identity and renders pending, rejected
     await page.getByRole("textbox", { name: "角色邀请码", exact: true }).fill(`TG-${"1".repeat(32)}`);
     await page.getByRole("button", { name: "添加邀请角色", exact: true }).click();
     await page.locator("dialog[open]").waitFor();
-    assert.equal(await page.locator("dialog h2").textContent(), "邀请伙伴");
+    assert.equal(await page.locator("dialog[open] h2").textContent(), "邀请伙伴");
     await page.getByRole("button", { name: "提交申请", exact: true }).click();
     await page.waitForFunction(() => !document.querySelector("dialog[open]"));
     assert.equal(f.requests.find(item => item.path.endsWith("/invited/apply")).body.inviteCode, `TG-${"1".repeat(32)}`);
     assert.deepEqual(f.errors, []);
-  } finally { await f.browser.close(); }
+  } finally { await f.close(); }
+});
+
+test("pending applications notify across admin tabs, link to review and clear after approval", browserTest, async () => {
+  const f = await fixture();
+  try {
+    const page = await f.context.newPage();
+    await page.clock.install();
+    await page.goto(f.adminUrl);
+    await page.locator("#application-alert").waitFor();
+    assert.match(await page.title(), /1 条待审核/);
+    assert.equal(await page.locator("#pending-application-count").textContent(), "1");
+    for (const width of [1440, 780, 390, 320]) {
+      await page.setViewportSize({ width, height: 780 }); await layout(page);
+      assert.equal(await page.locator("#application-alert").evaluate(item => item.scrollWidth > item.clientWidth + 1), false);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.screenshot({ path: path.join(os.tmpdir(), "twogether-admin-notifications-1440.png") });
+    await page.locator("#application-alert").click();
+    await page.locator("#application-list button").first().waitFor();
+    assert.equal(await page.locator("#users").isVisible(), true);
+    await page.locator("#application-list button").first().click();
+    await page.getByRole("button", { name: "确认审核", exact: true }).click();
+    await page.waitForFunction(() => document.querySelector("#application-alert").hidden);
+    assert.equal(await page.title(), "TwoGether 管理端");
+    assert.equal(await page.locator("#pending-application-count").isHidden(), true);
+    const connections = f.streamRequests.length;
+    await page.clock.runFor(30_000);
+    assert.equal(f.streamRequests.length, connections);
+    assert.equal(f.requests.filter(item => item.path.endsWith("/applications/summary")).length, 0);
+    assert.equal(f.streamRequests[0].authorization, "Bearer fixture-admin");
+    assert.equal(f.streamRequests[0].url, "/api/v1/admin/users/applications/events");
+    f.application.status = "pending"; f.application.updatedAt = "2026-11-17T12:00:00Z"; f.push();
+    await page.locator("#application-alert").waitFor();
+    assert.match(await page.locator("#notice").textContent(), /待审核/);
+    await page.locator("#logout").click();
+    const checks = () => f.streamRequests.length;
+    const before = checks(); await page.clock.runFor(30_000);
+    assert.equal(checks(), before); assert.equal(await page.locator("#application-alert").isHidden(), true);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test("admin SSE restores missed counts, remains connected in background and stops on expired login", browserTest, async () => {
+  const f = await fixture();
+  try {
+    const page = await f.context.newPage();
+    await page.clock.install(); await page.goto(f.adminUrl);
+    await page.locator("#application-alert").waitFor();
+    f.disconnect();
+    await page.waitForFunction(() => !applicationStream);
+    f.application.status = "rejected";
+    await page.clock.runFor(1000);
+    await page.waitForFunction(() => document.querySelector("#application-alert").hidden);
+    assert.equal(f.streamRequests.length, 2);
+    await page.evaluate(() => { Object.defineProperty(document, "hidden", { configurable: true, value: true }); document.dispatchEvent(new Event("visibilitychange")); });
+    f.application.status = "pending"; f.push();
+    await page.locator("#application-alert").waitFor();
+    assert.match(await page.title(), /1 条待审核/);
+    assert.equal(f.streamRequests.length, 2);
+    f.setStreamStatus(401); f.disconnect();
+    await page.waitForFunction(() => !applicationStream);
+    await page.clock.runFor(1000);
+    await page.waitForFunction(() => !sessionStorage.getItem("twogether-admin"));
+    const connections = f.streamRequests.length;
+    await page.clock.runFor(60_000);
+    assert.equal(f.streamRequests.length, connections);
+    assert.equal(await page.locator("#application-alert").isHidden(), true);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test("desktop resource notice survives reload, appears in every tab and stays dismissed", browserTest, async () => {
+  const f = await fixture();
+  try {
+    const page = await f.context.newPage();
+    await page.goto("http://localhost:5900/?window=panel");
+    await page.getByRole("button", { name: "申请使用", exact: true }).waitFor();
+    await page.evaluate(async () => {
+      const database = await new Promise((resolve, reject) => { const request = indexedDB.open("twogether-content", 1); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+      await new Promise((resolve, reject) => { const tx = database.transaction("settings", "readwrite"); tx.objectStore("settings").put({ id: "new-action", text: "伙伴资源已更新，可在「我的伙伴」查看角色和动作" }, "contentNotice"); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); });
+      database.close(); window.__fixtureEmit("twogether://content/updated", { updated: true });
+    });
+    await page.locator(".resource-notice").waitFor();
+    await page.reload(); await page.locator(".resource-notice").waitFor();
+    for (const width of [1440, 780, 640, 390, 320]) {
+      await page.setViewportSize({ width, height: 780 }); await layout(page);
+      assert.equal(await page.locator(".resource-notice-link").evaluate(item => item.scrollWidth > item.clientWidth + 1), false);
+    }
+    await page.screenshot({ path: path.join(os.tmpdir(), "twogether-desktop-resource-notice-320.png") });
+    await page.getByRole("button", { name: "偏好设置", exact: true }).click();
+    assert.equal(await page.locator(".resource-notice").isVisible(), true);
+    await page.getByRole("button", { name: "关闭资源更新提示", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector(".resource-notice"));
+    await page.reload(); await page.getByRole("button", { name: "申请使用", exact: true }).waitFor();
+    assert.equal(await page.locator(".resource-notice").count(), 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
 });
 
 test("administrator reviews in the user workbench and manages invitations in character details", browserTest, async () => {
   const f = await fixture();
   try {
     const page = await f.context.newPage();
-    await page.goto("http://localhost:5926/admin/");
+    await page.goto(f.adminUrl);
     await page.locator("#workspace").waitFor();
     await page.locator('[data-tab="users"]').click();
     await page.locator('[data-user-view="applications"]').click();
@@ -141,5 +328,5 @@ test("administrator reviews in the user workbench and manages invitations in cha
     await page.locator("#revoke-invitation").click();
     await page.waitForFunction(() => document.querySelector("#invitation-result").hidden);
     assert.deepEqual(f.errors, []);
-  } finally { await f.browser.close(); }
+  } finally { await f.close(); }
 });

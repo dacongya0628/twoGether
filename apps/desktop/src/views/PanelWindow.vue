@@ -6,10 +6,13 @@ import { getVersion } from "@tauri-apps/api/app";
 import { emit, emitTo, listen } from "@tauri-apps/api/event";
 import { Bell, Check, Copy, Eye, EyeOff, Hand, Heart, Inbox, Info, LockKeyhole, MessageCircle, Plus, RefreshCw, Send, Settings, Smile, Trash2, Users, X } from "lucide-vue-next";
 import { CHARACTER_FPS, getActions, getCharacters, type ActionId, type CharacterId } from "../character/animations";
-import { clearUnusedContent, contentProgress, getContentCacheUsage, restoreContent, syncContent, type ContentCacheUsage, type ContentProgress } from "../character/content";
+import { clearUnusedContent, contentNotice, contentProgress, dismissContentNotice, getContentCacheUsage, restoreContent, syncContent, type ContentCacheUsage, type ContentProgress } from "../character/content";
 import WeekdayPicker from "../components/WeekdayPicker.vue";
+import LocalCharacters from "../components/LocalCharacters.vue";
+import { localCharacters } from "../character/local-characters";
 import { ensureInboxCode, loadPetState, savePetState } from "../desktop/storage";
 import { connectDesktopUser, desktopUser, loadDesktopUser, saveNickname } from "../desktop/user";
+import { applicationResults, readApplicationResult, restoreApplicationResults, syncApplicationResults, type ApplicationResult } from "../desktop/application-results";
 import {
   emitAction,
   emitAlwaysOnTop,
@@ -110,6 +113,8 @@ let quietTimer: number | undefined;
 let unlistenNotices: (() => void) | undefined;
 let unlistenContent: (() => void) | undefined;
 let unlistenProgress: (() => void) | undefined;
+let unlistenActionError: (() => void) | undefined;
+const actionError = ref("");
 const remoteContentProgress = ref<ContentProgress | null>(null);
 const syncProgress = computed(() => contentProgress.value ?? remoteContentProgress.value);
 let unlistenMail: (() => void) | undefined;
@@ -149,6 +154,25 @@ const applicationReason = ref("");
 const applicationStatus = ref("");
 const accessStatusNames: Record<string, string> = { none: "可申请", pending: "待审核", rejected: "已拒绝", revoked: "授权已撤销", disabled: "受限资源已停用" };
 let discoveryTimer: number | undefined;
+let unlistenResults: (() => void) | undefined;
+
+/** Take the user to their partners while acknowledging only the displayed review. */
+async function viewApplicationResult(item: ApplicationResult) {
+  activeTab.value = "pet";
+  await readApplicationResult(item);
+  void refreshContent();
+}
+
+/** Refresh personal choices and notify the pet after an import, edit or removal. */
+async function onLocalCharactersChange() {
+  await restoreContent("");
+  if (characterId.value && !getCharacters().some(item => item.id === characterId.value)) {
+    characterId.value = "";
+    await savePetState({ characterId: "" });
+  }
+  failedPreviews.value = {};
+  await emitCharacter(characterId.value);
+}
 
 /** Refresh safe metadata independently so discovery failures cannot invalidate offline artwork. */
 async function refreshDiscovery() {
@@ -248,7 +272,9 @@ async function refreshContent(notify = true) {
   failedPreviews.value = {};
   contentStatus.value = characterId.value ? "正在同步所选角色…" : "正在加载角色列表…";
   try {
-    await syncContent(characterId.value);
+    if (localCharacters.value.some(item => item.id === characterId.value)) {
+      if (!await restoreContent(characterId.value)) throw new Error("本地素材缺失，请重新导入");
+    } else await syncContent(characterId.value);
     if (!nicknameDraft.value) nicknameDraft.value = desktopUser.value?.nickname ?? "";
     if (notify && characterId.value) await emit("twogether://content/sync");
     if (characterId.value && !getCharacters().some((item) => item.id === characterId.value)) {
@@ -422,6 +448,9 @@ async function onClearMails() {
 
 onMounted(async () => {
   await loadDesktopUser();
+  await restoreApplicationResults();
+  unlistenResults = await listen("twogether://applications/updated", () => { void restoreApplicationResults(); void refreshDiscovery(); });
+  void syncApplicationResults().catch(() => {});
   nicknameDraft.value = desktopUser.value?.nickname ?? "";
   void refreshStatistics();
   void refreshDeveloper();
@@ -454,6 +483,7 @@ onMounted(async () => {
   }
   await restoreContent("");
   await refreshCacheUsage();
+  unlistenActionError = await listen<string>("twogether://action/error", ({ payload }) => { actionError.value = payload; });
   unlistenProgress = await listen<ContentProgress | null>("twogether://content/progress", ({ payload }) => {
     remoteContentProgress.value = payload?.characterId === characterId.value ? payload : null;
   });
@@ -505,6 +535,7 @@ async function copyUserCode() {
 }
 
 onUnmounted(() => {
+  unlistenResults?.();
   resetSelfTest();
   unlistenUpdate?.();
   unlistenNotices?.();
@@ -512,6 +543,7 @@ onUnmounted(() => {
   if (discoveryTimer) window.clearInterval(discoveryTimer);
   unlistenContent?.();
   unlistenProgress?.();
+  unlistenActionError?.();
   unlistenMail?.();
 });
 
@@ -757,6 +789,19 @@ async function openSharePage() {
         </button>
       </header>
 
+      <div v-if="contentNotice" class="resource-notice" role="status">
+        <Bell :size="16" />
+        <button type="button" class="resource-notice-link" @click="activeTab = 'pet'">{{ contentNotice.text }}</button>
+        <button type="button" class="icon-button" title="关闭资源更新提示" aria-label="关闭资源更新提示" @click="dismissContentNotice().catch(() => { contentStatus = '提示关闭失败，请重试'; })"><X :size="16" /></button>
+      </div>
+      <div v-if="applicationResults.length" class="application-results" aria-label="授权审核结果" aria-live="polite">
+        <article v-for="item in applicationResults" :key="`${item.id}:${item.reviewedAt}`" class="application-result">
+          <div><strong>{{ item.characterName }} · {{ item.status === 'approved' ? '申请已通过' : '申请未通过' }}</strong><p v-if="item.reviewNote">{{ item.reviewNote }}</p></div>
+          <button type="button" class="button" @click="viewApplicationResult(item)">查看伙伴</button>
+          <button type="button" class="icon-button" title="标记已读" aria-label="标记审核结果已读" @click="readApplicationResult(item)"><Check :size="16" /></button>
+        </article>
+      </div>
+
       <div v-show="activeTab === 'pet'" class="page-content">
         <section v-if="!onboardingComplete" class="section onboarding">
           <div class="section-heading"><h2>初次见面</h2><span class="tag mint">{{ selfTestStage === 'received' ? '已收到心意' : '一起开始陪伴' }}</span></div>
@@ -802,8 +847,10 @@ async function openSharePage() {
           <p v-if="accessStatus" class="status" role="status">{{ accessStatus }}</p>
           <p v-if="discoveryStatus" class="status" role="status">{{ discoveryStatus }}</p>
         </section>
+        <LocalCharacters @changed="onLocalCharactersChange" />
         <section class="section">
           <div class="section-heading"><h2>小小互动</h2></div>
+          <p v-if="actionError" class="status" role="alert">{{ actionError }}</p>
           <div class="action-list">
             <button v-for="item in availableActions" :key="item.actionId" type="button" class="action-button" @click="triggerAction(item.actionId)">
               <Hand v-if="item.actionId === 'wave'" :size="20" />
@@ -1047,6 +1094,9 @@ nav em { margin-left: auto; font-size: 10px; font-style: normal; }
 .workspace { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .page-header { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; min-height: 99px; padding: 20px 30px 18px; border-bottom: 1px solid var(--line); }
 .page-header p { font-size: 10px; color: #a09aa4; margin: 0 0 7px; }
+.resource-notice { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; margin: 12px 16px 0; padding: 8px 10px; border: 1px solid #edc4d4; border-radius: 6px; background: #fff5f7; color: #a44465; }
+.resource-notice > svg { flex: 0 0 16px; }
+.resource-notice-link { flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 h1 { margin: 0; font-size: 21px; font-weight: 700; line-height: 1.4; }
 .page-content { padding: 0 30px 22px; overflow-y: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: #e9dbe1 transparent; }
 .section { padding: 22px 0; border-bottom: 1px solid var(--line); }
@@ -1136,6 +1186,11 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
 .access-copy { display: grid; gap: 4px; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
 .access-copy .status { margin: 0; }
 .review-copy { white-space: pre-wrap; }
+.application-results { padding: 0 24px 12px; max-height: 240px; overflow-y: auto; }
+.application-result { display: flex; align-items: center; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.application-result > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.application-result p { margin: 6px 0 0; white-space: pre-wrap; color: var(--muted); }
+.application-result .button { margin: 0; flex-shrink: 0; padding-inline: 8px; }
 .access-row .button { margin: 0; padding-inline: 10px; }
 .invitation-form { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 .invitation-form .field { flex: 1; min-width: min(100%, 170px); margin: 0; }

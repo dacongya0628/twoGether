@@ -20,7 +20,11 @@ export class AdminGuard implements CanActivate {
 
   /** Require a short-lived administrator token on every management request. */
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const req = context.switchToHttp().getRequest<Request>();
+    return this.authorize(context.switchToHttp().getRequest<Request>());
+  }
+
+  /** Reuse current account and expiry checks before private stream deliveries. */
+  async authorize(req: Request): Promise<boolean> {
     const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
     const secret = adminSecret(await this.accounts.account());
     try {

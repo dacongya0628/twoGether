@@ -1,11 +1,13 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
 import { createHash, randomBytes } from "node:crypto";
+import { Subject } from "rxjs";
 import type { Request } from "express";
 import { PrismaService } from "../common/prisma/prisma.service";
 import { DesktopUsersService } from "./desktop-users.service";
 
 @Injectable()
 export class CharacterAccessService {
+  readonly applicationUpdates = new Subject<void>();
   constructor(private readonly prisma: PrismaService, private readonly users: DesktopUsersService) {}
 
   /** Authenticate the installation without accepting its public user code as a credential. */
@@ -56,7 +58,8 @@ export class CharacterAccessService {
   /** Serialize applications with content publication and grant changes to prevent policy races. */
   async apply(req: Request, characterId: string, body: Record<string, unknown>) {
     const viewer = await this.viewer(req), reason = this.note(body.reason ?? "");
-    return this.prisma.$transaction(async (tx) => {
+    let changed = false;
+    const result = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM SiteSettings WHERE id = 1 FOR UPDATE`;
       await tx.$queryRaw`SELECT id FROM DesktopUser WHERE id = ${viewer.id} FOR UPDATE`;
       const user = await tx.desktopUser.findUniqueOrThrow({ where: { id: viewer.id }, include: { grants: true } });
@@ -71,11 +74,37 @@ export class CharacterAccessService {
       const where = { userId_characterId: { userId: user.id, characterId } };
       const previous = await tx.characterApplication.findUnique({ where });
       if (previous?.status === "pending") return previous;
+      changed = true;
       return tx.characterApplication.upsert({ where,
         create: { userId: user.id, characterId, reason },
-        update: { reason, status: "pending", reviewNote: "", reviewedAt: null },
+        update: { reason, status: "pending", reviewNote: "", reviewedAt: null, resultReadAt: null },
       });
     }, { isolationLevel: "ReadCommitted" });
+    if (changed) this.applicationUpdates.next();
+    return result;
+  }
+
+  /** Count pending applications without loading user profiles or the full queue. */
+  async applicationSummary() {
+    const result = await this.prisma.characterApplication.aggregate({ where: { status: "pending" }, _count: true, _max: { updatedAt: true } });
+    return { count: result._count, updatedAt: result._max.updatedAt };
+  }
+
+  /** Return only the current installation's unread decisions, including offline reviews. */
+  async results(req: Request) {
+    const user = await this.viewer(req);
+    const items = await this.prisma.characterApplication.findMany({ where: { userId: user.id, status: { in: ["approved", "rejected"] }, resultReadAt: null }, orderBy: [{ reviewedAt: "asc" }, { id: "asc" }], take: 100,
+      select: { id: true, characterId: true, status: true, reviewNote: true, reviewedAt: true } });
+    const characters = await this.prisma.contentCharacter.findMany({ where: { stage: "published", id: { in: items.map(item => item.characterId) } }, select: { id: true, name: true } });
+    return items.map(item => ({ ...item, characterName: characters.find(character => character.id === item.characterId)?.name ?? "已下架角色" }));
+  }
+
+  /** Acknowledge only the displayed decision, never a later review or another user's request. */
+  async readResult(req: Request, id: string, reviewedAt: unknown) {
+    const user = await this.viewer(req);
+    if (typeof reviewedAt !== "string" || !Number.isFinite(Date.parse(reviewedAt))) throw new BadRequestException("审核时间不正确");
+    await this.prisma.characterApplication.updateMany({ where: { id, userId: user.id, reviewedAt: new Date(reviewedAt), status: { in: ["approved", "rejected"] }, resultReadAt: null }, data: { resultReadAt: new Date() } });
+    return { ok: true };
   }
 
   /** Load a bounded review queue, with exact user codes supported by the existing search. */
@@ -96,7 +125,7 @@ export class CharacterAccessService {
   async review(id: string, body: Record<string, unknown>) {
     if (!["approved", "rejected"].includes(String(body.status))) throw new BadRequestException("请选择通过或拒绝");
     const reviewNote = this.note(body.reviewNote ?? "");
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM SiteSettings WHERE id = 1 FOR UPDATE`;
       const item = await tx.characterApplication.findUnique({ where: { id } });
       if (!item) throw new NotFoundException("申请不存在");
@@ -109,9 +138,11 @@ export class CharacterAccessService {
         if (!user.enabled) throw new BadRequestException("用户已停用，请先恢复用户权限");
         await tx.characterGrant.upsert({ where: { userId_characterId: { userId: item.userId, characterId: item.characterId } }, create: { userId: item.userId, characterId: item.characterId }, update: {} });
       }
-      await tx.characterApplication.update({ where: { id }, data: { status: body.status as string, reviewNote, reviewedAt: new Date() } });
+      await tx.characterApplication.update({ where: { id }, data: { status: body.status as string, reviewNote, reviewedAt: new Date(), resultReadAt: null } });
       return { ok: true };
     }, { isolationLevel: "ReadCommitted" });
+    this.applicationUpdates.next();
+    return result;
   }
 
   /** Rotate or revoke an invitation without granting access or publishing a draft. */

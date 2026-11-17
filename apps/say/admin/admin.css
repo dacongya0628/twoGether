@@ -33,6 +33,9 @@ h3 { font-size: 13px; margin: 0; line-height: 1.5; }
 .tabs button { justify-content: flex-start; gap: 10px; width: 100%; min-height: 42px; padding: 10px 12px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: #8b7681; text-align: left; }
 .tabs button:hover { background: #faeaf0; }
 .tabs button.active { background: #f6dfe8; color: #a44465; font-weight: 700; }
+.tabs button { position: relative; }
+.pending-count { flex: 0 0 auto; margin-left: auto; padding: 2px 5px; border-radius: 6px; color: #fff; background: #b94c6d; font-size: 10px; line-height: 16px; }
+.application-alert { flex-shrink: 0; margin-top: 12px; color: var(--accent); border-color: #edc4d4; background: #fff; overflow-wrap: anywhere; }
 .app-commands { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: auto 4px 0; padding: 20px 4px 0; border-top: 1px solid #f0e0e7; }
 #admin-username { flex: 0 0 100%; font-size: 12px; color: #8b7681; overflow-wrap: anywhere; margin-bottom: 6px; }
 .app-commands .icon { background: transparent; border-color: #eadbe3; }
@@ -253,6 +256,8 @@ dialog::backdrop { background: #3e354655; }
   .setting-section { grid-template-columns: minmax(0, 1fr); gap: 16px; }.setting-heading { padding: 0; }
 }
 @media (max-width: 700px) {
+  .tabs .pending-count { display: block; position: absolute; top: 0; right: 0; margin: 0; padding: 0 3px; font-size: 9px; }
+  .application-alert { padding: 8px 2px; font-size: 11px; }
   #workspace { grid-template-columns: 60px minmax(0, 1fr); }
   .app-bar { padding: 16px 6px 12px; }.brand { justify-content: center; margin: 0 0 24px; }.brand img { width: 30px; }.brand > span, .tabs button > span, #admin-username { display: none; }
   .tabs button { justify-content: center; padding: 10px 0; }.app-commands { justify-content: center; margin-inline: 0; padding-inline: 0; }

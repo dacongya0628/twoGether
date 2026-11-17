@@ -320,10 +320,12 @@ model CharacterApplication {
   createdAt   DateTime    @default(now())
   updatedAt   DateTime    @updatedAt
   reviewedAt  DateTime?
+  resultReadAt DateTime?
   user        DesktopUser @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, characterId])
   @@index([status, updatedAt])
+  @@index([userId, resultReadAt])
 }
 
 model CharacterInvite {

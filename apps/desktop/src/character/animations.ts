@@ -12,7 +12,7 @@ export type CharacterId = string;
 export const contentRevision = shallowRef("");
 const remoteCharacters = shallowRef<{ id: string; name: string; preview?: string; defaultActionId?: ActionId; actions: AnimationConfig[] }[] | null>(null);
 
-/** Replace the active catalog only after every resource has been verified and cached. */
+/** Replace choices after the selected default action has been verified and cached. */
 export function applyCharacterCatalog(revision: string, characters: { id: string; name: string; preview?: string; defaultActionId?: ActionId; actions: AnimationConfig[] }[]) {
   remoteCharacters.value = characters;
   contentRevision.value = revision;
@@ -53,7 +53,7 @@ export function getAction(actionId: ActionId, characterId: CharacterId = ""): An
 }
 
 /** Measure all actions once in coordinates relative to image height, independent of PNG resolution. */
-export function resolveDisplaySize(images: HTMLImageElement[]): {
+export function resolveDisplaySize(images: (HTMLImageElement | HTMLCanvasElement)[]): {
   scale: number;
   width: number;
   height: number;
@@ -63,7 +63,8 @@ export function resolveDisplaySize(images: HTMLImageElement[]): {
   const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const img of images) {
-    const w = img.naturalWidth, h = img.naturalHeight;
+    const w = "naturalWidth" in img ? img.naturalWidth : img.width;
+    const h = "naturalHeight" in img ? img.naturalHeight : img.height;
     canvas.width = w;
     canvas.height = h;
     ctx.drawImage(img, 0, 0);

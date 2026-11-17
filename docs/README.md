@@ -20,6 +20,7 @@
 | [changelog/](changelog/) | 每日记录；按日期倒序阅读，`2026-11-15.md` 为起始记录 |
 | [changelog/TEMPLATE.md](changelog/TEMPLATE.md) | 每日记录模板 |
 | [产品规划](PRODUCT_EVOLUTION.md) | 功能建议、素材要求和已实施批次；未完成内容仅作规划 |
+| [本地角色导入教程](LOCAL_CHARACTERS.md) | 图片与ZIP准备、导入 / 预览、编辑删除、离线保存和常见问题；桌面内也有离线教程 |
 
 ## 维护约定
 

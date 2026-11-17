@@ -20,10 +20,16 @@ async function fixture() {
     archives.set(sha256, bytes);
     return { id, name: id, restricted: true, actions: [{ id: "idle", name: "Idle", fps: 24, loop: true, sha256, url: `/downloads/content/${sha256}.zip`, frameCount: 1 }] };
   }) };
-  let failDownload = false, pauseDownload;
+  let failDownload = false, pauseDownload, failResults = false;
+  const results = [], acknowledgements = [];
   await context.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v1/desktop-user/session") return route.fulfill({ json: { data: { code: "fixture-code", nickname: "fixture-name", enabled: true } } });
+    if (url.pathname.includes("/desktop-user/application-results")) {
+      if (failResults) return route.fulfill({ status: 503 });
+      if (url.pathname.endsWith("/read")) { acknowledgements.push(route.request().postDataJSON()); return route.fulfill({ json: { data: { ok: true } } }); }
+      return route.fulfill({ json: { data: results } });
+    }
     if (url.pathname === "/api/v1/content/catalog") return route.fulfill({ json: { data: catalog } });
     if (/\/content\/files\/.*\.png$/.test(url.pathname)) return route.fulfill({ body: png, contentType: "image/png" });
     if (url.pathname.endsWith(".zip")) {
@@ -35,10 +41,13 @@ async function fixture() {
     return route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Isolated desktop cache test</title>" });
   });
   const ts = desktop("typescript"), modules = {};
-  for (const name of ["api/client", "character/animations", "character/content", "desktop/user", "desktop/storage", "desktop/reminders", "desktop/quiet-hours", "desktop/inbox-mail"]) {
+  for (const name of ["api/client", "character/animations", "character/content", "character/local-characters", "desktop/application-results", "desktop/user", "desktop/storage", "desktop/reminders", "desktop/quiet-hours", "desktop/inbox-mail"]) {
     const source = fs.readFileSync(path.join(root, "apps/desktop/src", name + ".ts"), "utf8").replaceAll("import.meta.env", "environment");
     modules[name] = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   }
+  const compiler = desktop("vue/compiler-sfc");
+  const { descriptor } = compiler.parse(fs.readFileSync(path.join(root, "apps/desktop/src/character/CharacterView.vue"), "utf8"));
+  modules["character/CharacterView"] = ts.transpileModule(compiler.compileScript(descriptor, { id: "animation-test", inlineTemplate: true }).content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   await context.addInitScript({ content: fs.readFileSync(path.join(path.dirname(desktop.resolve("vue/package.json")), "dist/vue.runtime.global.prod.js"), "utf8") + ";\n" + fs.readFileSync(path.join(path.dirname(desktop.resolve("fflate/package.json")), "umd/index.js"), "utf8") + `;\n
     const environment = { MODE: new URL(location.href).searchParams.has("test") ? "development" : "production", VITE_API_BASE_URL: location.origin + "/api/v1", VITE_SAY_PAGE_URL: location.origin };
     const sources = ${JSON.stringify(modules)}, loaded = {};
@@ -63,10 +72,188 @@ async function fixture() {
       }, environment);
       return exports;
     }
-    window.app = Object.assign({}, ...["api/client", "character/content", "character/animations", "desktop/user", "desktop/storage", "desktop/inbox-mail"].map(load));
+    window.app = Object.assign({}, ...["api/client", "character/content", "character/animations", "character/local-characters", "desktop/application-results", "desktop/user", "desktop/storage", "desktop/inbox-mail"].map(load));
+    window.mountCharacter = () => {
+      const host = document.createElement("div"); document.body.append(host);
+      window.viewProps = Vue.reactive({ action: "idle", character: "first", fps: 24, playback: 0, playOnce: false });
+      window.viewFailures = 0; window.viewFinished = 0;
+      window.view = Vue.createApp({ render: () => Vue.h(load("character/CharacterView").default, {
+        ...viewProps, onFailed: () => { viewFailures++; }, onFinished: () => { viewFinished++; },
+      }) }).mount(host);
+    };
   ` });
-  return { instance, context, catalog, downloads, png, setFailure(value) { failDownload = value; }, setPause(value) { pauseDownload = value; } };
+  return { instance, context, catalog, archives, downloads, png, results, acknowledgements, setResultsFailure(value) { failResults = value; }, setFailure(value) { failDownload = value; }, setPause(value) { pauseDownload = value; } };
 }
+
+test("review notices persist across windows, stay read offline and acknowledge exact decisions on reconnect", browserTest, async () => {
+  const f = await fixture();
+  try {
+    const first = await f.context.newPage(), second = await f.context.newPage();
+    await first.goto("https://example.test/"); await second.goto("https://example.test/");
+    f.results.push({ id: "application", characterId: "first", characterName: "伙伴", status: "approved", reviewNote: "欢迎", reviewedAt: "2026-11-17T08:00:00.000Z" });
+    assert.equal(await first.evaluate(async () => (await app.syncApplicationResults()).length), 1);
+    assert.equal(await second.evaluate(async () => (await app.syncApplicationResults()).length), 0);
+    await first.reload();
+    assert.equal(await first.evaluate(async () => { await app.restoreApplicationResults(); return app.applicationResults.value.length; }), 1);
+    f.setResultsFailure(true);
+    await first.evaluate(() => app.readApplicationResult(app.applicationResults.value[0]));
+    await second.evaluate(() => app.restoreApplicationResults());
+    assert.equal(await second.evaluate(() => app.applicationResults.value.length), 0);
+    assert.equal(f.acknowledgements.length, 0);
+    f.setResultsFailure(false);
+    await second.evaluate(() => app.syncApplicationResults());
+    assert.deepEqual(f.acknowledgements, [{ reviewedAt: f.results[0].reviewedAt }]);
+    f.results[0] = { ...f.results[0], status: "rejected", reviewedAt: "2026-11-17T09:00:00.000Z" };
+    assert.equal(await first.evaluate(async () => (await app.syncApplicationResults())[0].status), "rejected");
+    assert.equal(f.acknowledgements.length, 1);
+  } finally { await f.instance.close(); }
+});
+
+test("personal imports play offline, survive server removals and cache cleanup, and collect only unused binaries", browserTest, async () => {
+  const f = await fixture();
+  try {
+    const page = await f.context.newPage(); await page.goto("https://example.test/");
+    const bytes = desktop("fflate").zipSync({ "frame_0010.png": f.png, "frame_0002.png": f.png });
+    const id = await page.evaluate(async bytes => {
+      await app.syncContent("first");
+      return app.saveLocalCharacter("", "本地伙伴", "idle", [{ id: "idle", name: "待机", fps: 24, loop: true, file: new File([new Uint8Array(bytes)], "idle.zip") }]);
+    }, [...bytes]);
+    assert.match(id, /^local_[a-f0-9]{32}$/);
+    const downloads = f.downloads.length;
+    await page.evaluate(id => app.restoreContent(id), id);
+    assert.equal(await page.evaluate(id => app.getActions(id)[0].frames.length, id), 2);
+    f.catalog.characters = [];
+    await page.evaluate(id => app.syncContent(id), id);
+    assert.equal(await page.evaluate(id => app.getCharacters().some(item => item.id === id), id), true);
+    await page.evaluate(id => app.clearUnusedContent(id), id);
+    await page.reload();
+    assert.equal(await page.evaluate(id => app.restoreContent(id), id), true);
+    assert.equal(f.downloads.length, downloads);
+    const duplicate = await page.evaluate(async id => {
+      await app.loadLocalCharacters(); const original = app.localCharacters.value.find(item => item.id === id);
+      const bytes = await app.readLocalPack(original.actions[0].sha256);
+      return app.saveLocalCharacter("", "第二位", "idle", [{ id: "idle", name: "待机", fps: 24, loop: true, file: new File([bytes], "idle.zip") }]);
+    }, id);
+    await page.evaluate(id => app.deleteLocalCharacter(id), id);
+    assert.equal(await page.evaluate(id => app.restoreContent(id), duplicate), true);
+    const hash = await page.evaluate(() => app.localCharacters.value[0].actions[0].sha256);
+    await page.evaluate(id => app.deleteLocalCharacter(id), duplicate);
+    assert.equal(await page.evaluate(hash => app.readLocalPack(hash), hash), undefined);
+    assert.equal(await page.evaluate(id => app.restoreContent(id), duplicate), false);
+  } finally { await f.instance.close(); }
+});
+
+test("invalid personal artwork never overwrites a saved character", browserTest, async () => {
+  const f = await fixture();
+  try {
+    const page = await f.context.newPage(); await page.goto("https://example.test/");
+    const valid = desktop("fflate").zipSync({ "frame.png": f.png });
+    const id = await page.evaluate(bytes => app.saveLocalCharacter("", "保留原角色", "idle", [{ id: "idle", name: "待机", fps: 24, loop: true, file: new File([new Uint8Array(bytes)], "idle.zip") }]), [...valid]);
+    const wrong = desktop("fflate").zipSync({ "frame.png": Buffer.from("broken") });
+    const mixed = desktop("fflate").zipSync({ "frame.png": f.png, "notes.txt": Buffer.from("text") });
+    for (const bytes of [wrong, mixed]) {
+      assert.match(await page.evaluate(async ({ bytes, id }) => {
+        try { await app.saveLocalCharacter(id, "错误素材", "idle", [{ id: "idle", name: "待机", fps: 24, loop: true, file: new File([new Uint8Array(bytes)], "idle.zip") }]); }
+        catch (error) { return error.message; }
+      }, { bytes: [...bytes], id }), /PNG/);
+    }
+    assert.equal(await page.evaluate(() => app.localCharacters.value.length), 1);
+    assert.equal(await page.evaluate(() => app.localCharacters.value[0].name), "保留原角色");
+  } finally { await f.instance.close(); }
+});
+
+/** Install synthetic full-resolution actions without using private artwork or production services. */
+async function artwork(page, f, id, colors, loop = false) {
+  const frames = await page.evaluate(colors => colors.map(color => {
+    const canvas = document.createElement("canvas"); canvas.width = 1024; canvas.height = 1536;
+    const ctx = canvas.getContext("2d"); ctx.fillStyle = color; ctx.fillRect(128, 128, 768, 1408);
+    return canvas.toDataURL("image/png").split(",")[1];
+  }), colors);
+  const bytes = desktop("fflate").zipSync(Object.fromEntries(frames.map((frame, index) => [`frame_${String(index).padStart(4, "0")}.png`, Buffer.from(frame, "base64")])));
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  f.archives.set(sha256, bytes);
+  const action = { id, name: id, fps: 24, loop, sha256, url: `/downloads/content/${sha256}.zip`, frameCount: frames.length };
+  const character = f.catalog.characters[0];
+  character.actions = character.actions.filter(item => item.id !== id).concat(action);
+}
+
+test("real renderer keeps default moving during optional downloads and reuses bounded playback pixels", browserTest, async () => {
+  const f = await fixture();
+  try {
+    const page = await f.context.newPage(); await page.goto("http://localhost/cache");
+    await artwork(page, f, "idle", ["#f00000", "#00f000"], true);
+    await artwork(page, f, "wave", ["#0000f0", "#f000f0"]);
+    let releasePreview;
+    const previewWait = new Promise(resolve => { releasePreview = resolve; });
+    await page.route("**/content/files/*.png", async route => {
+      await previewWait;
+      await route.fulfill({ body: f.png, contentType: "image/png" });
+    });
+    await page.evaluate(() => {
+      window.sourceDraws = [];
+      const original = CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage = function(source, ...args) {
+        if (source instanceof HTMLImageElement) sourceDraws.push({ width: this.canvas.width, height: this.canvas.height });
+        return original.call(this, source, ...args);
+      };
+    });
+    await page.evaluate(async () => { await app.syncContent("first"); mountCharacter(); });
+    await page.waitForFunction(() => document.querySelector("canvas")?.width === 280 && sourceDraws.length === 2);
+    releasePreview();
+    assert.equal(f.downloads.length, 1);
+    let release, started;
+    const waiting = new Promise(resolve => { started = resolve; });
+    f.setPause(() => { started(); return new Promise(resolve => { release = resolve; }); });
+    const loading = page.evaluate(() => app.ensureAction("first", "wave"));
+    await waiting;
+    const colors = await page.evaluate(async () => {
+      const values = new Set();
+      for (let index = 0; index < 12; index++) {
+        values.add(String(document.querySelector("canvas").getContext("2d").getImageData(140, 150, 1, 1).data));
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      return [...values];
+    });
+    assert(colors.length >= 2, "default animation must keep moving while the optional pack waits");
+    release(); await loading;
+    await page.evaluate(() => { viewProps.action = "wave"; viewProps.playback++; viewProps.playOnce = true; });
+    await page.waitForFunction(() => viewFinished > 0);
+    assert.equal(await page.evaluate(() => viewFailures), 0);
+    assert.equal(await page.evaluate(() => sourceDraws.length), 4);
+    assert(await page.evaluate(() => sourceDraws.every(size => size.width <= 560 && size.height <= 548)));
+    assert.deepEqual(await page.locator("canvas").evaluate(canvas => [canvas.width, canvas.height]), [280, 274]);
+    await page.evaluate(() => { viewProps.action = "idle"; viewProps.playback++; viewProps.playOnce = false; });
+    await page.waitForFunction(() => app.getActions("first").find(item => item.actionId === "wave").frames.length === 0);
+    assert.equal(await page.evaluate(() => sourceDraws.length), 4, "default playback reuses existing scaled pixels");
+    f.setPause(undefined);
+    await page.evaluate(async () => { await app.ensureAction("first", "wave"); viewProps.action = "wave"; viewProps.playback++; });
+    await page.waitForFunction(() => sourceDraws.length === 6);
+    assert.equal(f.downloads.length, 2, "returning to the optional action reuses its disk archive");
+  } finally { await f.instance.close(); }
+});
+
+test("failed optional rendering leaves default pixels visible and later requests can recover", browserTest, async () => {
+  const f = await fixture();
+  try {
+    const page = await f.context.newPage(); await page.goto("http://localhost/cache");
+    await artwork(page, f, "idle", ["#f00000", "#00f000"], true);
+    await artwork(page, f, "wave", ["#0000f0"]);
+    await page.evaluate(async () => { await app.syncContent("first"); mountCharacter(); });
+    await page.waitForFunction(() => document.querySelector("canvas")?.width === 280);
+    await page.evaluate(async () => {
+      await app.ensureAction("first", "wave");
+      app.getActions("first").find(item => item.actionId === "wave").frames.forEach(URL.revokeObjectURL);
+      viewProps.action = "wave"; viewProps.playback++;
+    });
+    await page.waitForFunction(() => viewFailures === 1);
+    assert.equal(await page.locator("canvas").evaluate(canvas => canvas.getContext("2d").getImageData(140, 150, 1, 1).data[3]), 255);
+    await page.evaluate(() => { viewProps.action = "idle"; viewProps.playback++; });
+    await page.waitForFunction(() => app.getActions("first").find(item => item.actionId === "wave").frames.length === 0);
+    await page.evaluate(async () => { await app.ensureAction("first", "wave"); viewProps.action = "wave"; viewProps.playback++; });
+    await page.waitForFunction(() => viewFinished === 1);
+    assert.equal(await page.evaluate(() => viewFailures), 1);
+  } finally { await f.instance.close(); }
+});
 
 test("cache cleanup preserves current shared artwork, settings and identities across offline restart", browserTest, async () => {
   const f = await fixture();
@@ -195,6 +382,7 @@ test("test and production profiles isolate cached characters, identity, mail, se
     await production.goto("http://localhost/cache");
     await development.goto("http://localhost/cache?test");
     await production.evaluate(async () => { await app.savePetState({ ownerName: "Production" }); await app.addMail("production mail"); await app.syncContent("first"); });
+    await production.waitForFunction(() => app.getCharacters().find(item => item.id === "second")?.preview?.startsWith("blob:"));
     const original = await production.evaluate(async () => ({ user: await app.loadDesktopUser(), installation: await app.ensureInstallId(), usage: await app.getContentCacheUsage("first") }));
     assert.equal(await development.evaluate(async () => (await app.loadPetState()).ownerName), "");
     assert.deepEqual(await development.evaluate(() => app.loadMails()), []);

@@ -61,7 +61,7 @@ function selectionFixture() {
   const exports = {};
   let objectId = 0;
   let offline = false;
-  const revoked = [], streams = [], retryTimers = new Map();
+  const revoked = [], streams = [], retryTimers = new Map(), checkTimers = new Map();
   let timerId = 0;
   let decodes = 0;
   class ResourceURL extends URL {
@@ -82,9 +82,11 @@ function selectionFixture() {
     exports, environment: {}, URL: ResourceURL, Image, Blob, Uint8Array, AbortSignal, EventSource, crypto: webcrypto,
     setTimeout: (callback, delay) => { retryTimers.set(++timerId, { callback, delay }); return timerId; },
     clearTimeout: id => retryTimers.delete(id),
+    setInterval: (callback, delay) => { checkTimers.set(++timerId, { callback, delay }); return timerId; },
+    clearInterval: id => checkTimers.delete(id),
     cacheRead: async (store, key) => cache[store].get(key),
     cacheWrite: async (store, key, value) => { cache[store].set(key, structuredClone(value)); },
-    require: name => name === "../api/client" ? { apiBaseUrl: () => "https://example.test/api/v1" } : name === "../desktop/user" ? { connectDesktopUser: async () => {}, desktopHeaders: async () => ({ Authorization: "Bearer test-installation" }) } : name === "./animations" ? modules : name === "vue" ? local("vue") : { unzip },
+    require: name => name === "./local-characters" ? { loadLocalCharacters: async () => [] } : name === "../api/client" ? { apiBaseUrl: () => "https://example.test/api/v1" } : name === "../desktop/user" ? { connectDesktopUser: async () => {}, desktopHeaders: async () => ({ Authorization: "Bearer test-installation" }) } : name === "./animations" ? modules : name === "vue" ? local("vue") : { unzip },
     fetch: async (url, options) => {
       requests.push(String(url));
       requestHeaders.push(options?.headers);
@@ -97,8 +99,53 @@ function selectionFixture() {
   });
   const progress = [];
   local("vue").watch(exports.contentProgress, value => progress.push(value ? { ...value } : null), { flush: "sync" });
-  return { ...exports, ...modules, catalog, cache, archives, requests, requestHeaders, revoked, streams, retryTimers, progress, decodes: () => decodes, setOffline: value => { offline = value; } };
+  return { ...exports, ...modules, catalog, cache, archives, requests, requestHeaders, revoked, streams, retryTimers, checkTimers, progress, decodes: () => decodes, setOffline: value => { offline = value; } };
 }
+
+test("published changes outside the selected role retain an offline notice until acknowledged", async () => {
+  const f = selectionFixture();
+  await f.syncContent("male");
+  assert.equal(f.contentNotice.value, null);
+  const action = { ...f.catalog.characters[1].actions[0], id: "wave", name: "Wave" };
+  f.catalog.characters[1].actions.push(action); f.catalog.revision = "v2";
+  await f.syncContent("male");
+  assert.equal(f.contentNotice.value.id, "v2");
+  assert(!f.requests.some(url => url.endsWith(action.url)));
+  f.contentNotice.value = null;
+  f.setOffline(true); await f.restoreContent("male");
+  assert.equal(f.contentNotice.value.id, "v2");
+  await f.dismissContentNotice();
+  await f.restoreContent("male");
+  assert.equal(f.contentNotice.value, null);
+  f.setOffline(false); await f.syncContent("male");
+  assert.equal(f.contentNotice.value, null);
+  f.catalog.revision = "unrelated-revision";
+  await f.syncContent("male");
+  assert.equal(f.contentNotice.value, null);
+  f.contentNotice.value = { id: "old-notice", text: "Older update" };
+  f.cache.settings.set("contentNotice", { id: "newer-notice", text: "New update" });
+  await f.dismissContentNotice();
+  assert.equal(f.contentNotice.value.id, "newer-notice");
+});
+
+test("missed pushes are recovered by the minute check without redownloading unchanged artwork", async () => {
+  const f = selectionFixture();
+  await f.syncContent("male");
+  const close = f.subscribeContent(() => f.syncContent("male"));
+  const timer = [...f.checkTimers.values()][0];
+  assert.equal(timer.delay, 60_000);
+  const packs = () => f.requests.filter(url => url.endsWith(".zip")).length;
+  const initial = packs();
+  timer.callback(); await new Promise(setImmediate);
+  assert.equal(packs(), initial); assert.equal(f.contentNotice.value, null);
+  f.catalog.characters[0].actions.push({ ...f.catalog.characters[0].actions[0], id: "wave", name: "Wave" });
+  f.catalog.revision = "missed-push";
+  timer.callback(); await new Promise(setImmediate);
+  assert.equal(f.getActions("male").length, 2);
+  assert.equal(f.contentNotice.value.id, "missed-push");
+  assert.equal(packs(), initial);
+  close(); assert.equal(f.checkTimers.size, 0); assert.equal(f.retryTimers.size, 0);
+});
 
 test("authorized private resources and previews send credentials and remain usable offline", async () => {
   const f = selectionFixture();
@@ -248,15 +295,92 @@ test("publishing another character preserves selected frames and does not decode
   assert.equal(f.getActions("male")[0].frames, frames);
 });
 
-test("failed updates never revoke reused frames from the current working selection", async () => {
+test("unavailable optional actions do not block updates or revoke working default frames", async () => {
   const f = selectionFixture();
   await f.syncContent("male");
   const frames = f.getActions("male")[0].frames;
   f.catalog.revision = "v2";
   f.catalog.characters[0].actions.push({ ...f.catalog.characters[0].actions[0], id: "missing", sha256: "0".repeat(64), url: `/downloads/content/${"0".repeat(64)}.zip` });
-  await assert.rejects(f.syncContent("male"), /资源下载失败/);
+  await f.syncContent("male");
+  await assert.rejects(f.ensureAction("male", "missing"), /资源下载失败/);
   assert.equal(f.getActions("male")[0].frames, frames);
   assert.equal(f.revoked.length, 0);
+  assert.equal(f.contentProgress.value, null);
+});
+
+// Build distinct optional packs and test the actual on-demand resource lifecycle.
+function addAction(f, id, value = 3) {
+  const bytes = createRequire(path.join(desktop, "package.json"))("fflate").zipSync({ "frame_0000.png": new Uint8Array([value]) });
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const action = { id, name: id, fps: 24, loop: false, sha256, url: `/downloads/content/${sha256}.zip`, frameCount: 1 };
+  f.catalog.characters[0].actions.push(action);
+  f.archives.set(action.url, bytes);
+  return action;
+}
+
+test("default priority leaves optional packs untouched, deduplicates demand and restores cached actions offline", async () => {
+  const f = selectionFixture();
+  addAction(f, "wave");
+  addAction(f, "jump", 4);
+  await f.syncContent("male");
+  assert.equal(f.requests.filter(url => url.endsWith(".zip")).length, 1);
+  assert.equal(f.getActions("male").find(item => item.actionId === "wave").frames.length, 0);
+  const first = f.ensureAction("male", "wave");
+  assert.equal(f.ensureAction("male", "wave"), first);
+  await first;
+  assert.equal(f.requests.filter(url => url.endsWith(".zip")).length, 2);
+  const waveFrames = f.getActions("male").find(item => item.actionId === "wave").frames;
+  f.catalog.revision = "unrelated-update";
+  await f.syncContent("male");
+  assert.equal(f.getActions("male").find(item => item.actionId === "wave").frames, waveFrames);
+  assert.equal(f.revoked.length, 0);
+  f.releaseActionFrames("male", "idle");
+  assert(waveFrames.every(url => f.revoked.includes(url)));
+  f.setOffline(true);
+  await f.ensureAction("male", "wave");
+  assert.equal(f.getActions("male").find(item => item.actionId === "wave").frames.length, 1);
+  const defaultFrames = f.getActions("male")[0].frames;
+  await assert.rejects(f.ensureAction("male", "jump"), /offline/);
+  assert.equal(f.getActions("male")[0].frames, defaultFrames);
+  assert(!defaultFrames.some(url => f.revoked.includes(url)));
+});
+
+test("optional frames release after switching while archives remain reusable; removed actions cannot reload", async () => {
+  const f = selectionFixture();
+  addAction(f, "wave");
+  addAction(f, "jump", 4);
+  await f.syncContent("male");
+  await f.ensureAction("male", "wave");
+  const wave = f.getActions("male").find(item => item.actionId === "wave");
+  await f.ensureAction("male", "jump");
+  f.releaseActionFrames("male", "jump");
+  assert.equal(wave.frames.length, 0);
+  assert(f.getActions("male").find(item => item.actionId === "jump").frames.length > 0);
+  assert.equal(f.cache.packs.size, 3);
+  const downloads = f.requests.length;
+  await f.ensureAction("male", "wave");
+  assert.equal(f.requests.length, downloads);
+  f.catalog.characters[0].actions = f.catalog.characters[0].actions.filter(item => item.id !== "wave");
+  f.catalog.revision = "wave-removed";
+  await f.syncContent("male");
+  await assert.rejects(f.ensureAction("male", "wave"), /已下架/);
+  await assert.rejects(f.ensureAction("female", "idle"), /角色已切换/);
+});
+
+test("invalid optional frames fail independently and a repaired pack can be retried", async () => {
+  const f = selectionFixture();
+  const wave = addAction(f, "wave");
+  wave.frameCount = 2;
+  await f.syncContent("male");
+  const before = f.getActions("male")[0].frames;
+  await assert.rejects(f.ensureAction("male", "wave"), /帧数/);
+  assert.equal(f.getActions("male")[0].frames, before);
+  assert.equal(f.getActions("male").find(item => item.actionId === "wave").frames.length, 0);
+  f.catalog.characters[0].actions.find(item => item.id === "wave").frameCount = 1;
+  f.catalog.revision = "repaired";
+  await f.syncContent("male");
+  await f.ensureAction("male", "wave");
+  assert.equal(f.getActions("male").find(item => item.actionId === "wave").frames.length, 1);
 });
 
 test("SSE serializes publications, deduplicates reconnects and retries failed synchronization", async () => {
