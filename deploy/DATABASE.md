@@ -106,7 +106,7 @@
 
 新增迁移`20261117160000_application_result_read`，为`CharacterApplication`增加可空`resultReadAt`及用户 / 已读索引。旧有通过或拒绝记录初始为未读，新版桌面首次联网会收到；重新申请与审核会重置已读状态。只有用户确认后才按本人身份、申请ID及审核时间更新，旧回执不能确认新审核。
 
-按[日常更新](SERVER_UPDATE.md)先部署服务器并应用迁移，再按[桌面发布](DESKTOP_RELEASE.md#发布本次003)发布新版安装包，不要清空数据库。审核通知复用现有SSE和代理配置，无需新增Nginx规则。回执本机副本与本地导入图片不在MySQL备份内；导入说明见[本地角色教程](../docs/LOCAL_CHARACTERS.md)。
+按[日常更新](SERVER_UPDATE.md)先部署服务器并应用迁移，再按[桌面发布](DESKTOP_RELEASE.md#当前版本发布)发布新版安装包，不要清空数据库。审核通知复用现有SSE和代理配置，无需新增Nginx规则。回执本机副本与本地导入图片不在MySQL备份内；导入说明见[本地角色教程](../docs/LOCAL_CHARACTERS.md)。
 
 ## 本地验证
 
