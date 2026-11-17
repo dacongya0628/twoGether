@@ -6,8 +6,9 @@ use windows::{core::PWSTR, Win32::{
         WTSINFOEXW, WTSActive, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_UNLOCK},
         WindowsProgramming::QueryUnbiasedInterruptTimePrecise},
     UI::WindowsAndMessaging::{CallNextHookEx, DispatchMessageW, GetMessageW, KillTimer,
-        SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, KBDLLHOOKSTRUCT, MSG,
-        WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER},
+        SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, MSG,
+        WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
+        WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_XBUTTONDOWN},
 }};
 
 static ACTIVITY: OnceLock<Arc<Activity>> = OnceLock::new();
@@ -26,28 +27,41 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
     CallNextHookEx(None, code, wparam, lparam)
 }
 
-/// Install the hook only while enabled; a timer lets disabling remove it promptly.
+/// Count mouse button downs only; never read or store cursor coordinates.
+unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 {
+        let message = wparam.0 as u32;
+        if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN) {
+            if let Some(activity) = ACTIVITY.get() { activity.mouse_click(); }
+        }
+    }
+    CallNextHookEx(None, code, wparam, lparam)
+}
+
+/// Install keyboard and mouse hooks only while enabled; a timer removes them promptly.
 pub(super) fn listen(activity: Arc<Activity>) {
     let _ = ACTIVITY.set(activity.clone());
     loop {
         if !activity.enabled() { thread::sleep(Duration::from_millis(500)); continue; }
         unsafe {
-            match SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), None, 0) {
-                Ok(hook) => {
-                    activity.clear_keys();
-                    activity.set_status(KeyboardStatus::Listening);
-                    let timer = SetTimer(None, 0, 500, None);
-                    if timer != 0 {
-                        let mut message = MSG::default();
-                        while GetMessageW(&mut message, None, 0, 0).0 > 0 {
-                            if message.message == WM_TIMER && !activity.enabled() { break; }
-                            DispatchMessageW(&message);
-                        }
-                        let _ = KillTimer(None, timer);
+            let keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), None, 0).ok();
+            let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), None, 0).ok();
+            if keyboard.is_some() || mouse.is_some() {
+                activity.clear_keys();
+                activity.set_status(KeyboardStatus::Listening);
+                let timer = SetTimer(None, 0, 500, None);
+                if timer != 0 {
+                    let mut message = MSG::default();
+                    while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+                        if message.message == WM_TIMER && !activity.enabled() { break; }
+                        DispatchMessageW(&message);
                     }
-                    let _ = UnhookWindowsHookEx(hook);
+                    let _ = KillTimer(None, timer);
                 }
-                Err(_) => activity.set_status(KeyboardStatus::Unavailable),
+                unhook(keyboard);
+                unhook(mouse);
+            } else {
+                activity.set_status(KeyboardStatus::Unavailable);
             }
         }
         activity.clear_keys();
@@ -56,7 +70,12 @@ pub(super) fn listen(activity: Arc<Activity>) {
     }
 }
 
-/// Windows global keyboard listening does not need a separate permission prompt.
+/// Ignore missing hooks when only one listener could be installed.
+unsafe fn unhook(hook: Option<HHOOK>) {
+    if let Some(hook) = hook { let _ = UnhookWindowsHookEx(hook); }
+}
+
+/// Windows global input listening does not need a separate permission prompt.
 pub(super) fn request_permission() {}
 
 /// Query the current user's session, including RDP, without accessing other users.

@@ -49,7 +49,7 @@ const playback = ref(0);
 const playOnce = ref(false);
 let actionRequest = 0;
 /** Extra space above the character for bubbles, dot trails, and activity statistics. */
-const PET_TOP_UI = 150;
+const PET_TOP_UI = 220;
 let petHeight = DISPLAY_HEIGHT + PET_TOP_UI;
 let hitRegionTimer: number | undefined;
 const scale = ref(1);
@@ -60,8 +60,13 @@ const activityVisible = ref(false);
 const activityStats = ref<{
   companionMs: number;
   keyPresses: number;
+  mouseClicks: number;
+  activeMs: number;
+  idleMs: number;
   keyboardEnabled: boolean;
   keyboardStatus: "disabled" | "listening" | "permission_required" | "unavailable";
+  streakDays: number;
+  totalCompanionMs: number;
 } | null>(null);
 const activityError = ref("");
 const keyboardSaving = ref(false);
@@ -90,11 +95,17 @@ const BUBBLE_MS = 5000;
 const BUBBLE_CHARS_PER_LINE = 15;
 const BUBBLE_MAX_LINES = 2;
 
-const companionTime = computed(() => {
-  if (!activityStats.value) return "--";
-  const seconds = Math.floor(activityStats.value.companionMs / 1000);
+/** Format companion durations for the compact hover panel. */
+function formatDuration(ms: number | undefined) {
+  if (ms == null) return "--";
+  const seconds = Math.floor(ms / 1000);
   return `${Math.floor(seconds / 3600)}时${Math.floor(seconds / 60) % 60}分${seconds % 60}秒`;
-});
+}
+
+const companionTime = computed(() => formatDuration(activityStats.value?.companionMs));
+const activeTime = computed(() => formatDuration(activityStats.value?.activeMs));
+const idleTime = computed(() => formatDuration(activityStats.value?.idleMs));
+const totalCompanionTime = computed(() => formatDuration(activityStats.value?.totalCompanionMs));
 
 const keyboardStatus = computed(() => {
   if (activityError.value) return activityError.value;
@@ -484,11 +495,16 @@ onUnmounted(() => {
     <div v-show="availableActions.length > 0" class="pet-stage" :style="{ transform: `translateX(-50%) scale(${scale})` }" @pointerleave="hideActivity">
       <section v-if="activityVisible && !bubbleText" class="activity-panel" aria-label="今日统计" @pointerenter="showActivity">
         <dl>
-          <div><dt>今日陪伴时长</dt><dd>{{ companionTime }}</dd></div>
-          <div><dt>今日键盘敲击次数</dt><dd>{{ activityStats ? `${activityStats.keyPresses.toLocaleString()} 次` : '--' }}</dd></div>
+          <div><dt>今日陪伴</dt><dd>{{ companionTime }}</dd></div>
+          <div><dt>今日活跃</dt><dd>{{ activityStats?.keyboardEnabled ? activeTime : "--" }}</dd></div>
+          <div><dt>今日摸鱼</dt><dd>{{ activityStats?.keyboardEnabled ? idleTime : "--" }}</dd></div>
+          <div><dt>连续陪伴</dt><dd>{{ activityStats ? `${activityStats.streakDays} 天` : "--" }}</dd></div>
+          <div><dt>累计陪伴</dt><dd>{{ totalCompanionTime }}</dd></div>
+          <div v-if="activityStats?.keyboardEnabled"><dt>按键</dt><dd>{{ `${activityStats.keyPresses.toLocaleString()} 次` }}</dd></div>
+          <div v-if="activityStats?.keyboardEnabled"><dt>点击</dt><dd>{{ `${activityStats.mouseClicks.toLocaleString()} 次` }}</dd></div>
         </dl>
         <div class="activity-controls">
-          <label><input type="checkbox" :checked="activityStats?.keyboardEnabled ?? false" :disabled="keyboardSaving || !activityStats" @change="toggleKeyboard" />键盘统计</label>
+          <label><input type="checkbox" :checked="activityStats?.keyboardEnabled ?? false" :disabled="keyboardSaving || !activityStats" @change="toggleKeyboard" />输入统计</label>
           <span :title="activityStats?.keyboardStatus === 'permission_required' ? '请在 macOS 系统设置的隐私与安全性中允许输入监控，授权后重启应用。' : keyboardStatus" role="status">{{ keyboardStatus }}</span>
         </div>
       </section>
@@ -549,7 +565,7 @@ onUnmounted(() => {
   left: 50%;
   transform: translateX(-50%);
   z-index: 6;
-  width: 268px;
+  width: 280px;
   padding: 8px 12px;
   border: 1px solid #f0d4de;
   border-radius: 8px;

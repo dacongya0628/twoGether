@@ -35,8 +35,8 @@ extern "C" {
 /// Keep a borrowed tracker alive for the entire native callback/run-loop lifetime.
 struct Context { activity: Arc<Activity>, tap: Ref }
 
-/// Observe transitions only; repeat events are discarded without reading text.
-unsafe extern "C" fn keyboard_event(_proxy: Ref, kind: u32, event: Event, context: *mut c_void) -> Event {
+/// Observe transitions only; repeat keys and mouse coordinates are discarded.
+unsafe extern "C" fn input_event(_proxy: Ref, kind: u32, event: Event, context: *mut c_void) -> Event {
     let context = &*(context as *const Context);
     match kind {
         10 | 11 | 12 => {
@@ -45,6 +45,8 @@ unsafe extern "C" fn keyboard_event(_proxy: Ref, kind: u32, event: Event, contex
             let down = if kind == 12 { CGEventSourceKeyState(0, code) } else { kind == 10 };
             context.activity.key(code, down, repeat);
         }
+        // Left / right / other mouse downs update activity without reading positions.
+        1 | 3 | 25 => context.activity.mouse_click(),
         0xffff_fffe | 0xffff_ffff => {
             context.activity.clear_keys();
             CGEventTapEnable(context.tap, true);
@@ -54,7 +56,7 @@ unsafe extern "C" fn keyboard_event(_proxy: Ref, kind: u32, event: Event, contex
     event
 }
 
-/// Observe keyboard events on a dedicated run loop while the user has opted in.
+/// Observe keyboard and mouse events on a dedicated run loop while opted in.
 pub(super) fn listen(activity: Arc<Activity>) {
     loop {
         if !activity.enabled() { thread::sleep(Duration::from_millis(500)); continue; }
@@ -65,9 +67,9 @@ pub(super) fn listen(activity: Arc<Activity>) {
                 continue;
             }
             let mut context = Box::new(Context { activity: activity.clone(), tap: ptr::null() });
-            // Session event tap (1), head placement (0), listen-only option (1).
-            let tap = CGEventTapCreate(1, 0, 1, (1 << 10) | (1 << 11) | (1 << 12), keyboard_event,
-                (&mut *context as *mut Context).cast());
+            // Session tap (1), head (0), listen-only (1); key downs/ups/flags + mouse downs.
+            let mask = (1u64 << 10) | (1 << 11) | (1 << 12) | (1 << 1) | (1 << 3) | (1 << 25);
+            let tap = CGEventTapCreate(1, 0, 1, mask, input_event, (&mut *context as *mut Context).cast());
             if !tap.is_null() {
                 context.tap = tap;
                 let source = CFMachPortCreateRunLoopSource(ptr::null(), tap, 0);
