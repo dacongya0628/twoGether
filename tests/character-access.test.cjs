@@ -40,7 +40,10 @@ function fixture() {
   };
   const access = new CharacterAccessService(prisma, { optional: async req => req.authenticated === false ? null : user });
   const state = { characters, catalog: { revision: "fixture", characters } };
-  const content = new ContentService({ read: async work => work(state) });
+  const content = new ContentService({
+    read: async work => work(state),
+    hasResource: async (path, stage, ids) => characters.some(character => (stage === "draft" || !character.restricted || ids.includes(character.id)) && character.actions.some(action => action.url === path || action.preview === path)),
+  });
   return { access, user, characters, content, invitation: () => invitation };
 }
 

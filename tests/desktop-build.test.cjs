@@ -5,6 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { parseArgs } = require("node:util");
 const root = path.resolve(__dirname, "..");
+const version = JSON.parse(fs.readFileSync(path.join(root, "apps/desktop/src-tauri/tauri.conf.json"), "utf8")).version;
 
 /** Run the real release tool with in-memory files and command boundaries, without reading secrets. */
 function build(platform, args, hasKey = false) {
@@ -21,7 +22,7 @@ function build(platform, args, hasKey = false) {
       existsSync: (file) => file.endsWith(".tauri-updater.key") ? hasKey : true,
       statSync: () => ({ size: 20 }),
       mkdirSync() {},
-      readdirSync: () => [args.includes("--test") ? "TwoGether Dev_0.0.1_universal.dmg" : "TwoGether_0.0.1_universal.dmg"],
+      readdirSync: () => [`${args.includes("--test") ? "TwoGether Dev" : "TwoGether"}_${version}_universal.dmg`],
       copyFileSync: (source, destination) => copies.push([source, destination]),
     },
   };
@@ -35,8 +36,8 @@ test("test installers keep version files unchanged, omit update keys and use a s
     assert.equal(result.exitCode, undefined);
     assert.equal(result.writes.length, 0);
     assert.equal(result.copies.length, 1);
-    assert(result.copies[0][0].includes("TwoGether Dev_0.0.1_"));
-    assert(result.copies[0][1].includes(path.join("desktop-test", "0.0.1")));
+    assert(result.copies[0][0].includes(`TwoGether Dev_${version}_`));
+    assert(result.copies[0][1].includes(path.join("desktop-test", version)));
     assert(result.calls.some(call => call.includes("src-tauri/tauri.dev.conf.json")));
     assert(result.logs.at(-1).includes("不上传正式管理端"));
   }
@@ -49,7 +50,7 @@ test("production builds still require the original signing key and preserve plat
     assert.equal(result.exitCode, undefined);
     assert.equal(result.copies.length, count);
     assert.equal(result.writes.length, 3);
-    assert(result.copies.every(([, destination]) => destination.includes(path.join("desktop", "0.0.1"))));
+    assert(result.copies.every(([, destination]) => destination.includes(path.join("desktop", version))));
     assert(result.copies.some(([source]) => source.endsWith(".sig")));
     assert(!result.calls.some(call => call.includes("src-tauri/tauri.dev.conf.json")));
   }

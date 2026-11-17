@@ -4,6 +4,8 @@ import { isDeepStrictEqual } from "node:util";
 import { PrismaService } from "../common/prisma/prisma.service";
 import type { AdminState, ContentCharacter } from "./content.types";
 
+export type ContentReadScope = "all" | "published" | "download" | "developer";
+
 @Injectable()
 export class ContentRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -24,32 +26,43 @@ export class ContentRepository {
   }
 
   /** Read a consistent snapshot without retaining a process-local copy. */
-  read<T>(work: (state: AdminState) => T): Promise<T> {
-    return this.prisma.$transaction(async (tx) => work(await this.load(tx)), {
+  read<T>(work: (state: AdminState) => T | Promise<T>, scope: ContentReadScope = "all"): Promise<T> {
+    return this.prisma.$transaction(async (tx) => work(await this.load(tx, scope)), {
       isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
     });
   }
 
+  /** Check only matching artwork and its character policy without loading unrelated management data. */
+  async hasResource(path: string, stage: "draft" | "published", characterIds: string[] = []): Promise<boolean> {
+    return !!await this.prisma.contentAction.findFirst({
+      where: { stage, OR: [{ url: path }, { preview: path }],
+        ...(stage === "published" ? { character: { OR: [{ restricted: false }, { id: { in: characterIds } }] } } : {}),
+      },
+      select: { id: true },
+    });
+  }
+
   /** Serialize management edits and commit only changed rows in one transaction. */
-  mutate<T>(work: (state: AdminState) => T): Promise<T> {
+  mutate<T>(work: (state: AdminState) => T | Promise<T>): Promise<T> {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM SiteSettings WHERE id = 1 FOR UPDATE`;
       const before = await this.load(tx);
       const state = structuredClone(before);
-      const result = work(state);
+      const result = await work(state);
       await this.save(tx, before, state);
       return result;
     }, { timeout: 60_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
   /** Map relational rows back to the existing API contract, preserving display order. */
-  private async load(tx: Prisma.TransactionClient): Promise<AdminState> {
+  private async load(tx: Prisma.TransactionClient, scope: ContentReadScope = "all"): Promise<AdminState> {
     const settings = await tx.siteSettings.findUniqueOrThrow({ where: { id: 1 } });
     if (!settings.initialized) throw new Error("Content database has not been initialized");
-    const characters = await tx.contentCharacter.findMany({
+    const characters = scope === "all" || scope === "published" ? await tx.contentCharacter.findMany({
+      ...(scope === "published" ? { where: { stage: "published" } } : {}),
       orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
       include: { actions: { orderBy: [{ sortOrder: "asc" }, { id: "asc" }] } },
-    });
+    }) : [];
     const convert = (stage: string): ContentCharacter[] => characters.filter((item) => item.stage === stage).map((item) => ({
       id: item.id, name: item.name, gender: item.gender as ContentCharacter["gender"], enabled: item.enabled,
       restricted: item.restricted,
@@ -57,8 +70,8 @@ export class ContentRepository {
       ...(item.defaultActionId ? { defaultActionId: item.defaultActionId } : {}),
       actions: item.actions.map(({ stage: _stage, characterId: _characterId, sortOrder: _order, ...action }) => action),
     }));
-    const releases = await tx.desktopRelease.findMany({ orderBy: [{ sortOrder: "asc" }, { id: "asc" }] });
-    const update = await tx.desktopUpdate.findUnique({ where: { id: 1 }, include: { artifacts: true } });
+    const releases = scope === "all" ? await tx.desktopRelease.findMany({ orderBy: [{ sortOrder: "asc" }, { id: "asc" }] }) : [];
+    const update = scope === "all" || scope === "download" ? await tx.desktopUpdate.findUnique({ where: { id: 1 }, include: { artifacts: true } }) : null;
     const latest: AdminState["latest"] = update ? {
       version: update.version, ...(update.title === null ? {} : { title: update.title }),
       notes: update.notes, pub_date: update.publishedAt.toISOString(), platforms: {}, installers: {},

@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Delete, Get, Header, Param, Post, Put, Query, Req, Res, Sse, UploadedFile, UploadedFiles, UseGuards, UseInterceptors } from "@nestjs/common";
 import type { MessageEvent } from "@nestjs/common";
-import { concatMap, defer, interval, map, merge, type Observable } from "rxjs";
+import { concatMap, defer, interval, map, merge, share, type Observable } from "rxjs";
 import { FileFieldsInterceptor, FileInterceptor } from "@nestjs/platform-express";
 import type { Request, Response } from "express";
 import { diskStorage } from "multer";
@@ -88,16 +88,20 @@ export class AdminController {
 export class PublicContentController {
   constructor(private readonly content: ContentService, private readonly users: DesktopUsersService) {}
 
+  // Filter each committed publication once, then fan out only public character IDs.
+  private readonly publicUpdates = this.content.updates.pipe(concatMap(async (data) => {
+    if (!data.characterIds.length) return { data };
+    const catalog = await this.content.visibleCatalog();
+    return { data: { ...data, characterIds: data.characterIds.filter((id) => catalog.characters.some((character) => character.id === id)) } };
+  }), share());
+
   /** Push committed revisions and reconnect snapshots; heartbeats keep the proxy connection open. */
   @Sse("events")
   @Header("X-Accel-Buffering", "no")
   events(): Observable<MessageEvent> {
     return merge(
       defer(async () => ({ data: { revision: `${(await this.content.catalog()).revision}:${randomUUID()}`, characterIds: [] } })),
-      this.content.updates.pipe(concatMap(async (data) => {
-        const catalog = await this.content.visibleCatalog();
-        return { data: { ...data, characterIds: data.characterIds.filter((id) => catalog.characters.some((character) => character.id === id)) } };
-      })),
+      this.publicUpdates,
       interval(25_000).pipe(map(() => ({ type: "heartbeat", data: "" }))),
     );
   }

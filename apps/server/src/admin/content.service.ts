@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, w
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { Subject } from "rxjs";
-import { ContentRepository } from "./content.repository";
+import { ContentRepository, type ContentReadScope } from "./content.repository";
 import { ContentState, DEFAULT_INSTRUCTIONS } from "./content-state";
 import type { AdminState, ContentCatalog } from "./content.types";
 
@@ -42,15 +42,16 @@ export class ContentService implements OnModuleInit {
   }
 
   /** Execute validation against fresh database rows and notify clients only after commit. */
-  private async run<T>(write: boolean, operation: (content: ContentState) => T): Promise<T> {
+  private async run<T>(write: boolean, operation: (content: ContentState) => T | Promise<T>, scope: ContentReadScope = "all"): Promise<T> {
     const files: string[] = [];
     let update: { revision: string; characterIds: string[] } | undefined;
     let manifest: AdminState["latest"] | undefined;
-    const work = (state: AdminState) => {
+    const work = async (state: AdminState) => {
+      if (!write) return operation(new ContentState(state));
       const previous = structuredClone(state.catalog);
       const latest = structuredClone(state.latest);
       const content = new ContentState(state);
-      const result = operation(content);
+      const result = await operation(content);
       if (write) {
         files.push(...content.obsoleteFiles);
         if (!isDeepStrictEqual(latest, state.latest)) manifest = content.updateInfo();
@@ -62,7 +63,7 @@ export class ContentService implements OnModuleInit {
       }
       return result;
     };
-    const result = await (write ? this.repository.mutate(work) : this.repository.read(work));
+    const result = await (write ? this.repository.mutate(work) : this.repository.read(work, scope));
     if (update) this.updates.next(update);
     // This compatibility export is derived output; the update API always reads MySQL.
     if (manifest !== undefined) {
@@ -100,7 +101,7 @@ export class ContentService implements OnModuleInit {
   /** Load management data from MySQL. */
   snapshot() { return this.run(false, (content) => content.snapshot()); }
   /** Load the published catalog from MySQL. */
-  catalog() { return this.run(false, (content) => content.catalog()); }
+  catalog() { return this.run(false, (content) => content.catalog(), "published"); }
   /** Filter both metadata and revision by this installation's current grants. */
   async visibleCatalog(user: Viewer = null) {
     const catalog = await this.catalog();
@@ -112,17 +113,16 @@ export class ContentService implements OnModuleInit {
   /** Authorize immutable archives and previews, including draft files only for administrators. */
   async resource(filename: string, user: Viewer = null, admin = false) {
     if (!/^[a-f0-9]{64}\.(zip|png)$/.test(filename)) throw new NotFoundException("资源不存在");
-    const characters = admin ? (await this.snapshot()).characters : (await this.visibleCatalog(user)).characters;
     const path = `/downloads/content/${filename}`;
-    if (!characters.some((character) => character.actions.some((action) => action.url === path || action.preview === path))) throw new NotFoundException("资源不存在或未获授权");
+    if (!await this.repository.hasResource(path, admin ? "draft" : "published", user?.enabled ? user.grants.map((grant) => grant.characterId) : [])) throw new NotFoundException("资源不存在或未获授权");
     return join(this.downloads, "content", filename);
   }
   /** Load public download details from MySQL. */
-  downloadInfo() { return this.run(false, (content) => content.downloadInfo()); }
+  downloadInfo() { return this.run(false, (content) => content.downloadInfo(), "download"); }
   /** Load public developer contacts from MySQL. */
-  developerInfo() { return this.run(false, (content) => content.developerInfo()); }
+  developerInfo() { return this.run(false, (content) => content.developerInfo(), "developer"); }
   /** Load updater metadata from MySQL. */
-  updateInfo(platform?: string) { return this.run(false, (content) => content.updateInfo(platform)); }
+  updateInfo(platform?: string) { return this.run(false, (content) => content.updateInfo(platform), "download"); }
   /** Save developer contacts and their uploaded image paths. */
   putDeveloper(body: Record<string, unknown>, files: Partial<Record<"wechatQr" | "qqQr", Express.Multer.File[]>> = {}) {
     return this.run(true, (content) => content.putDeveloper(body, files));
@@ -133,7 +133,7 @@ export class ContentService implements OnModuleInit {
   deleteCharacter(id: string) { return this.run(true, (content) => content.deleteCharacter(id)); }
   /** Save validated animation metadata and resource paths. */
   uploadAction(id: string, action: string, body: Record<string, unknown>, path: string) {
-    return this.run(true, (content) => content.uploadAction(id, action, body, path));
+    return this.run(true, (content) => content.processUpload("uploadAction", [id, action, body, path]));
   }
   /** Save one draft action's playback metadata. */
   putAction(id: string, action: string, body: Record<string, unknown>) { return this.run(true, (content) => content.putAction(id, action, body)); }
@@ -143,7 +143,7 @@ export class ContentService implements OnModuleInit {
   publish() { return this.run(true, (content) => content.publish()); }
   /** Save or replace a signed desktop release. */
   uploadRelease(body: Record<string, unknown>, path: string, name: string, installer?: { path: string; originalname: string }) {
-    return this.run(true, (content) => content.uploadRelease(body, path, name, installer));
+    return this.run(true, (content) => content.processUpload("uploadRelease", [body, path, name, installer]));
   }
   /** Save release descriptions. */
   putRelease(id: string, body: Record<string, unknown>) { return this.run(true, (content) => content.putRelease(id, body)); }

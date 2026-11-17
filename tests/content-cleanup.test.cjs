@@ -105,7 +105,7 @@ test("action deletion and replacement preserve published bytes and transaction r
   filesExist(original, false);
   filesExist(replacement, true);
   const mutate = repository.mutate.bind(repository);
-  repository.mutate = (work) => mutate((state) => { work(state); throw new Error("simulated rollback"); });
+  repository.mutate = (work) => mutate(async (state) => { await work(state); throw new Error("simulated rollback"); });
   await assert.rejects(upload("owner", "idle", 4), /simulated rollback/);
   repository.mutate = mutate;
   assert.equal((await content.snapshot()).characters[0].actions[0].sha256, replacement.sha256);

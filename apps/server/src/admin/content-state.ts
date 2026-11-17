@@ -1,10 +1,11 @@
-import { BadRequestException, NotFoundException } from "@nestjs/common";
+import { BadRequestException, HttpException, NotFoundException } from "@nestjs/common";
 import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
 import { closeSync, copyFileSync, existsSync, fstatSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { unzipSync, zipSync } from "fflate";
 import { imageSize } from "image-size";
+import { Worker } from "node:worker_threads";
 import type { AdminState, ContentAction, ContentCatalog, ContentCharacter, DeveloperInfo, Release } from "./content.types";
 
 const ID = /^[a-z][a-z0-9_-]{0,39}$/;
@@ -43,6 +44,29 @@ export class ContentState {
   readonly obsoleteFiles: string[] = [];
 
   constructor(private readonly state: AdminState) {}
+
+  /** Run expensive upload validation and file writes off the HTTP thread, under the existing database lock. */
+  async processUpload<M extends "uploadAction" | "uploadRelease">(method: M, args: Parameters<ContentState[M]>): Promise<ReturnType<ContentState[M]>> {
+    const worker = new Worker(join(__dirname, "content-upload.worker.js"), { workerData: { state: this.state, method, args } });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await new Promise<ReturnType<ContentState[M]>>((resolve, reject) => {
+        // Stop before the management transaction's 60-second timeout, including on worker failure.
+        timer = setTimeout(() => reject(new Error("Upload processing timed out")), 45_000);
+        worker.once("error", reject);
+        worker.once("exit", () => reject(new Error("Upload worker exited before completion")));
+        worker.once("message", (message) => {
+          if (message.error) return reject(new HttpException(message.error.response, message.error.status));
+          Object.assign(this.state, message.state);
+          this.obsoleteFiles.push(...message.obsoleteFiles);
+          resolve(message.result);
+        });
+      });
+    } finally {
+      clearTimeout(timer);
+      await worker.terminate();
+    }
+  }
 
   /** Repair legacy content once while importing it into the database. */
   prepareLegacy() {

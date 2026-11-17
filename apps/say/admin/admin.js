@@ -5,6 +5,7 @@ let token = sessionStorage.getItem("twogether-admin") || "";
 let state, selectedId = "", editingCharacter = "", editingAction = "", editingRelease = "", working = false;
 const platformNames = { "windows-x86_64": "Windows x64", "darwin-universal": "macOS 通用版", "darwin-aarch64": "macOS Apple Silicon（旧版）", "darwin-x86_64": "macOS Intel（旧版）", "linux-x86_64": "Linux x64" };
 let previewUrls = [], previewTimer, previewIndex = 0, previewRunning = false, previewRequest = 0;
+let previewController, previewCancel, previewLoading = false;
 let noticeTimer;
 const contactUrls = {};
 let users = [], editingUser = "", userSearchRequest = 0;
@@ -148,7 +149,7 @@ async function run(callback) {
     if ($("#workspace").hidden) $("#login-view").hidden = false;
     working = false; buttons.forEach((button) => { button.disabled = false; });
     $("#new-action").disabled = !state?.characters.some((item) => item.id === selectedId);
-    $("#preview-toggle").disabled = !previewUrls.length;
+    $("#preview-toggle").disabled = previewLoading || (!previewUrls.length && !editingAction && !$("#action-form").elements.file.files[0]);
     $("#publish-content").disabled = !state || !hasDraft();
     for (const field of ["wechatQr", "qqQr"]) $(`[data-contact="${field}"] .contact-remove`).disabled = $(`#developer-${field}`).hidden && !$("#developer-form").elements[field].files[0];
     if (!$("#action-form").hidden) {
@@ -215,8 +216,8 @@ function hasDraft() {
 
 /** Fetch a fresh management snapshot after every successful mutation. */
 async function refresh() {
-  state = await request("/state");
-  const account = await request("/account");
+  const [snapshot, account] = await Promise.all([request("/state"), request("/account")]);
+  state = snapshot;
   $("#admin-username").textContent = account.username;
   $("#account-form").elements.username.value = account.username;
   if (!selectedCharacter()) selectedId = state.characters[0]?.id || "";
@@ -372,13 +373,59 @@ async function previewContact(field) {
 /** Stop preview playback and release temporary image URLs. */
 function clearPreview() {
   ++previewRequest;
+  previewController?.abort(); previewController = undefined;
+  previewCancel?.(); previewCancel = undefined; previewLoading = false;
   clearTimeout(previewTimer);
   previewUrls.forEach((url) => URL.revokeObjectURL(url));
   previewUrls = []; previewIndex = 0; previewRunning = false;
-  $("#action-preview").hidden = true; $("#action-preview").removeAttribute("src");
+  $("#action-preview").hidden = true; $("#action-preview").removeAttribute("src"); delete $("#action-preview").dataset.resource;
   $("#preview-empty").hidden = false; $("#preview-empty").textContent = "暂无预览";
   $(".play-icon").classList.remove("paused");
   $("#preview-toggle").disabled = true;
+}
+
+/** Show only the small cover until the administrator requests animation playback. */
+function showPreviewCover() {
+  const file = $("#action-form").elements.file.files[0];
+  const action = state && selectedCharacter()?.actions.find((item) => item.id === editingAction);
+  if (file) $("#preview-empty").textContent = "本地动作预览";
+  else if (action?.preview) {
+    adminPreview($("#action-preview"), action.preview);
+    $("#action-preview").hidden = false; $("#preview-empty").hidden = true;
+  }
+  $("#preview-toggle").disabled = working || (file ? file.size > 256 * 1024 * 1024 : !action);
+}
+
+/** Download one animation on demand, cancelling obsolete requests when the selection changes. */
+async function playPreview() {
+  if (previewLoading) return;
+  const file = $("#action-form").elements.file.files[0];
+  const action = selectedCharacter()?.actions.find((item) => item.id === editingAction);
+  if ((!file && !action) || (file && file.size > 256 * 1024 * 1024)) return;
+  const requestId = previewRequest;
+  previewLoading = true; $("#preview-toggle").disabled = true;
+  $("#action-preview").hidden = true; delete $("#action-preview").dataset.resource;
+  $("#preview-empty").hidden = false; $("#preview-empty").textContent = "正在加载动作…";
+  const controller = previewController = new AbortController();
+  try {
+    let bytes;
+    if (file) bytes = await file.arrayBuffer();
+    else {
+      const response = await fetch(`${api}/files/${action.sha256}.zip`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: controller.signal });
+      if (!response.ok) throw new Error("预览下载失败");
+      bytes = await response.arrayBuffer();
+    }
+    await loadPreview(bytes, requestId);
+  } catch (error) {
+    if (requestId !== previewRequest) return;
+    $("#preview-empty").hidden = false; $("#preview-empty").textContent = "动作加载失败，请重试播放";
+    notify(error.message, true);
+  } finally {
+    if (requestId === previewRequest) {
+      previewController = undefined; previewLoading = false;
+      $("#preview-toggle").disabled = working;
+    }
+  }
 }
 
 /** Play frame previews at the selected action rate. */
@@ -399,14 +446,17 @@ function tickPreview() {
 async function loadPreview(bytes, requestId) {
   if (requestId !== previewRequest) return;
   let total = 0, count = 0;
-  const files = await new Promise((resolve, reject) => {
-    fflate.unzip(new Uint8Array(bytes), { filter: (entry) => {
+  let cancel;
+  let files;
+  try { files = await new Promise((resolve, reject) => {
+    const terminate = fflate.unzip(new Uint8Array(bytes), { filter: (entry) => {
       if (entry.name.startsWith("__MACOSX/") || !/\.png$/i.test(entry.name)) return false;
       total += entry.originalSize;
       return ++count <= 512 && entry.originalSize <= 20 * 1024 * 1024 && total <= 512 * 1024 * 1024;
     } }, (error, result) => error ? reject(error) : resolve(result));
-  });
-  if (requestId !== previewRequest) return;
+    previewCancel = cancel = () => { terminate(); resolve(null); };
+  }); } finally { if (previewCancel === cancel) previewCancel = undefined; }
+  if (!files || requestId !== previewRequest) return;
   const names = Object.keys(files).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
   if (!names.length) throw new Error("ZIP 中没有 PNG 帧");
   previewUrls = names.map((name) => URL.createObjectURL(new Blob([files[name]], { type: "image/png" })));
@@ -422,7 +472,7 @@ function closeAction() {
   document.querySelectorAll("[data-action-id]").forEach((item) => { item.classList.remove("active"); item.setAttribute("aria-pressed", "false"); });
 }
 
-/** Select an action in the inspector and preview its uploaded animation. */
+/** Select an action in the inspector without downloading its animation archive. */
 function openAction(action) {
   if (!selectedCharacter()) return;
   clearPreview();
@@ -446,16 +496,7 @@ function openAction(action) {
     const active = item.dataset.actionId === editingAction;
     item.classList.toggle("active", active); item.setAttribute("aria-pressed", String(active));
   });
-  if (action) {
-    $("#action-preview").removeAttribute("src"); $("#action-preview").hidden = true;
-    $("#preview-empty").hidden = false; $("#preview-empty").textContent = "正在加载动作…";
-    const requestId = previewRequest;
-    fetch(`${api}/files/${action.sha256}.zip`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }).then((response) => { if (!response.ok) throw new Error("预览下载失败"); return response.arrayBuffer(); }).then((bytes) => loadPreview(bytes, requestId)).catch((error) => {
-      if (requestId !== previewRequest) return;
-      $("#preview-empty").hidden = false; $("#preview-empty").textContent = "动作加载失败，请重新选择";
-      notify(error.message, true);
-    });
-  }
+  showPreviewCover();
 }
 
 /** Keep the selected default enabled and looping while editing its playback settings. */
@@ -539,11 +580,15 @@ $("#account-form").addEventListener("submit", (event) => { event.preventDefault(
   notify("账号设置已保存，请使用新账号密码重新登录");
 }); });
 document.querySelectorAll("[data-tab]").forEach((button) => button.addEventListener("click", () => {
+  if (button.dataset.tab !== "characters") { clearPreview(); showPreviewCover(); }
   $("#page-heading").textContent = button.querySelector("span").textContent;
   document.querySelectorAll(".view").forEach((view) => { view.hidden = view.id !== button.dataset.tab; });
   document.querySelectorAll("[data-tab]").forEach((tab) => { tab.classList.toggle("active", tab === button); if (tab === button) tab.setAttribute("aria-current", "page"); else tab.removeAttribute("aria-current"); });
-  if (button.dataset.tab === "users") run(async () => { await refresh(); await refreshUsers(); await refreshApplications(); });
+  if (button.dataset.tab === "users") run(async () => { await Promise.all([refresh(), $("#user-applications").hidden ? refreshUsers() : refreshApplications()]); });
 }));
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { clearPreview(); showPreviewCover(); }
+});
 $("#user-search").addEventListener("submit", (event) => { event.preventDefault(); run(refreshUsers); });
 document.querySelectorAll("[data-user-view]").forEach((button) => button.addEventListener("click", () => {
   const applications = button.dataset.userView === "applications";
@@ -555,7 +600,7 @@ $("#application-search").addEventListener("submit", (event) => { event.preventDe
 $("#application-search").elements.status.addEventListener("change", () => run(refreshApplications));
 $("#application-form").addEventListener("submit", (event) => { event.preventDefault(); const form = event.currentTarget; run(async () => {
   await request(`/users/applications/${encodeURIComponent(editingApplication)}`, "PUT", { status: form.elements.status.value, reviewNote: form.elements.reviewNote.value });
-  $("#application-dialog").close(); await refreshApplications(); await refreshUsers(); notify("审核已保存，桌面端联网后同步");
+  $("#application-dialog").close(); await Promise.all([refreshApplications(), refreshUsers()]); notify("审核已保存，桌面端联网后同步");
 }); });
 $("#user-form").addEventListener("submit", (event) => { event.preventDefault(); const form = event.currentTarget; run(async () => {
   await request(`/users/${encodeURIComponent(editingUser)}`, "PUT", { enabled: form.elements.enabled.checked, characterIds: new FormData(form).getAll("characterIds") });
@@ -608,13 +653,11 @@ $("#delete-action").addEventListener("click", () => run(async () => {
   await request(`/characters/${selectedId}/actions/${action.id}`, "DELETE"); closeAction(); await refresh(); notify("动作已从草稿删除");
 }));
 $("#action-form").elements.file.addEventListener("change", (event) => {
-  clearPreview(); const file = event.currentTarget.files[0], requestId = previewRequest;
-  if (!file) return;
-  if (file.size > 256 * 1024 * 1024) return notify("动作 ZIP 不能超过256MB", true);
-  file.arrayBuffer().then((bytes) => loadPreview(bytes, requestId)).catch((error) => notify(error.message, true));
+  clearPreview(); showPreviewCover();
+  if (event.currentTarget.files[0]?.size > 256 * 1024 * 1024) notify("动作 ZIP 不能超过256MB", true);
 });
 $("#preview-toggle").addEventListener("click", () => {
-  if (!previewUrls.length) return;
+  if (!previewUrls.length) { void playPreview(); return; }
   previewRunning = !previewRunning; $(".play-icon").classList.toggle("paused", previewRunning);
   if (previewRunning) tickPreview(); else clearTimeout(previewTimer);
 });
