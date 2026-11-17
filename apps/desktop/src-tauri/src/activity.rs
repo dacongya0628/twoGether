@@ -371,6 +371,13 @@ pub(crate) fn clear_app_usage(activity: tauri::State<'_, Arc<Activity>>) -> Resu
     Ok(())
 }
 
+/// Return a PNG data URL for one executable / bundle path; never reads window titles.
+#[tauri::command]
+pub(crate) fn get_app_icon(path: String) -> Option<String> {
+    if path.is_empty() { return None; }
+    platform::app_icon_data_url(&path)
+}
+
 #[cfg(not(any(windows, target_os = "macos")))]
 mod platform {
     use super::*;
@@ -385,8 +392,10 @@ mod platform {
         static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
         START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
     }
-    /// Unsupported platforms do not report a foreground app name.
-    pub fn foreground_app() -> Option<String> { None }
+    /// Unsupported platforms do not report a foreground app.
+    pub fn foreground_app() -> Option<AppRef> { None }
+    /// Unsupported platforms cannot extract app icons.
+    pub fn app_icon_data_url(_path: &str) -> Option<String> { None }
 }
 
 #[cfg(test)]
@@ -462,19 +471,19 @@ mod tests {
         assert_eq!(tracker.stats.companion_ms, 180_000);
     }
 
-    /// Attribute unlocked intervals to the previous foreground app name only.
+    /// Attribute unlocked intervals to the previous foreground app path / name only.
     #[test]
     fn counts_foreground_app_dwell() {
         let now = at(13, 12, 0, 0);
         let mut tracker = Tracker::new(DailyStats { app_usage_enabled: true, ..Default::default() }, vec![], now, 0, true);
-        tracker.advance(at(13, 12, 0, 1), 1000, true, Some("Code".into()));
+        tracker.advance(at(13, 12, 0, 1), 1000, true, Some(AppRef { name: "Code".into(), path: "C:\\Code.exe".into() }));
         assert!(tracker.stats.apps.is_empty());
-        tracker.advance(at(13, 12, 0, 11), 11_000, true, Some("Chrome".into()));
-        assert_eq!(tracker.stats.apps, vec![AppUsage { name: "Code".into(), ms: 10_000 }]);
-        tracker.advance(at(13, 12, 0, 21), 21_000, true, Some("Chrome".into()));
+        tracker.advance(at(13, 12, 0, 11), 11_000, true, Some(AppRef { name: "Chrome".into(), path: "C:\\Chrome.exe".into() }));
+        assert_eq!(tracker.stats.apps, vec![AppUsage { name: "Code".into(), path: "C:\\Code.exe".into(), ms: 10_000 }]);
+        tracker.advance(at(13, 12, 0, 21), 21_000, true, Some(AppRef { name: "Chrome".into(), path: "C:\\Chrome.exe".into() }));
         assert_eq!(tracker.stats.apps, vec![
-            AppUsage { name: "Chrome".into(), ms: 10_000 },
-            AppUsage { name: "Code".into(), ms: 10_000 },
+            AppUsage { name: "Chrome".into(), path: "C:\\Chrome.exe".into(), ms: 10_000 },
+            AppUsage { name: "Code".into(), path: "C:\\Code.exe".into(), ms: 10_000 },
         ]);
     }
 

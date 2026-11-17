@@ -137,7 +137,7 @@ type ActivityStats = {
   keyboardEnabled: boolean;
   keyboardStatus: "disabled" | "listening" | "permission_required" | "unavailable";
   appUsageEnabled: boolean;
-  apps: Array<{ name: string; ms: number }>;
+  apps: Array<{ name: string; path?: string; ms: number }>;
   streakDays: number;
   totalCompanionMs: number;
 };
@@ -147,8 +147,10 @@ const activitySaving = ref(false);
 const appUsageSaving = ref(false);
 const sharePreview = ref("");
 const shareStatus = ref("");
+const appIcons = ref<Record<string, string>>({});
 let activityTimer: number | undefined;
 let activityLoading = false;
+let iconLoading = false;
 const availableActions = computed(() => getActions(characterId.value));
 const unreadCount = computed(() => mails.value.filter((item) => !item.read).length);
 const characterChoices = computed(getCharacters);
@@ -550,27 +552,61 @@ async function clearAppUsage() {
 }
 
 const rankedApps = computed(() => activityStats.value?.apps ?? []);
-const appUsageTotalMs = computed(() => rankedApps.value.reduce((sum, item) => sum + item.ms, 0));
 
-/** Build a local share card from today's companion and top apps. */
-function buildShareImage() {
+/** Load missing shell icons for apps that have an executable path. */
+async function refreshAppIcons() {
+  if (iconLoading) return;
+  const missing = rankedApps.value
+    .map((item) => item.path || "")
+    .filter((path) => path && !appIcons.value[path]);
+  if (!missing.length) return;
+  iconLoading = true;
+  try {
+    const next = { ...appIcons.value };
+    await Promise.all(missing.map(async (path) => {
+      try {
+        const icon = await invoke<string | null>("get_app_icon", { path });
+        if (icon) next[path] = icon;
+      } catch { /* keep placeholder tile */ }
+    }));
+    appIcons.value = next;
+  } finally {
+    iconLoading = false;
+  }
+}
+
+watch(rankedApps, () => { void refreshAppIcons(); }, { deep: true });
+
+/** Load an image element for share-card drawing. */
+function loadShareImage(src: string) {
+  return new Promise<HTMLImageElement | null>((resolve) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => resolve(null);
+    image.src = src;
+  });
+}
+
+/** Build a local share card from today's companion and top app icons. */
+async function buildShareImage() {
   if (!activityStats.value) {
     shareStatus.value = "统计尚未就绪";
     return;
   }
+  await refreshAppIcons();
   const canvas = document.createElement("canvas");
   canvas.width = 720;
-  canvas.height = 960;
+  canvas.height = 900;
   const ctx = canvas.getContext("2d");
   if (!ctx) {
     shareStatus.value = "无法生成分享图";
     return;
   }
-  const gradient = ctx.createLinearGradient(0, 0, 720, 960);
+  const gradient = ctx.createLinearGradient(0, 0, 720, 900);
   gradient.addColorStop(0, "#fff4f7");
   gradient.addColorStop(1, "#f7e6ec");
   ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, 720, 960);
+  ctx.fillRect(0, 0, 720, 900);
   ctx.fillStyle = "#3e3a44";
   ctx.font = "700 36px Microsoft YaHei, sans-serif";
   ctx.fillText("TwoGether 今日陪伴", 48, 80);
@@ -583,35 +619,50 @@ function buildShareImage() {
   ctx.fillText(`连续陪伴  ${activityStats.value.streakDays} 天`, 48, 240);
   ctx.fillText(`累计陪伴  ${activityTotal.value}`, 48, 290);
   ctx.font = "600 22px Microsoft YaHei, sans-serif";
-  ctx.fillText("今日软件停留", 48, 360);
-  const apps = rankedApps.value.slice(0, 5);
+  ctx.fillText("今日软件", 48, 360);
+  const apps = rankedApps.value.slice(0, 8);
   if (!activityStats.value.appUsageEnabled) {
     ctx.font = "400 20px Microsoft YaHei, sans-serif";
     ctx.fillStyle = "#85818b";
-    ctx.fillText("未开启软件统计", 48, 410);
+    ctx.fillText("未开启软件统计", 48, 420);
   } else if (!apps.length) {
     ctx.font = "400 20px Microsoft YaHei, sans-serif";
     ctx.fillStyle = "#85818b";
-    ctx.fillText("暂无软件停留记录", 48, 410);
+    ctx.fillText("暂无软件停留记录", 48, 420);
   } else {
-    const maxMs = Math.max(...apps.map((item) => item.ms), 1);
-    apps.forEach((item, index) => {
-      const top = 400 + index * 90;
-      ctx.fillStyle = "#3e3a44";
-      ctx.font = "600 20px Microsoft YaHei, sans-serif";
-      ctx.fillText(item.name.slice(0, 18), 48, top);
-      ctx.font = "400 18px Microsoft YaHei, sans-serif";
+    for (let index = 0; index < apps.length; index += 1) {
+      const item = apps[index];
+      const col = index % 4;
+      const row = Math.floor(index / 4);
+      const left = 48 + col * 160;
+      const top = 400 + row * 160;
+      ctx.fillStyle = "#fff";
+      ctx.strokeStyle = "#f0d4de";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(left, top, 120, 120, 20);
+      ctx.fill();
+      ctx.stroke();
+      const iconSrc = item.path ? appIcons.value[item.path] : "";
+      if (iconSrc) {
+        const image = await loadShareImage(iconSrc);
+        if (image) ctx.drawImage(image, left + 28, top + 18, 64, 64);
+      } else {
+        ctx.fillStyle = "#f7e6ec";
+        ctx.beginPath();
+        ctx.roundRect(left + 28, top + 18, 64, 64, 14);
+        ctx.fill();
+      }
       ctx.fillStyle = "#85818b";
-      ctx.fillText(formatActivityDuration(item.ms), 480, top);
-      ctx.fillStyle = "#f0d4de";
-      ctx.fillRect(48, top + 16, 624, 16);
-      ctx.fillStyle = "#b94c6d";
-      ctx.fillRect(48, top + 16, Math.max(8, Math.round(624 * item.ms / maxMs)), 16);
-    });
+      ctx.font = "600 16px Microsoft YaHei, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(formatActivityDuration(item.ms), left + 60, top + 104);
+      ctx.textAlign = "left";
+    }
   }
   ctx.fillStyle = "#85818b";
   ctx.font = "400 16px Microsoft YaHei, sans-serif";
-  ctx.fillText("仅本机生成 · 不上传服务器", 48, 900);
+  ctx.fillText("仅本机生成 · 不上传服务器", 48, 850);
   sharePreview.value = canvas.toDataURL("image/png");
   shareStatus.value = "已生成本地预览";
 }
@@ -1216,16 +1267,17 @@ async function openSharePage() {
             <span class="tag" :class="{ mint: activityStats?.appUsageEnabled }">{{ activityStats?.appUsageEnabled ? '统计中' : '未开启' }}</span>
           </div>
           <label class="setting-row"><span>统计前台软件停留</span><input class="toggle" type="checkbox" :checked="activityStats?.appUsageEnabled ?? false" :disabled="appUsageSaving || !activityStats" @change="toggleAppUsage" /></label>
-          <p class="status">独立开关，默认关闭；只记软件名称与停留时长，不记窗口标题、文件或网址。</p>
+          <p class="status">独立开关，默认关闭；界面只显示图标和停留时长，悬停可看名称。</p>
           <div class="cache-actions">
             <button type="button" class="button" :disabled="appUsageSaving || !activityStats?.apps?.length" @click="clearAppUsage"><Trash2 :size="16" />清空今日软件统计</button>
           </div>
           <div v-if="!activityStats?.appUsageEnabled" class="empty-state"><Clock :size="32" /><p>开启后开始记录今日前台软件</p></div>
           <div v-else-if="!rankedApps.length" class="empty-state"><Clock :size="32" /><p>暂无软件停留记录</p></div>
-          <ul v-else class="app-usage-list" aria-label="今日软件停留">
-            <li v-for="item in rankedApps" :key="item.name">
-              <div><strong>{{ item.name }}</strong><span>{{ formatActivityDuration(item.ms) }}</span></div>
-              <progress :value="item.ms" :max="appUsageTotalMs || item.ms" :aria-label="`${item.name} 停留占比`" />
+          <ul v-else class="app-icon-grid" aria-label="今日软件停留">
+            <li v-for="item in rankedApps" :key="item.path || item.name" :title="`${item.name} · ${formatActivityDuration(item.ms)}`">
+              <img v-if="item.path && appIcons[item.path]" :src="appIcons[item.path]" alt="" />
+              <span v-else class="app-icon-fallback" aria-hidden="true"></span>
+              <em>{{ formatActivityDuration(item.ms) }}</em>
             </li>
           </ul>
         </section>
@@ -1399,11 +1451,40 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
 .cache-usage dt { color: var(--muted); font-size: 11px; }
 .cache-usage dd { margin: 6px 0 0; font-weight: 600; overflow-wrap: anywhere; }
 .activity-usage dd { font-variant-numeric: tabular-nums; }
-.app-usage-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 12px; }
-.app-usage-list li > div { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
-.app-usage-list strong { overflow-wrap: anywhere; }
-.app-usage-list span { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.app-usage-list progress { width: 100%; height: 8px; accent-color: #b94c6d; }
+.app-icon-grid {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 10px;
+}
+.app-icon-grid li {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 10px 6px 8px;
+  border: 1px solid #f3dbe4;
+  border-radius: 18px;
+  background: linear-gradient(180deg, #fffdfd, #fff7fa);
+  box-shadow: 0 1px 0 #fff inset;
+}
+.app-icon-grid img,
+.app-icon-fallback {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  object-fit: contain;
+}
+.app-icon-fallback { background: linear-gradient(160deg, #ffe8ef, #f0d4de); }
+.app-icon-grid em {
+  font-style: normal;
+  color: #8f7e8c;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  line-height: 1.2;
+}
 .share-preview { margin: 12px 0 0; }
 .share-preview img { width: min(100%, 360px); border: 1px solid var(--line, #f0d4de); border-radius: 12px; background: #fff; }
 .cache-actions { display: flex; flex-wrap: wrap; gap: 0 10px; }

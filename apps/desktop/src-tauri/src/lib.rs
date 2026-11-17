@@ -100,7 +100,8 @@ pub fn run() {
             activity::get_activity_stats,
             activity::set_keyboard_counting,
             activity::set_app_usage_counting,
-            activity::clear_app_usage
+            activity::clear_app_usage,
+            activity::get_app_icon
         ])
         .setup(|app| {
             // Keep installed test builds distinguishable from the production application.

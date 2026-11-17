@@ -1,4 +1,4 @@
-use super::{Activity, KeyboardStatus};
+use super::{Activity, AppRef, KeyboardStatus};
 use std::{ffi::{c_char, c_void}, ptr, sync::Arc, thread, time::Duration};
 
 type Ref = *const c_void;
@@ -133,8 +133,8 @@ pub(super) fn awake_ms() -> u64 {
     START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
 }
 
-/// Return the frontmost on-screen window owner name only; never stores window titles.
-pub(super) fn foreground_app() -> Option<String> {
+/// Return frontmost window owner name; path left empty until a dedicated icon lookup is added.
+pub(super) fn foreground_app() -> Option<AppRef> {
     unsafe {
         // kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements
         let windows = CGWindowListCopyWindowInfo((1 << 0) | (1 << 4), 0);
@@ -160,7 +160,7 @@ pub(super) fn foreground_app() -> Option<String> {
                 let raw = std::ffi::CStr::from_ptr(buffer.as_ptr());
                 if let Ok(text) = raw.to_str() {
                     if !text.is_empty() && text != "TwoGether" && text != "TwoGether Dev" {
-                        name = Some(text.to_string());
+                        name = Some(AppRef { name: text.to_string(), path: String::new() });
                         break;
                     }
                 }
@@ -172,3 +172,6 @@ pub(super) fn foreground_app() -> Option<String> {
         name
     }
 }
+
+/// macOS icon extraction is not wired yet; the panel shows a placeholder tile.
+pub(super) fn app_icon_data_url(_path: &str) -> Option<String> { None }
