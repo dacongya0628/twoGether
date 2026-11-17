@@ -635,28 +635,28 @@ async function buildShareImage() {
       const col = index % 4;
       const row = Math.floor(index / 4);
       const left = 48 + col * 160;
-      const top = 400 + row * 160;
+      const top = 400 + row * 140;
       ctx.fillStyle = "#fff";
       ctx.strokeStyle = "#f0d4de";
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.roundRect(left, top, 120, 120, 20);
+      ctx.roundRect(left, top, 120, 100, 14);
       ctx.fill();
       ctx.stroke();
       const iconSrc = item.path ? appIcons.value[item.path] : "";
       if (iconSrc) {
         const image = await loadShareImage(iconSrc);
-        if (image) ctx.drawImage(image, left + 28, top + 18, 64, 64);
+        if (image) ctx.drawImage(image, left + 40, top + 16, 40, 40);
       } else {
         ctx.fillStyle = "#f7e6ec";
         ctx.beginPath();
-        ctx.roundRect(left + 28, top + 18, 64, 64, 14);
+        ctx.roundRect(left + 40, top + 16, 40, 40, 10);
         ctx.fill();
       }
       ctx.fillStyle = "#85818b";
-      ctx.font = "600 16px Microsoft YaHei, sans-serif";
+      ctx.font = "600 14px Microsoft YaHei, sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(formatActivityDuration(item.ms), left + 60, top + 104);
+      ctx.fillText(formatActivityDuration(item.ms), left + 60, top + 78);
       ctx.textAlign = "left";
     }
   }
@@ -1453,34 +1453,33 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
 .activity-usage dd { font-variant-numeric: tabular-nums; }
 .app-icon-grid {
   list-style: none;
-  margin: 16px 0 0;
+  margin: 12px 0 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+  gap: 8px;
 }
 .app-icon-grid li {
   display: grid;
   justify-items: center;
-  gap: 6px;
-  padding: 10px 6px 8px;
+  gap: 4px;
+  padding: 6px 4px;
   border: 1px solid #f3dbe4;
-  border-radius: 18px;
-  background: linear-gradient(180deg, #fffdfd, #fff7fa);
-  box-shadow: 0 1px 0 #fff inset;
+  border-radius: 12px;
+  background: #fffafc;
 }
 .app-icon-grid img,
 .app-icon-fallback {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
   object-fit: contain;
 }
 .app-icon-fallback { background: linear-gradient(160deg, #ffe8ef, #f0d4de); }
 .app-icon-grid em {
   font-style: normal;
   color: #8f7e8c;
-  font-size: 11px;
+  font-size: 10px;
   font-variant-numeric: tabular-nums;
   text-align: center;
   line-height: 1.2;

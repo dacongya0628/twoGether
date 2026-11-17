@@ -220,15 +220,22 @@ async function persistPosition() {
   await savePetState({ x: pos.x, y: pos.y, scale: scale.value });
 }
 
+/** Avoid immediately repeating the last click action when more than one exists. */
+let lastClickAction: ActionId | "" = "";
+
 /** Play one random non-default action on click; dragging only moves the window. */
 async function onPetPointerDown(event: PointerEvent) {
   if (await startWindowDrag(event)) {
     await persistPosition();
-  } else {
-    const defaultAction = getDefaultAction(characterId.value);
-    const choices = availableActions.value.filter((item) => item.actionId !== defaultAction);
-    if (choices.length) playAction(choices[Math.floor(Math.random() * choices.length)].actionId, true);
+    return;
   }
+  const defaultAction = getDefaultAction(characterId.value);
+  let choices = availableActions.value.filter((item) => item.actionId !== defaultAction);
+  if (choices.length > 1) choices = choices.filter((item) => item.actionId !== lastClickAction);
+  if (!choices.length) return;
+  const next = choices[Math.floor(Math.random() * choices.length)].actionId;
+  lastClickAction = next;
+  playAction(next, true);
 }
 
 /** Incoming web message: save mail, update badge, show latest content. */
@@ -383,6 +390,7 @@ onMounted(async () => {
       }
       if (nextCharacter && !getAction(getDefaultAction(nextCharacter), nextCharacter).frames.length) return;
       characterId.value = nextCharacter;
+      lastClickAction = "";
       playAction(getDefaultAction(characterId.value));
       connectInbox(inboxCode);
     }),
