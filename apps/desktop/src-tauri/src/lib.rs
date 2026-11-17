@@ -98,7 +98,9 @@ pub fn run() {
             set_pet_visible,
             set_pet_hit_regions,
             activity::get_activity_stats,
-            activity::set_keyboard_counting
+            activity::set_keyboard_counting,
+            activity::set_app_usage_counting,
+            activity::clear_app_usage
         ])
         .setup(|app| {
             // Keep installed test builds distinguishable from the production application.

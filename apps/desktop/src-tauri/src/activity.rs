@@ -1,4 +1,4 @@
-use chrono::{DateTime, Duration as ChronoDuration, Local, NaiveDate, TimeZone};
+use chrono::{DateTime, Local, TimeZone};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, sync::{Arc, Mutex}, thread, time::Duration};
 use tauri::Manager;
@@ -11,12 +11,30 @@ mod platform;
 #[path = "activity/macos.rs"]
 mod platform;
 
-/// No keyboard / mouse input within this window counts as idle (摸鱼).
+/// No keyboard/mouse input for this long counts as idle (摸鱼) while unlocked.
 const IDLE_AFTER_MS: i64 = 2 * 60 * 1000;
-/// A calendar day counts toward the streak once companion time reaches this.
-const DAY_QUALIFY_MS: u64 = 60 * 1000;
-/// Keep roughly one year of archived days for streak and totals.
-const HISTORY_KEEP: usize = 400;
+/// A calendar day counts toward streak only after this companion time.
+const STREAK_MIN_MS: u64 = 60 * 1000;
+/// Cap local day archives to avoid unbounded store growth.
+const HISTORY_MAX_DAYS: usize = 400;
+/// Cap distinct foreground apps stored for one day.
+const APP_USAGE_MAX: usize = 40;
+
+/// Foreground app identity used while attributing the previous tick.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub(crate) struct AppRef {
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct AppUsage {
+    name: String,
+    /// Executable / bundle path for icon lookup; empty for legacy or catch-all rows.
+    path: String,
+    ms: u64,
+}
 
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
@@ -27,11 +45,14 @@ struct DailyStats {
     idle_ms: u64,
     key_presses: u64,
     mouse_clicks: u64,
-    /// Opt-in for both keyboard and mouse counts (legacy JSON key retained).
+    /// Opt-in for keyboard + mouse listening (kept name for existing store files).
     keyboard_enabled: bool,
+    /// Opt-in for foreground app name + dwell time; independent from input statistics.
+    app_usage_enabled: bool,
+    apps: Vec<AppUsage>,
 }
 
-#[derive(Clone, Serialize, Deserialize, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 struct DayRecord {
     date: String,
@@ -49,7 +70,7 @@ pub(crate) struct ActivitySnapshot {
     stats: DailyStats,
     keyboard_status: KeyboardStatus,
     streak_days: u32,
-    history_companion_ms: u64,
+    total_companion_ms: u64,
 }
 
 struct Tracker {
@@ -59,7 +80,10 @@ struct Tracker {
     keyboard_status: KeyboardStatus,
     last_awake_ms: u64,
     last_wall_ms: i64,
-    last_input_ms: Option<i64>,
+    /// Wall clock of the last counted key/mouse input; 0 means none today after rollover.
+    last_input_wall_ms: i64,
+    /// Foreground app attributed to the interval that just ended.
+    foreground_app: Option<AppRef>,
     was_active: bool,
 }
 
@@ -68,12 +92,13 @@ impl Tracker {
     fn new(stats: DailyStats, history: Vec<DayRecord>, now: DateTime<Local>, awake_ms: u64, active: bool) -> Self {
         let mut tracker = Self {
             stats,
-            history: normalize_history(history),
+            history,
             pressed: HashSet::new(),
             keyboard_status: KeyboardStatus::Disabled,
             last_awake_ms: awake_ms,
             last_wall_ms: now.timestamp_millis(),
-            last_input_ms: None,
+            last_input_wall_ms: 0,
+            foreground_app: None,
             was_active: active,
         };
         if tracker.stats.keyboard_enabled { tracker.keyboard_status = KeyboardStatus::Unavailable; }
@@ -81,23 +106,57 @@ impl Tracker {
         tracker
     }
 
-    /// Archive yesterday when the local date changes; held keys stay pressed across midnight.
+    /// Archive yesterday when the local date changes; held keys stay held.
     fn rollover(&mut self, now: DateTime<Local>) {
         let date = now.format("%Y-%m-%d").to_string();
         if self.stats.date == date { return; }
         if !self.stats.date.is_empty() && self.stats.companion_ms > 0 {
-            upsert_history(&mut self.history, DayRecord {
-                date: self.stats.date.clone(),
-                companion_ms: self.stats.companion_ms,
-            });
+            self.history.retain(|day| day.date != self.stats.date);
+            self.history.push(DayRecord { date: self.stats.date.clone(), companion_ms: self.stats.companion_ms });
+            if self.history.len() > HISTORY_MAX_DAYS {
+                let drop = self.history.len() - HISTORY_MAX_DAYS;
+                self.history.drain(0..drop);
+            }
         }
-        let enabled = self.stats.keyboard_enabled;
-        self.stats = DailyStats { date, keyboard_enabled: enabled, ..Default::default() };
-        self.last_input_ms = None;
+        let app_usage_enabled = self.stats.app_usage_enabled;
+        let keyboard_enabled = self.stats.keyboard_enabled;
+        self.stats.date = date;
+        self.stats.companion_ms = 0;
+        self.stats.active_ms = 0;
+        self.stats.idle_ms = 0;
+        self.stats.key_presses = 0;
+        self.stats.mouse_clicks = 0;
+        self.stats.apps.clear();
+        self.stats.app_usage_enabled = app_usage_enabled;
+        self.stats.keyboard_enabled = keyboard_enabled;
+        self.last_input_wall_ms = 0;
+        self.foreground_app = None;
     }
 
-    /// Count awake, unlocked time and split the last interval at local midnight.
-    fn advance(&mut self, now: DateTime<Local>, awake_ms: u64, active: bool) {
+    /// Add dwell time keyed by path when present, otherwise by name; never stores window titles.
+    fn add_app_ms(apps: &mut Vec<AppUsage>, app: &AppRef, add: u64) {
+        if app.name.is_empty() || add == 0 { return; }
+        let existing = apps.iter_mut().find(|item| {
+            if !app.path.is_empty() && !item.path.is_empty() { item.path == app.path } else { item.name == app.name }
+        });
+        if let Some(item) = existing {
+            item.ms = item.ms.saturating_add(add);
+            if item.path.is_empty() && !app.path.is_empty() { item.path = app.path.clone(); }
+        } else if apps.len() < APP_USAGE_MAX {
+            apps.push(AppUsage { name: app.name.clone(), path: app.path.clone(), ms: add });
+        } else if let Some(smallest) = apps.iter_mut().min_by_key(|item| item.ms) {
+            // Keep the list bounded by folding tiny entries into a catch-all bucket.
+            if smallest.name == "其他" || smallest.ms <= add {
+                smallest.name = "其他".into();
+                smallest.path.clear();
+                smallest.ms = smallest.ms.saturating_add(add);
+            }
+        }
+        apps.sort_by(|left, right| right.ms.cmp(&left.ms).then_with(|| left.name.cmp(&right.name)));
+    }
+
+    /// Count awake, unlocked time; split active/idle and attribute foreground app dwell when enabled.
+    fn advance(&mut self, now: DateTime<Local>, awake_ms: u64, active: bool, next_app: Option<AppRef>) {
         let elapsed = awake_ms.saturating_sub(self.last_awake_ms);
         let wall_elapsed = now.timestamp_millis() - self.last_wall_ms;
         self.rollover(now);
@@ -107,85 +166,78 @@ impl Tracker {
             let today_ms = (now.timestamp_millis() - midnight).max(0) as u64;
             let add = elapsed.min(today_ms);
             self.stats.companion_ms = self.stats.companion_ms.saturating_add(add);
-            if self.is_input_active(now.timestamp_millis()) {
-                self.stats.active_ms = self.stats.active_ms.saturating_add(add);
-            } else {
-                self.stats.idle_ms = self.stats.idle_ms.saturating_add(add);
+            if self.stats.keyboard_enabled {
+                let recent = self.last_input_wall_ms > 0
+                    && now.timestamp_millis().saturating_sub(self.last_input_wall_ms) <= IDLE_AFTER_MS;
+                if recent {
+                    self.stats.active_ms = self.stats.active_ms.saturating_add(add);
+                } else {
+                    self.stats.idle_ms = self.stats.idle_ms.saturating_add(add);
+                }
+            }
+            if self.stats.app_usage_enabled {
+                if let Some(app) = self.foreground_app.clone() {
+                    Self::add_app_ms(&mut self.stats.apps, &app, add);
+                }
             }
         }
         if !active || wall_elapsed.abs_diff(elapsed as i64) >= 2_000 { self.pressed.clear(); }
         self.last_awake_ms = awake_ms;
         self.last_wall_ms = now.timestamp_millis();
         self.was_active = active;
+        self.foreground_app = if active && self.stats.app_usage_enabled { next_app } else { None };
     }
 
-    /// True when the last counted input was within the idle threshold.
-    fn is_input_active(&self, now_ms: i64) -> bool {
-        self.last_input_ms.is_some_and(|at| now_ms.saturating_sub(at) < IDLE_AFTER_MS)
-    }
-
-    /// Keep only transient key codes; count each down/up cycle once.
+    /// Keep only transient key codes; count each down/up cycle once and refresh input freshness.
     fn key(&mut self, code: u16, down: bool, repeat: bool, now: DateTime<Local>) {
         self.rollover(now);
         if !down { self.pressed.remove(&code); return; }
-        if !(self.stats.keyboard_enabled && self.was_active && !repeat && self.pressed.insert(code)) { return; }
-        self.stats.key_presses = self.stats.key_presses.saturating_add(1);
-        self.last_input_ms = Some(now.timestamp_millis());
+        if self.stats.keyboard_enabled && self.was_active && !repeat && self.pressed.insert(code) {
+            self.stats.key_presses = self.stats.key_presses.saturating_add(1);
+            self.last_input_wall_ms = now.timestamp_millis();
+        }
     }
 
-    /// Count one physical mouse button down; coordinates are never retained.
+    /// Count one mouse button down and refresh input freshness; never stores coordinates.
     fn mouse_click(&mut self, now: DateTime<Local>) {
         self.rollover(now);
-        if !(self.stats.keyboard_enabled && self.was_active) { return; }
-        self.stats.mouse_clicks = self.stats.mouse_clicks.saturating_add(1);
-        self.last_input_ms = Some(now.timestamp_millis());
+        if self.stats.keyboard_enabled && self.was_active {
+            self.stats.mouse_clicks = self.stats.mouse_clicks.saturating_add(1);
+            self.last_input_wall_ms = now.timestamp_millis();
+        }
     }
 
-    /// Sum archived days plus today's companion time.
-    fn history_companion_ms(&self) -> u64 {
+    /// Sum archived days plus today for the hover panel.
+    fn total_companion_ms(&self) -> u64 {
         self.history.iter().fold(self.stats.companion_ms, |sum, day| sum.saturating_add(day.companion_ms))
     }
 
-    /// Walk backward from today across archived days that meet the qualify threshold.
+    /// Count consecutive qualifying days ending today or yesterday.
     fn streak_days(&self, now: DateTime<Local>) -> u32 {
-        let Some(mut cursor) = NaiveDate::parse_from_str(&self.stats.date, "%Y-%m-%d").ok()
-            .or_else(|| Some(now.date_naive())) else { return 0; };
+        let today = now.date_naive();
+        let start = if self.stats.companion_ms >= STREAK_MIN_MS {
+            today
+        } else {
+            today.pred_opt().unwrap_or(today)
+        };
         let mut streak = 0u32;
+        let mut cursor = start;
         loop {
-            let key = cursor.format("%Y-%m-%d").to_string();
-            let ms = if key == self.stats.date {
+            let ms = if cursor == today {
                 self.stats.companion_ms
             } else {
+                let key = cursor.format("%Y-%m-%d").to_string();
                 self.history.iter().find(|day| day.date == key).map(|day| day.companion_ms).unwrap_or(0)
             };
-            if ms < DAY_QUALIFY_MS { break; }
+            if ms < STREAK_MIN_MS { break; }
             streak = streak.saturating_add(1);
-            let Some(previous) = cursor.checked_sub_signed(ChronoDuration::days(1)) else { break; };
-            cursor = previous;
+            match cursor.pred_opt() {
+                Some(previous) => cursor = previous,
+                None => break,
+            }
         }
         streak
     }
-}
-
-/// Merge one day into history and drop entries older than the keep window.
-fn upsert_history(history: &mut Vec<DayRecord>, day: DayRecord) {
-    if let Some(existing) = history.iter_mut().find(|item| item.date == day.date) {
-        existing.companion_ms = day.companion_ms;
-    } else {
-        history.push(day);
-    }
-    *history = normalize_history(std::mem::take(history));
-}
-
-/// Sort by date, drop empty dates, and keep the newest HISTORY_KEEP rows.
-fn normalize_history(mut history: Vec<DayRecord>) -> Vec<DayRecord> {
-    history.retain(|day| !day.date.is_empty() && day.companion_ms > 0);
-    history.sort_by(|left, right| left.date.cmp(&right.date));
-    history.dedup_by(|left, right| left.date == right.date);
-    if history.len() > HISTORY_KEEP {
-        history.drain(0..history.len() - HISTORY_KEEP);
-    }
-    history
 }
 
 pub(crate) struct Activity {
@@ -209,7 +261,7 @@ impl Activity {
         self.tracker.lock().unwrap().key(code, down, repeat, Local::now());
     }
 
-    /// Receive a native mouse button down without storing coordinates.
+    /// Receive a native mouse button down without storing position or target.
     pub(crate) fn mouse_click(&self) {
         self.tracker.lock().unwrap().mouse_click(Local::now());
     }
@@ -217,10 +269,15 @@ impl Activity {
     /// Discard held-key state when a listener is restarted or loses access.
     pub(crate) fn clear_keys(&self) { self.tracker.lock().unwrap().pressed.clear(); }
 
-    /// Advance time using native awake time and the current session lock state.
+    /// Advance time using native awake time, lock state, and optional foreground app name.
     fn tick(&self) {
         let active = platform::session_active();
-        self.tracker.lock().unwrap().advance(Local::now(), platform::awake_ms(), active);
+        let app = if self.tracker.lock().unwrap().stats.app_usage_enabled {
+            platform::foreground_app()
+        } else {
+            None
+        };
+        self.tracker.lock().unwrap().advance(Local::now(), platform::awake_ms(), active, app);
     }
 
     /// Serialize saves so a periodic checkpoint cannot overwrite an exit save.
@@ -230,7 +287,6 @@ impl Activity {
         let tracker = self.tracker.lock().unwrap();
         self.store.set("today", serde_json::to_value(&tracker.stats).map_err(|error| error.to_string())?);
         self.store.set("history", serde_json::to_value(&tracker.history).map_err(|error| error.to_string())?);
-        drop(tracker);
         self.store.save().map_err(|error| error.to_string())
     }
 }
@@ -246,8 +302,8 @@ pub(crate) fn init(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Err
         saving: Mutex::new(()),
     });
     app.manage(activity.clone());
-    let input = activity.clone();
-    thread::spawn(move || platform::listen(input));
+    let keyboard = activity.clone();
+    thread::spawn(move || platform::listen(keyboard));
     thread::spawn(move || {
         let mut ticks = 0;
         loop {
@@ -272,21 +328,46 @@ pub(crate) fn get_activity_stats(activity: tauri::State<'_, Arc<Activity>>) -> A
         stats: tracker.stats.clone(),
         keyboard_status: tracker.keyboard_status,
         streak_days: tracker.streak_days(now),
-        history_companion_ms: tracker.history_companion_ms(),
+        total_companion_ms: tracker.total_companion_ms(),
     }
 }
 
-/// Save the input opt-in and request macOS permission only on user action.
+/// Save the input-statistics opt-in and request macOS permission only on user action.
 #[tauri::command]
 pub(crate) fn set_keyboard_counting(activity: tauri::State<'_, Arc<Activity>>, enabled: bool) -> Result<(), String> {
     {
         let mut tracker = activity.tracker.lock().unwrap();
         tracker.stats.keyboard_enabled = enabled;
         tracker.pressed.clear();
+        tracker.last_input_wall_ms = 0;
         tracker.keyboard_status = if enabled { KeyboardStatus::Unavailable } else { KeyboardStatus::Disabled };
     }
     activity.save()?;
     if enabled { platform::request_permission(); }
+    Ok(())
+}
+
+/// Save the independent foreground-app usage opt-in; names only, never window titles.
+#[tauri::command]
+pub(crate) fn set_app_usage_counting(activity: tauri::State<'_, Arc<Activity>>, enabled: bool) -> Result<(), String> {
+    {
+        let mut tracker = activity.tracker.lock().unwrap();
+        tracker.stats.app_usage_enabled = enabled;
+        if !enabled { tracker.foreground_app = None; }
+    }
+    activity.save()?;
+    Ok(())
+}
+
+/// Clear today's foreground-app dwell list without turning the opt-in off.
+#[tauri::command]
+pub(crate) fn clear_app_usage(activity: tauri::State<'_, Arc<Activity>>) -> Result<(), String> {
+    {
+        let mut tracker = activity.tracker.lock().unwrap();
+        tracker.stats.apps.clear();
+        tracker.foreground_app = None;
+    }
+    activity.save()?;
     Ok(())
 }
 
@@ -295,7 +376,7 @@ mod platform {
     use super::*;
     /// Report unavailable on unsupported desktop platforms.
     pub fn listen(activity: Arc<Activity>) { activity.set_status(KeyboardStatus::Unavailable); }
-    /// Unsupported platforms do not request input access.
+    /// Unsupported platforms do not request keyboard access.
     pub fn request_permission() {}
     /// Treat the fallback session as active.
     pub fn session_active() -> bool { true }
@@ -304,6 +385,8 @@ mod platform {
         static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
         START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
     }
+    /// Unsupported platforms do not report a foreground app name.
+    pub fn foreground_app() -> Option<String> { None }
 }
 
 #[cfg(test)]
@@ -328,13 +411,22 @@ mod tests {
         tracker.key(1, false, false, now);
         tracker.key(1, true, false, now);
         assert_eq!(tracker.stats.key_presses, 3);
-        tracker.mouse_click(now);
-        assert_eq!(tracker.stats.mouse_clicks, 1);
         tracker.stats.keyboard_enabled = false;
         tracker.key(3, true, false, now);
-        tracker.mouse_click(now);
         assert_eq!(tracker.stats.key_presses, 3);
-        assert_eq!(tracker.stats.mouse_clicks, 1);
+    }
+
+    /// Count mouse downs only while input statistics are enabled.
+    #[test]
+    fn counts_mouse_clicks_when_enabled() {
+        let now = at(13, 12, 0, 0);
+        let mut tracker = Tracker::new(DailyStats { keyboard_enabled: true, ..Default::default() }, vec![], now, 0, true);
+        tracker.mouse_click(now);
+        tracker.mouse_click(now);
+        assert_eq!(tracker.stats.mouse_clicks, 2);
+        tracker.stats.keyboard_enabled = false;
+        tracker.mouse_click(now);
+        assert_eq!(tracker.stats.mouse_clicks, 2);
     }
 
     /// Exclude locked, suspended, and exited intervals from companion time.
@@ -342,33 +434,48 @@ mod tests {
     fn excludes_lock_sleep_and_offline_time() {
         let now = at(13, 12, 0, 0);
         let mut tracker = Tracker::new(DailyStats::default(), vec![], now, 0, true);
-        tracker.advance(at(13, 12, 0, 1), 1000, true);
+        tracker.advance(at(13, 12, 0, 1), 1000, true, None);
         assert_eq!(tracker.stats.companion_ms, 1000);
-        tracker.advance(at(13, 12, 0, 2), 2000, false);
-        tracker.advance(at(13, 12, 30, 0), 1_800_000, false);
-        tracker.advance(at(13, 12, 30, 1), 1_801_000, true);
-        tracker.advance(at(13, 13, 30, 1), 1_802_000, true);
+        tracker.advance(at(13, 12, 0, 2), 2000, false, None);
+        tracker.advance(at(13, 12, 30, 0), 1_800_000, false, None);
+        tracker.advance(at(13, 12, 30, 1), 1_801_000, true, None);
+        tracker.advance(at(13, 13, 30, 1), 1_802_000, true, None);
         assert_eq!(tracker.stats.companion_ms, 1000);
-        tracker.advance(at(13, 13, 30, 2), 1_803_000, true);
+        tracker.advance(at(13, 13, 30, 2), 1_803_000, true, None);
         assert_eq!(tracker.stats.companion_ms, 2000);
         let restored = Tracker::new(tracker.stats, vec![], at(13, 15, 0, 0), 5_000_000, true);
         assert_eq!(restored.stats.companion_ms, 2000);
     }
 
-    /// Without recent input, companion time accumulates as idle; input flips later ticks to active.
+    /// Split unlocked time into active vs idle using the two-minute input window.
     #[test]
-    fn splits_active_and_idle_by_recent_input() {
+    fn splits_active_and_idle_after_input_gap() {
         let now = at(13, 12, 0, 0);
         let mut tracker = Tracker::new(DailyStats { keyboard_enabled: true, ..Default::default() }, vec![], now, 0, true);
-        tracker.advance(at(13, 12, 0, 1), 1000, true);
-        assert_eq!(tracker.stats.idle_ms, 1000);
-        assert_eq!(tracker.stats.active_ms, 0);
-        tracker.key(1, true, false, at(13, 12, 0, 1));
-        tracker.advance(at(13, 12, 0, 2), 2000, true);
-        assert_eq!(tracker.stats.active_ms, 1000);
-        tracker.advance(at(13, 12, 3, 2), 182_000, true);
-        assert_eq!(tracker.stats.idle_ms, 181_000);
-        assert_eq!(tracker.stats.active_ms, 1000);
+        tracker.key(1, true, false, now);
+        tracker.advance(at(13, 12, 0, 30), 30_000, true, None);
+        assert_eq!(tracker.stats.active_ms, 30_000);
+        assert_eq!(tracker.stats.idle_ms, 0);
+        tracker.advance(at(13, 12, 3, 0), 180_000, true, None);
+        assert_eq!(tracker.stats.active_ms, 30_000);
+        assert_eq!(tracker.stats.idle_ms, 150_000);
+        assert_eq!(tracker.stats.companion_ms, 180_000);
+    }
+
+    /// Attribute unlocked intervals to the previous foreground app name only.
+    #[test]
+    fn counts_foreground_app_dwell() {
+        let now = at(13, 12, 0, 0);
+        let mut tracker = Tracker::new(DailyStats { app_usage_enabled: true, ..Default::default() }, vec![], now, 0, true);
+        tracker.advance(at(13, 12, 0, 1), 1000, true, Some("Code".into()));
+        assert!(tracker.stats.apps.is_empty());
+        tracker.advance(at(13, 12, 0, 11), 11_000, true, Some("Chrome".into()));
+        assert_eq!(tracker.stats.apps, vec![AppUsage { name: "Code".into(), ms: 10_000 }]);
+        tracker.advance(at(13, 12, 0, 21), 21_000, true, Some("Chrome".into()));
+        assert_eq!(tracker.stats.apps, vec![
+            AppUsage { name: "Chrome".into(), ms: 10_000 },
+            AppUsage { name: "Code".into(), ms: 10_000 },
+        ]);
     }
 
     /// Keep today's totals and held-key deduplication correct across midnight.
@@ -383,7 +490,7 @@ mod tests {
             true,
         );
         tracker.key(1, true, false, now);
-        tracker.advance(at(14, 0, 0, 1), 2000, true);
+        tracker.advance(at(14, 0, 0, 1), 2000, true, None);
         assert_eq!(tracker.stats.date, "2026-11-14");
         assert_eq!(tracker.stats.companion_ms, 1000);
         assert_eq!(tracker.stats.key_presses, 0);
@@ -397,41 +504,47 @@ mod tests {
         let restored = Tracker::new(serde_json::from_str(&saved).unwrap(), tracker.history.clone(), at(14, 1, 0, 0), 10_000, true);
         assert_eq!(restored.stats.key_presses, 1);
         assert_eq!(restored.stats.companion_ms, 1000);
-        assert_eq!(restored.history_companion_ms(), 91_000);
     }
 
-    /// Reset stale totals on restart while preserving the input opt-in and history.
+    /// Reset stale totals on restart while preserving the input opt-in and archiving history.
     #[test]
     fn resets_previous_day_on_restart() {
-        let saved = DailyStats { date: "2026-11-13".into(), companion_ms: 42_000,
-            key_presses: 123, mouse_clicks: 9, keyboard_enabled: true, ..Default::default() };
+        let saved = DailyStats {
+            date: "2026-11-13".into(),
+            companion_ms: 42_000,
+            key_presses: 123,
+            mouse_clicks: 9,
+            keyboard_enabled: true,
+            ..Default::default()
+        };
         let tracker = Tracker::new(saved, vec![], at(14, 8, 0, 0), 100_000, true);
         assert_eq!(tracker.stats.date, "2026-11-14");
         assert_eq!(tracker.stats.companion_ms, 0);
         assert_eq!(tracker.stats.key_presses, 0);
         assert_eq!(tracker.stats.mouse_clicks, 0);
         assert!(tracker.stats.keyboard_enabled);
-        assert_eq!(tracker.history.last().map(|day| (day.date.as_str(), day.companion_ms)), Some(("2026-11-13", 42_000)));
+        assert_eq!(tracker.history, vec![DayRecord { date: "2026-11-13".into(), companion_ms: 42_000 }]);
     }
 
-    /// Streak requires at least one minute and walks contiguous calendar days.
+    /// Streak includes today only after the one-minute threshold; otherwise ends at yesterday.
     #[test]
-    fn computes_streak_with_one_minute_threshold() {
-        let now = at(14, 8, 0, 0);
+    fn computes_streak_and_total() {
         let history = vec![
             DayRecord { date: "2026-11-12".into(), companion_ms: 60_000 },
-            DayRecord { date: "2026-11-13".into(), companion_ms: 59_999 },
+            DayRecord { date: "2026-11-13".into(), companion_ms: 120_000 },
         ];
         let mut tracker = Tracker::new(
-            DailyStats { date: "2026-11-14".into(), companion_ms: 60_000, ..Default::default() },
+            DailyStats { date: "2026-11-14".into(), companion_ms: 30_000, ..Default::default() },
             history,
-            now,
+            at(14, 8, 0, 0),
             0,
             true,
         );
-        assert_eq!(tracker.streak_days(now), 1);
-        tracker.history.push(DayRecord { date: "2026-11-13".into(), companion_ms: 60_000 });
-        tracker.history = normalize_history(std::mem::take(&mut tracker.history));
-        assert_eq!(tracker.streak_days(now), 3);
+        assert_eq!(tracker.streak_days(at(14, 8, 0, 0)), 2);
+        assert_eq!(tracker.total_companion_ms(), 210_000);
+        tracker.stats.companion_ms = 60_000;
+        assert_eq!(tracker.streak_days(at(14, 8, 0, 0)), 3);
+        assert_eq!(tracker.total_companion_ms(), 240_000);
     }
+
 }

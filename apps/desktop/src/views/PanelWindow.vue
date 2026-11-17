@@ -2,9 +2,10 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { emit, emitTo, listen } from "@tauri-apps/api/event";
-import { Bell, Check, Copy, Eye, EyeOff, Hand, Heart, Inbox, Info, LockKeyhole, MessageCircle, Plus, RefreshCw, Send, Settings, Smile, Trash2, Users, X } from "lucide-vue-next";
+import { Bell, Check, Clock, Copy, Eye, EyeOff, Hand, Heart, Inbox, Info, LockKeyhole, MessageCircle, Plus, RefreshCw, Send, Settings, Smile, Trash2, Users, X } from "lucide-vue-next";
 import { CHARACTER_FPS, getActions, getCharacters, type ActionId, type CharacterId } from "../character/animations";
 import { clearUnusedContent, contentNotice, contentProgress, dismissContentNotice, getContentCacheUsage, restoreContent, syncContent, type ContentCacheUsage, type ContentProgress } from "../character/content";
 import WeekdayPicker from "../components/WeekdayPicker.vue";
@@ -121,11 +122,33 @@ let unlistenMail: (() => void) | undefined;
 const activeTab = ref("pet");
 const tabs = [
   { id: "pet", label: "我的伙伴", icon: Users },
+  { id: "activity", label: "陪伴统计", icon: Clock },
   { id: "reminders", label: "贴心提醒", icon: Bell },
   { id: "inbox", label: "留言信箱", icon: Inbox },
   { id: "settings", label: "偏好设置", icon: Settings },
   { id: "about", label: "关于与联系", icon: Info },
 ];
+type ActivityStats = {
+  companionMs: number;
+  activeMs: number;
+  idleMs: number;
+  keyPresses: number;
+  mouseClicks: number;
+  keyboardEnabled: boolean;
+  keyboardStatus: "disabled" | "listening" | "permission_required" | "unavailable";
+  appUsageEnabled: boolean;
+  apps: Array<{ name: string; ms: number }>;
+  streakDays: number;
+  totalCompanionMs: number;
+};
+const activityStats = ref<ActivityStats | null>(null);
+const activityError = ref("");
+const activitySaving = ref(false);
+const appUsageSaving = ref(false);
+const sharePreview = ref("");
+const shareStatus = ref("");
+let activityTimer: number | undefined;
+let activityLoading = false;
 const availableActions = computed(() => getActions(characterId.value));
 const unreadCount = computed(() => mails.value.filter((item) => !item.read).length);
 const characterChoices = computed(getCharacters);
@@ -440,6 +463,187 @@ function formatMailTime(at: number): string {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/** Format companion durations for the activity page. */
+function formatActivityDuration(ms: number | undefined) {
+  if (ms == null) return "—";
+  const seconds = Math.floor(ms / 1000);
+  return `${Math.floor(seconds / 3600)}时${Math.floor(seconds / 60) % 60}分${seconds % 60}秒`;
+}
+
+const activityCompanion = computed(() => formatActivityDuration(activityStats.value?.companionMs));
+const activityActive = computed(() => {
+  if (!activityStats.value) return "—";
+  return activityStats.value.keyboardEnabled ? formatActivityDuration(activityStats.value.activeMs) : "需开启输入统计";
+});
+const activityIdle = computed(() => {
+  if (!activityStats.value) return "—";
+  return activityStats.value.keyboardEnabled ? formatActivityDuration(activityStats.value.idleMs) : "需开启输入统计";
+});
+const activityTotal = computed(() => formatActivityDuration(activityStats.value?.totalCompanionMs));
+const activityInputStatus = computed(() => {
+  if (activityError.value) return activityError.value;
+  switch (activityStats.value?.keyboardStatus) {
+    case "listening": return "统计中";
+    case "permission_required": return "需授权输入监控";
+    case "unavailable": return "暂不可用";
+    default: return "未开启";
+  }
+});
+
+/** Refresh process-wide activity totals while the companion-stats tab is open. */
+async function refreshActivityStats() {
+  if (activityLoading) return;
+  activityLoading = true;
+  try {
+    activityStats.value = await invoke<ActivityStats>("get_activity_stats");
+    activityError.value = "";
+  } catch {
+    activityError.value = "统计读取失败";
+  } finally {
+    activityLoading = false;
+  }
+}
+
+/** Enable native key/mouse counting only after opt-in; macOS requests Input Monitoring. */
+async function toggleActivityInput(event: Event) {
+  const input = event.target as HTMLInputElement;
+  activitySaving.value = true;
+  try {
+    await invoke("set_keyboard_counting", { enabled: input.checked });
+    await refreshActivityStats();
+  } catch {
+    input.checked = activityStats.value?.keyboardEnabled ?? false;
+    activityError.value = "设置保存失败";
+  } finally {
+    activitySaving.value = false;
+  }
+}
+
+/** Enable independent foreground-app dwell tracking; names only. */
+async function toggleAppUsage(event: Event) {
+  const input = event.target as HTMLInputElement;
+  appUsageSaving.value = true;
+  try {
+    await invoke("set_app_usage_counting", { enabled: input.checked });
+    await refreshActivityStats();
+  } catch {
+    input.checked = activityStats.value?.appUsageEnabled ?? false;
+    activityError.value = "软件统计设置失败";
+  } finally {
+    appUsageSaving.value = false;
+  }
+}
+
+/** Clear today's app dwell list while keeping the opt-in. */
+async function clearAppUsage() {
+  appUsageSaving.value = true;
+  try {
+    await invoke("clear_app_usage");
+    await refreshActivityStats();
+    sharePreview.value = "";
+    shareStatus.value = "已清空今日软件统计";
+  } catch {
+    activityError.value = "清空软件统计失败";
+  } finally {
+    appUsageSaving.value = false;
+  }
+}
+
+const rankedApps = computed(() => activityStats.value?.apps ?? []);
+const appUsageTotalMs = computed(() => rankedApps.value.reduce((sum, item) => sum + item.ms, 0));
+
+/** Build a local share card from today's companion and top apps. */
+function buildShareImage() {
+  if (!activityStats.value) {
+    shareStatus.value = "统计尚未就绪";
+    return;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = 720;
+  canvas.height = 960;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    shareStatus.value = "无法生成分享图";
+    return;
+  }
+  const gradient = ctx.createLinearGradient(0, 0, 720, 960);
+  gradient.addColorStop(0, "#fff4f7");
+  gradient.addColorStop(1, "#f7e6ec");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 720, 960);
+  ctx.fillStyle = "#3e3a44";
+  ctx.font = "700 36px Microsoft YaHei, sans-serif";
+  ctx.fillText("TwoGether 今日陪伴", 48, 80);
+  ctx.font = "400 20px Microsoft YaHei, sans-serif";
+  ctx.fillStyle = "#85818b";
+  ctx.fillText(new Date().toLocaleDateString("zh-CN"), 48, 120);
+  ctx.fillStyle = "#3e3a44";
+  ctx.font = "600 24px Microsoft YaHei, sans-serif";
+  ctx.fillText(`今日陪伴  ${activityCompanion.value}`, 48, 190);
+  ctx.fillText(`连续陪伴  ${activityStats.value.streakDays} 天`, 48, 240);
+  ctx.fillText(`累计陪伴  ${activityTotal.value}`, 48, 290);
+  ctx.font = "600 22px Microsoft YaHei, sans-serif";
+  ctx.fillText("今日软件停留", 48, 360);
+  const apps = rankedApps.value.slice(0, 5);
+  if (!activityStats.value.appUsageEnabled) {
+    ctx.font = "400 20px Microsoft YaHei, sans-serif";
+    ctx.fillStyle = "#85818b";
+    ctx.fillText("未开启软件统计", 48, 410);
+  } else if (!apps.length) {
+    ctx.font = "400 20px Microsoft YaHei, sans-serif";
+    ctx.fillStyle = "#85818b";
+    ctx.fillText("暂无软件停留记录", 48, 410);
+  } else {
+    const maxMs = Math.max(...apps.map((item) => item.ms), 1);
+    apps.forEach((item, index) => {
+      const top = 400 + index * 90;
+      ctx.fillStyle = "#3e3a44";
+      ctx.font = "600 20px Microsoft YaHei, sans-serif";
+      ctx.fillText(item.name.slice(0, 18), 48, top);
+      ctx.font = "400 18px Microsoft YaHei, sans-serif";
+      ctx.fillStyle = "#85818b";
+      ctx.fillText(formatActivityDuration(item.ms), 480, top);
+      ctx.fillStyle = "#f0d4de";
+      ctx.fillRect(48, top + 16, 624, 16);
+      ctx.fillStyle = "#b94c6d";
+      ctx.fillRect(48, top + 16, Math.max(8, Math.round(624 * item.ms / maxMs)), 16);
+    });
+  }
+  ctx.fillStyle = "#85818b";
+  ctx.font = "400 16px Microsoft YaHei, sans-serif";
+  ctx.fillText("仅本机生成 · 不上传服务器", 48, 900);
+  sharePreview.value = canvas.toDataURL("image/png");
+  shareStatus.value = "已生成本地预览";
+}
+
+/** Download the preview PNG without uploading. */
+function downloadShareImage() {
+  if (!sharePreview.value) {
+    shareStatus.value = "请先生成分享图";
+    return;
+  }
+  const link = document.createElement("a");
+  link.href = sharePreview.value;
+  link.download = `twogether-share-${new Date().toISOString().slice(0, 10)}.png`;
+  link.click();
+  shareStatus.value = "已开始保存到本机";
+}
+
+/** Poll activity only on the dedicated tab to avoid background IPC noise. */
+function syncActivityPolling() {
+  if (activeTab.value === "activity") {
+    void refreshActivityStats();
+    if (!activityTimer) activityTimer = window.setInterval(refreshActivityStats, 1000);
+    return;
+  }
+  if (activityTimer) {
+    window.clearInterval(activityTimer);
+    activityTimer = undefined;
+  }
+}
+
+watch(activeTab, syncActivityPolling);
+
 async function onClearMails() {
   await clearMails();
   mails.value = [];
@@ -541,6 +745,7 @@ onUnmounted(() => {
   unlistenNotices?.();
   if (quietTimer) window.clearInterval(quietTimer);
   if (discoveryTimer) window.clearInterval(discoveryTimer);
+  if (activityTimer) window.clearInterval(activityTimer);
   unlistenContent?.();
   unlistenProgress?.();
   unlistenActionError?.();
@@ -980,6 +1185,62 @@ async function openSharePage() {
         </section>
       </div>
 
+      <div v-show="activeTab === 'activity'" class="page-content">
+        <section class="section" aria-label="今日陪伴">
+          <div class="section-heading"><h2>今日陪伴</h2><span class="tag mint">本机统计</span></div>
+          <dl class="cache-usage activity-usage">
+            <div><dt>今日陪伴</dt><dd>{{ activityCompanion }}</dd></div>
+            <div><dt>今日活跃</dt><dd>{{ activityActive }}</dd></div>
+            <div><dt>今日摸鱼</dt><dd>{{ activityIdle }}</dd></div>
+            <div><dt>按键 / 点击</dt><dd>{{ activityStats?.keyboardEnabled ? `${activityStats.keyPresses.toLocaleString()} / ${activityStats.mouseClicks.toLocaleString()}` : "需开启输入统计" }}</dd></div>
+          </dl>
+          <p class="status">活跃 / 摸鱼需开启输入统计：2 分钟内有按键或点击算活跃，超时无输入算摸鱼。</p>
+        </section>
+        <section class="section" aria-label="连续与累计">
+          <div class="section-heading"><h2>连续与累计</h2></div>
+          <dl class="cache-usage activity-usage">
+            <div><dt>连续陪伴</dt><dd>{{ activityStats ? `${activityStats.streakDays} 天` : "—" }}</dd></div>
+            <div><dt>累计陪伴</dt><dd>{{ activityTotal }}</dd></div>
+          </dl>
+          <p class="status">当天陪伴满 1 分钟才计入连续天数；历史最多保留约 400 天，仅存本机。</p>
+        </section>
+        <section class="section" aria-label="输入统计">
+          <div class="section-heading"><h2>输入统计</h2><span class="tag" :class="{ mint: activityStats?.keyboardStatus === 'listening' }">{{ activityInputStatus }}</span></div>
+          <label class="setting-row"><span>统计按键与鼠标点击</span><input class="toggle" type="checkbox" :checked="activityStats?.keyboardEnabled ?? false" :disabled="activitySaving || !activityStats" @change="toggleActivityInput" /></label>
+          <p class="status" :class="{ error: !!activityError && activityError !== '统计读取失败' }" role="status">{{ activityStats?.keyboardStatus === 'permission_required' ? '请在 macOS 系统设置的隐私与安全性中允许输入监控，授权后重启应用。' : '默认关闭；只记次数，不记录内容、坐标或窗口。' }}</p>
+          <p v-if="activityError" class="status error" role="status">{{ activityError }}</p>
+        </section>
+        <section class="section" aria-label="软件使用">
+          <div class="section-heading">
+            <h2>软件使用</h2>
+            <span class="tag" :class="{ mint: activityStats?.appUsageEnabled }">{{ activityStats?.appUsageEnabled ? '统计中' : '未开启' }}</span>
+          </div>
+          <label class="setting-row"><span>统计前台软件停留</span><input class="toggle" type="checkbox" :checked="activityStats?.appUsageEnabled ?? false" :disabled="appUsageSaving || !activityStats" @change="toggleAppUsage" /></label>
+          <p class="status">独立开关，默认关闭；只记软件名称与停留时长，不记窗口标题、文件或网址。</p>
+          <div class="cache-actions">
+            <button type="button" class="button" :disabled="appUsageSaving || !activityStats?.apps?.length" @click="clearAppUsage"><Trash2 :size="16" />清空今日软件统计</button>
+          </div>
+          <div v-if="!activityStats?.appUsageEnabled" class="empty-state"><Clock :size="32" /><p>开启后开始记录今日前台软件</p></div>
+          <div v-else-if="!rankedApps.length" class="empty-state"><Clock :size="32" /><p>暂无软件停留记录</p></div>
+          <ul v-else class="app-usage-list" aria-label="今日软件停留">
+            <li v-for="item in rankedApps" :key="item.name">
+              <div><strong>{{ item.name }}</strong><span>{{ formatActivityDuration(item.ms) }}</span></div>
+              <progress :value="item.ms" :max="appUsageTotalMs || item.ms" :aria-label="`${item.name} 停留占比`" />
+            </li>
+          </ul>
+        </section>
+        <section class="section" aria-label="分享图">
+          <div class="section-heading"><h2>分享图</h2><span class="tag">仅本机</span></div>
+          <p class="status">根据今日陪伴与软件 Top5 生成本地预览，默认不上传服务器。</p>
+          <div class="cache-actions">
+            <button type="button" class="button primary" :disabled="!activityStats" @click="buildShareImage"><Heart :size="16" />生成分享图</button>
+            <button type="button" class="button" :disabled="!sharePreview" @click="downloadShareImage"><Copy :size="16" />保存到本机</button>
+          </div>
+          <p v-if="shareStatus" class="status" role="status">{{ shareStatus }}</p>
+          <figure v-if="sharePreview" class="share-preview"><img :src="sharePreview" alt="今日陪伴分享图预览" /></figure>
+        </section>
+      </div>
+
       <div v-show="activeTab === 'settings'" class="page-content">
         <section class="section">
           <div class="section-heading"><h2>我的身份</h2><span v-if="desktopUser?.code" class="tag" :class="{ mint: desktopUser.enabled }">{{ desktopUser.enabled ? '已识别' : '受限资源已停用' }}</span></div>
@@ -1137,6 +1398,14 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
 .cache-usage { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; }
 .cache-usage dt { color: var(--muted); font-size: 11px; }
 .cache-usage dd { margin: 6px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.activity-usage dd { font-variant-numeric: tabular-nums; }
+.app-usage-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 12px; }
+.app-usage-list li > div { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.app-usage-list strong { overflow-wrap: anywhere; }
+.app-usage-list span { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.app-usage-list progress { width: 100%; height: 8px; accent-color: #b94c6d; }
+.share-preview { margin: 12px 0 0; }
+.share-preview img { width: min(100%, 360px); border: 1px solid var(--line, #f0d4de); border-radius: 12px; background: #fff; }
 .cache-actions { display: flex; flex-wrap: wrap; gap: 0 10px; }
 .toggle { appearance: none; width: 32px; height: 19px; flex: 0 0 32px; margin: 0; border-radius: 12px; border: 1px solid #d8d5dd; background: #e8e5eb; cursor: pointer; transition: background .15s; }
 .toggle::before { content: ""; display: block; width: 13px; height: 13px; margin: 2px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px #0001; transition: transform .15s; }

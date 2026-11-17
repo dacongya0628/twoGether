@@ -29,13 +29,22 @@ extern "C" {
     fn CFStringCreateWithCString(allocator: Ref, text: *const c_char, encoding: u32) -> Ref;
     fn CFDictionaryGetValue(dictionary: Ref, key: Ref) -> Ref;
     fn CFBooleanGetValue(value: Ref) -> bool;
+    fn CFArrayGetCount(array: Ref) -> isize;
+    fn CFArrayGetValueAtIndex(array: Ref, index: isize) -> Ref;
+    fn CFStringGetCString(string: Ref, buffer: *mut c_char, size: isize, encoding: u32) -> bool;
+    fn CFNumberGetValue(number: Ref, kind: i32, value: *mut c_void) -> bool;
     static kCFRunLoopDefaultMode: Ref;
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to_window: u32) -> Ref;
 }
 
 /// Keep a borrowed tracker alive for the entire native callback/run-loop lifetime.
 struct Context { activity: Arc<Activity>, tap: Ref }
 
-/// Observe transitions only; repeat keys and mouse coordinates are discarded.
+/// Observe key and mouse-down transitions only; never read characters or click positions.
 unsafe extern "C" fn input_event(_proxy: Ref, kind: u32, event: Event, context: *mut c_void) -> Event {
     let context = &*(context as *const Context);
     match kind {
@@ -45,7 +54,7 @@ unsafe extern "C" fn input_event(_proxy: Ref, kind: u32, event: Event, context: 
             let down = if kind == 12 { CGEventSourceKeyState(0, code) } else { kind == 10 };
             context.activity.key(code, down, repeat);
         }
-        // Left / right / other mouse downs update activity without reading positions.
+        // Left / right / other mouse down.
         1 | 3 | 25 => context.activity.mouse_click(),
         0xffff_fffe | 0xffff_ffff => {
             context.activity.clear_keys();
@@ -56,7 +65,7 @@ unsafe extern "C" fn input_event(_proxy: Ref, kind: u32, event: Event, context: 
     event
 }
 
-/// Observe keyboard and mouse events on a dedicated run loop while opted in.
+/// Observe keyboard and mouse-down events on a dedicated run loop while opted in.
 pub(super) fn listen(activity: Arc<Activity>) {
     loop {
         if !activity.enabled() { thread::sleep(Duration::from_millis(500)); continue; }
@@ -67,8 +76,8 @@ pub(super) fn listen(activity: Arc<Activity>) {
                 continue;
             }
             let mut context = Box::new(Context { activity: activity.clone(), tap: ptr::null() });
-            // Session tap (1), head (0), listen-only (1); key downs/ups/flags + mouse downs.
-            let mask = (1u64 << 10) | (1 << 11) | (1 << 12) | (1 << 1) | (1 << 3) | (1 << 25);
+            // Session event tap (1), head placement (0), listen-only option (1).
+            let mask = (1 << 10) | (1 << 11) | (1 << 12) | (1 << 1) | (1 << 3) | (1 << 25);
             let tap = CGEventTapCreate(1, 0, 1, mask, input_event, (&mut *context as *mut Context).cast());
             if !tap.is_null() {
                 context.tap = tap;
@@ -122,4 +131,44 @@ pub(super) fn session_active() -> bool {
 pub(super) fn awake_ms() -> u64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
+
+/// Return the frontmost on-screen window owner name only; never stores window titles.
+pub(super) fn foreground_app() -> Option<String> {
+    unsafe {
+        // kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements
+        let windows = CGWindowListCopyWindowInfo((1 << 0) | (1 << 4), 0);
+        if windows.is_null() { return None; }
+        let owner_key = CFStringCreateWithCString(ptr::null(), b"kCGWindowOwnerName\0".as_ptr().cast(), 0x08000100);
+        let layer_key = CFStringCreateWithCString(ptr::null(), b"kCGWindowLayer\0".as_ptr().cast(), 0x08000100);
+        let count = CFArrayGetCount(windows);
+        let mut name = None;
+        for index in 0..count {
+            let info = CFArrayGetValueAtIndex(windows, index);
+            if info.is_null() { continue; }
+            let layer_ref = CFDictionaryGetValue(info, layer_key);
+            let mut layer = 0i32;
+            if !layer_ref.is_null() {
+                // kCFNumberSInt32Type = 3
+                let _ = CFNumberGetValue(layer_ref, 3, (&mut layer as *mut i32).cast());
+            }
+            if layer != 0 { continue; }
+            let owner = CFDictionaryGetValue(info, owner_key);
+            if owner.is_null() { continue; }
+            let mut buffer = [0i8; 256];
+            if CFStringGetCString(owner, buffer.as_mut_ptr(), buffer.len() as isize, 0x08000100) {
+                let raw = std::ffi::CStr::from_ptr(buffer.as_ptr());
+                if let Ok(text) = raw.to_str() {
+                    if !text.is_empty() && text != "TwoGether" && text != "TwoGether Dev" {
+                        name = Some(text.to_string());
+                        break;
+                    }
+                }
+            }
+        }
+        CFRelease(layer_key);
+        CFRelease(owner_key);
+        CFRelease(windows);
+        name
+    }
 }
