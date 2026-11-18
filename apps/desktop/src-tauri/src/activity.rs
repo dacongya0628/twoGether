@@ -157,31 +157,51 @@ impl Tracker {
         apps.sort_by(|left, right| right.ms.cmp(&left.ms).then_with(|| left.name.cmp(&right.name)));
     }
 
-    /// Count awake, unlocked time; split active/idle and attribute foreground app dwell when enabled.
+    /// Credit one contiguous awake slice onto the current calendar day (before any rollover).
+    fn credit_ms(&mut self, add: u64, segment_end_ms: i64, app: &Option<AppRef>) {
+        if add == 0 { return; }
+        self.stats.companion_ms = self.stats.companion_ms.saturating_add(add);
+        if self.stats.keyboard_enabled {
+            let recent = self.last_input_wall_ms > 0
+                && segment_end_ms.saturating_sub(self.last_input_wall_ms) <= IDLE_AFTER_MS;
+            if recent {
+                self.stats.active_ms = self.stats.active_ms.saturating_add(add);
+            } else {
+                self.stats.idle_ms = self.stats.idle_ms.saturating_add(add);
+            }
+        }
+        if self.stats.app_usage_enabled {
+            if let Some(app) = app {
+                Self::add_app_ms(&mut self.stats.apps, app, add);
+            }
+        }
+    }
+
+    /// Count awake, unlocked time; split intervals that cross midnight onto both days.
     fn advance(&mut self, now: DateTime<Local>, awake_ms: u64, active: bool, next_app: Option<AppRef>) {
         let elapsed = awake_ms.saturating_sub(self.last_awake_ms);
         let wall_elapsed = now.timestamp_millis() - self.last_wall_ms;
-        self.rollover(now);
-        if active && self.was_active && wall_elapsed >= 0 && wall_elapsed.abs_diff(elapsed as i64) < 2_000 {
-            let midnight = Local.from_local_datetime(&now.date_naive().and_hms_opt(0, 0, 0).unwrap())
-                .earliest().map(|value| value.timestamp_millis()).unwrap_or(now.timestamp_millis());
-            let today_ms = (now.timestamp_millis() - midnight).max(0) as u64;
-            let add = elapsed.min(today_ms);
-            self.stats.companion_ms = self.stats.companion_ms.saturating_add(add);
-            if self.stats.keyboard_enabled {
-                let recent = self.last_input_wall_ms > 0
-                    && now.timestamp_millis().saturating_sub(self.last_input_wall_ms) <= IDLE_AFTER_MS;
-                if recent {
-                    self.stats.active_ms = self.stats.active_ms.saturating_add(add);
-                } else {
-                    self.stats.idle_ms = self.stats.idle_ms.saturating_add(add);
-                }
+        let prev_app = self.foreground_app.clone();
+        let should_count = active && self.was_active && wall_elapsed >= 0 && wall_elapsed.abs_diff(elapsed as i64) < 2_000;
+        if should_count && elapsed > 0 {
+            let new_date = now.format("%Y-%m-%d").to_string();
+            let crossed = !self.stats.date.is_empty() && self.stats.date != new_date;
+            if crossed {
+                let midnight_ms = Local.from_local_datetime(&now.date_naive().and_hms_opt(0, 0, 0).unwrap())
+                    .earliest().map(|value| value.timestamp_millis()).unwrap_or(now.timestamp_millis());
+                let today_ms = (now.timestamp_millis() - midnight_ms).max(0) as u64;
+                let today_add = elapsed.min(today_ms);
+                let yesterday_add = elapsed.saturating_sub(today_add);
+                // Keep yesterday's slice on the old day, then archive via rollover.
+                self.credit_ms(yesterday_add, midnight_ms, &prev_app);
+                self.rollover(now);
+                self.credit_ms(today_add, now.timestamp_millis(), &prev_app);
+            } else {
+                self.rollover(now);
+                self.credit_ms(elapsed, now.timestamp_millis(), &prev_app);
             }
-            if self.stats.app_usage_enabled {
-                if let Some(app) = self.foreground_app.clone() {
-                    Self::add_app_ms(&mut self.stats.apps, &app, add);
-                }
-            }
+        } else {
+            self.rollover(now);
         }
         if !active || wall_elapsed.abs_diff(elapsed as i64) >= 2_000 { self.pressed.clear(); }
         self.last_awake_ms = awake_ms;
@@ -513,7 +533,8 @@ mod tests {
         assert_eq!(tracker.stats.date, "2026-11-14");
         assert_eq!(tracker.stats.companion_ms, 1000);
         assert_eq!(tracker.stats.key_presses, 0);
-        assert_eq!(tracker.history.last().map(|day| day.companion_ms), Some(90_000));
+        // Pre-midnight 1s must land on yesterday before rollover archives it.
+        assert_eq!(tracker.history.last().map(|day| (day.date.as_str(), day.companion_ms)), Some(("2026-11-13", 91_000)));
         tracker.key(1, true, false, at(14, 0, 0, 1));
         assert_eq!(tracker.stats.key_presses, 0);
         tracker.key(1, false, false, at(14, 0, 0, 1));
@@ -523,6 +544,24 @@ mod tests {
         let restored = Tracker::new(serde_json::from_str(&saved).unwrap(), tracker.history.clone(), at(14, 1, 0, 0), 10_000, true);
         assert_eq!(restored.stats.key_presses, 1);
         assert_eq!(restored.stats.companion_ms, 1000);
+    }
+
+    /// A tick spanning 23:59→00:01 must split companion time onto both calendar days.
+    #[test]
+    fn splits_midnight_interval_across_both_days() {
+        let start = at(13, 23, 59, 0);
+        let mut tracker = Tracker::new(
+            DailyStats { date: "2026-11-13".into(), companion_ms: 10_000, ..Default::default() },
+            vec![],
+            start,
+            0,
+            true,
+        );
+        tracker.advance(at(14, 0, 1, 0), 120_000, true, None);
+        assert_eq!(tracker.history.last().map(|day| (day.date.as_str(), day.companion_ms)), Some(("2026-11-13", 70_000)));
+        assert_eq!(tracker.stats.date, "2026-11-14");
+        assert_eq!(tracker.stats.companion_ms, 60_000);
+        assert_eq!(tracker.total_companion_ms(), 130_000);
     }
 
     /// Reset stale totals on restart while preserving the input opt-in and archiving history.

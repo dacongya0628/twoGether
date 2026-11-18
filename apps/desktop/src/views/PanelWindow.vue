@@ -677,7 +677,7 @@ function wrapShareText(ctx: CanvasRenderingContext2D, text: string, maxWidth: nu
   return kept;
 }
 
-/** Cover poster (kept): rose hero + cream body; only polish stats / apps / footer details. */
+/** Build a 4:5 share card with a clear hero and compact information area. */
 async function buildShareImage() {
   if (shareBusy.value) return;
   if (!activityStats.value) {
@@ -693,7 +693,7 @@ async function buildShareImage() {
     const partner = characterChoices.value.find((item) => item.id === characterId.value);
     const canvas = document.createElement("canvas");
     canvas.width = 720;
-    canvas.height = 1200;
+    canvas.height = 900;
     const ctx = canvas.getContext("2d");
     if (!ctx) {
       shareStatus.value = "无法生成分享图";
@@ -705,15 +705,22 @@ async function buildShareImage() {
     const downloadUrl = sayPageBase.replace(/\/$/, "");
     const name = partner?.label || "未选择伙伴";
 
-    // —— Hero stage (cover look, slightly shorter so cream spacing can breathe) ——
-    const heroH = 640;
-    const hero = ctx.createLinearGradient(0, 0, W * 0.2, heroH);
-    hero.addColorStop(0, "#c94d73");
-    hero.addColorStop(0.55, "#e07898");
-    hero.addColorStop(1, "#f0a8bc");
+    ctx.fillStyle = "#fff8f7";
+    ctx.fillRect(0, 0, W, H);
+    const heroH = 390;
+    const hero = ctx.createLinearGradient(0, 0, W, heroH);
+    hero.addColorStop(0, "#bc4c71");
+    hero.addColorStop(0.58, "#df7897");
+    hero.addColorStop(1, "#f1b5c6");
     ctx.fillStyle = hero;
-    ctx.fillRect(0, 0, W, heroH);
-    const shine = ctx.createRadialGradient(W * 0.35, 180, 10, W * 0.45, 280, 340);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(W, 0);
+    ctx.lineTo(W, heroH - 30);
+    ctx.bezierCurveTo(W * 0.74, heroH + 20, W * 0.26, heroH + 20, 0, heroH - 30);
+    ctx.closePath();
+    ctx.fill();
+    const shine = ctx.createRadialGradient(W * 0.5, 155, 10, W * 0.5, 230, 300);
     shine.addColorStop(0, "rgba(255,255,255,0.35)");
     shine.addColorStop(1, "rgba(255,255,255,0)");
     ctx.fillStyle = shine;
@@ -722,23 +729,23 @@ async function buildShareImage() {
     const logo = await loadShareImage(logoUrl);
     let brandX = 40;
     if (logo) {
-      const logoH = 34;
+      const logoH = 30;
       const logoW = Math.max(1, Math.round((logo.width / logo.height) * logoH));
-      ctx.drawImage(logo, 40, 30, logoW, logoH);
+      ctx.drawImage(logo, 40, 28, logoW, logoH);
       logo.close();
       brandX = 40 + logoW + 12;
     }
     ctx.fillStyle = "rgba(255,255,255,0.95)";
-    ctx.font = "700 22px Microsoft YaHei, sans-serif";
-    ctx.fillText("TwoGether", brandX, 54);
+    ctx.font = "700 20px Microsoft YaHei, sans-serif";
+    ctx.fillText("TwoGether", brandX, 50);
     ctx.fillStyle = "rgba(255,255,255,0.8)";
-    ctx.font = "500 16px Microsoft YaHei, sans-serif";
+    ctx.font = "500 14px Microsoft YaHei, sans-serif";
     ctx.textAlign = "right";
-    ctx.fillText(new Date().toLocaleDateString("zh-CN"), W - 40, 54);
+    ctx.fillText(new Date().toLocaleDateString("zh-CN"), W - 40, 50);
     ctx.textAlign = "left";
 
-    const heroBox = 470;
-    const heroTop = 58;
+    const heroBox = 250;
+    const heroTop = 66;
     const localFrame = characterId.value
       ? getAction(getDefaultAction(characterId.value), characterId.value).frames[0]
       : "";
@@ -755,41 +762,27 @@ async function buildShareImage() {
         ctx.fillStyle = "rgba(255,255,255,0.85)";
         ctx.font = "400 16px Microsoft YaHei, sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText("形象加载失败", W / 2, 300);
+        ctx.fillText("形象加载失败", W / 2, 225);
         ctx.textAlign = "left";
       }
     } else {
       ctx.fillStyle = "rgba(255,255,255,0.85)";
       ctx.font = "400 16px Microsoft YaHei, sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText("暂无伙伴形象", W / 2, 300);
+      ctx.fillText("暂无伙伴形象", W / 2, 225);
       ctx.textAlign = "left";
     }
 
-    // —— Cream body with soft wave ——
-    const waveY = 580;
-    ctx.fillStyle = "#fffafb";
-    ctx.beginPath();
-    ctx.moveTo(0, waveY);
-    ctx.bezierCurveTo(W * 0.25, waveY + 50, W * 0.75, waveY - 50, W, waveY);
-    ctx.lineTo(W, H);
-    ctx.lineTo(0, H);
-    ctx.closePath();
-    ctx.fill();
-
-    // Cream layout: blurb pinned to bottom; apps keep compact spacing; warm quote keeps line gaps
-    const qrSize = 44;
+    const qrSize = 48;
     const cols = 5;
-    const iconSize = 46;
-    const gapX = 22;
-    const gapY = 58;
-    const durationH = 15;
-    const blurbY = H - 32;
-    const stampBlurbGap = 18;
-    const stampTop = blurbY - stampBlurbGap - qrSize;
-    const creamTop = waveY + 40;
+    const iconSize = 36;
+    const gapX = 32;
+    const rowGap = 54;
+    const durationH = 14;
+    const blurbY = H - 24;
+    const contentTop = heroH + 48;
 
-    ctx.font = "700 24px Microsoft YaHei, sans-serif";
+    ctx.font = "700 22px Microsoft YaHei, sans-serif";
     const warmLines = wrapShareText(ctx, `「${warm}」`, W - 120, 2);
     const allApps = activityStats.value.appUsageEnabled ? rankedApps.value : [];
     const slotCount = 10;
@@ -799,47 +792,24 @@ async function buildShareImage() {
     const overflow = Math.max(0, allApps.length - visibleApps.length);
     const cells: Array<{ kind: "app"; item: (typeof visibleApps)[number] } | { kind: "more"; count: number }> = visibleApps.map((item) => ({ kind: "app", item }));
     if (overflow > 0) cells.push({ kind: "more", count: overflow });
-    const rows = cells.length ? Math.ceil(cells.length / cols) : 0;
 
-    // Fixed text rhythm (do not let leftover steal quote spacing)
-    const gNameWarm = 42;
-    const warmLine = 34;
-    const gWarmSub = 22;
-    const gSubStats = 32;
-    const statsH = 50;
-    const gTitleIcons = 16;
-    const appsBodyH = rows ? (rows - 1) * gapY + iconSize + durationH : 0;
-    const appsBlockH = 14 + gTitleIcons + appsBodyH;
-    const headerH =
-      44 +
-      gNameWarm +
-      warmLines.length * warmLine +
-      gWarmSub +
-      14 +
-      gSubStats +
-      statsH;
-    // Leftover only goes between stats and apps (capped), never into quote / app-row gaps
-    const appsStampGapMin = 28;
-    const availableForMid = stampTop - appsStampGapMin - creamTop - headerH - appsBlockH;
-    const gStatsApps = Math.max(24, Math.min(40, availableForMid));
-
-    let y = creamTop;
+    let y = contentTop;
     ctx.textAlign = "center";
     ctx.fillStyle = "#2a252c";
-    ctx.font = "800 44px Microsoft YaHei, sans-serif";
+    ctx.font = "800 36px Microsoft YaHei, sans-serif";
     ctx.fillText(name, W / 2, y);
-    y += gNameWarm;
+    y += 44;
     ctx.fillStyle = "#a44465";
-    ctx.font = "700 24px Microsoft YaHei, sans-serif";
+    ctx.font = "700 22px Microsoft YaHei, sans-serif";
     for (let i = 0; i < warmLines.length; i += 1) {
       ctx.fillText(warmLines[i], W / 2, y);
-      if (i < warmLines.length - 1) y += warmLine;
+      if (i < warmLines.length - 1) y += 31;
     }
-    y += gWarmSub;
+    y += warmLines.length > 1 ? 25 : 29;
     ctx.fillStyle = "#9a7a86";
-    ctx.font = "400 13px Microsoft YaHei, sans-serif";
+    ctx.font = "400 12px Microsoft YaHei, sans-serif";
     ctx.fillText("今天也在身边陪着你", W / 2, y);
-    y += gSubStats;
+    y += 38;
 
     const today = formatPosterDuration(activityStats.value.companionMs);
     const total = formatPosterDuration(activityStats.value.totalCompanionMs);
@@ -853,11 +823,11 @@ async function buildShareImage() {
     stats.forEach((item, index) => {
       const cx = 48 + colW * index + colW / 2;
       if (index > 0) {
-        ctx.strokeStyle = "rgba(196, 150, 164, 0.35)";
+        ctx.strokeStyle = "rgba(196, 150, 164, 0.42)";
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(48 + colW * index, statsY - 12);
-        ctx.lineTo(48 + colW * index, statsY + 22);
+        ctx.lineTo(48 + colW * index, statsY + 25);
         ctx.stroke();
       }
       ctx.fillStyle = "#9a7a86";
@@ -865,33 +835,29 @@ async function buildShareImage() {
       ctx.fillText(item.label, cx, statsY);
       ctx.fillStyle = "#a44465";
       ctx.font = "700 18px Microsoft YaHei, sans-serif";
-      ctx.fillText(item.value, cx, statsY + 26);
+      ctx.fillText(item.value, cx, statsY + 25);
     });
-    y += statsH + gStatsApps;
+    y += 72;
 
     ctx.fillStyle = "#9a7a86";
     ctx.font = "600 13px Microsoft YaHei, sans-serif";
-    ctx.fillText(allApps.length ? "今日一起待过" : "开启软件统计后显示常用应用", W / 2, y);
-    const iconY = y + gTitleIcons;
+    ctx.fillText(allApps.length ? "今天一起打开过" : "开启软件统计后显示常用应用", W / 2, y);
+    const iconY = y + 20;
     const gridW = cols * iconSize + (cols - 1) * gapX;
     const gridLeft = Math.round((W - gridW) / 2);
     for (let i = 0; i < cells.length; i += 1) {
       const col = i % cols;
       const row = Math.floor(i / cols);
       const x = gridLeft + col * (iconSize + gapX);
-      const cellY = iconY + row * gapY;
+      const cellY = iconY + row * rowGap;
       const cx = x + iconSize / 2;
       const cy = cellY + iconSize / 2;
       const entry = cells[i];
-      ctx.fillStyle = entry.kind === "more" ? "#f7e0e8" : "#ffffff";
-      ctx.beginPath();
-      ctx.arc(cx, cy, iconSize / 2 + 2, 0, Math.PI * 2);
-      ctx.fill();
       if (entry.kind === "more") {
         ctx.textAlign = "center";
         ctx.fillStyle = "#a44465";
-        ctx.font = "700 15px Microsoft YaHei, sans-serif";
-        ctx.fillText(`+${entry.count}`, cx, cy + 5);
+        ctx.font = "700 16px Microsoft YaHei, sans-serif";
+        ctx.fillText(`+${entry.count}`, cx, cy + 6);
         continue;
       }
       const iconSrc = entry.item.path ? appIcons.value[entry.item.path] : "";
@@ -899,19 +865,21 @@ async function buildShareImage() {
       if (image) {
         ctx.save();
         ctx.beginPath();
-        ctx.arc(cx, cy, iconSize / 2 - 2, 0, Math.PI * 2);
+        ctx.arc(cx, cy, iconSize / 2, 0, Math.PI * 2);
         ctx.clip();
-        ctx.drawImage(image, x + 2, cellY + 2, iconSize - 4, iconSize - 4);
+        ctx.drawImage(image, x, cellY, iconSize, iconSize);
         ctx.restore();
         image.close();
       }
       ctx.textAlign = "center";
       ctx.fillStyle = "#8f7e8c";
-      ctx.font = "600 11px Microsoft YaHei, sans-serif";
+      ctx.font = "600 12px Microsoft YaHei, sans-serif";
       ctx.fillText(formatCompactDuration(entry.item.ms), cx, cellY + iconSize + durationH);
     }
 
-    // Stamp sits above pinned blurb
+    const appRows = cells.length ? Math.ceil(cells.length / cols) : 0;
+    const appsBottom = appRows ? iconY + (appRows - 1) * rowGap + iconSize + durationH : y;
+    const stampTop = Math.min(H - 92, appsBottom + 28);
     const footerY = stampTop;
     const qrDataUrl = await QRCode.toDataURL(downloadUrl, {
       width: 72,
@@ -924,7 +892,7 @@ async function buildShareImage() {
     const ver = `v${appVersion.value || "—"}`;
     let nameLine = devName;
     let subLine = `${devEmail} · ${ver}`;
-    const textMax = W - 160;
+    const textMax = W - 170;
     ctx.font = "700 14px Microsoft YaHei, sans-serif";
     while (nameLine.length > 1 && ctx.measureText(nameLine).width > textMax) nameLine = `${nameLine.slice(0, -1)}…`;
     ctx.font = "400 12px Microsoft YaHei, sans-serif";
@@ -933,12 +901,12 @@ async function buildShareImage() {
     const nameW = ctx.measureText(nameLine).width;
     ctx.font = "400 12px Microsoft YaHei, sans-serif";
     const subW = ctx.measureText(subLine).width;
-    const footerGap = 24;
+    const footerGap = 18;
     const footerW = qrSize + footerGap + Math.max(nameW, subW);
     const footerLeft = Math.round((W - footerW) / 2);
     if (qr) {
-      ctx.fillStyle = "#ffffff";
-      pathRoundRect(ctx, footerLeft - 4, footerY - 4, qrSize + 8, qrSize + 8, 8);
+      ctx.fillStyle = "rgba(255,255,255,0.88)";
+      pathRoundRect(ctx, footerLeft - 4, footerY - 4, qrSize + 8, qrSize + 8, 6);
       ctx.fill();
       ctx.drawImage(qr, footerLeft, footerY, qrSize, qrSize);
       qr.close();
@@ -953,10 +921,9 @@ async function buildShareImage() {
     ctx.font = "400 12px Microsoft YaHei, sans-serif";
     ctx.fillText(subLine, textX, textMidY + 14);
 
-    // Product intro fixed at the very bottom
     ctx.textAlign = "center";
     ctx.fillStyle = "#a44465";
-    ctx.font = "600 13px Microsoft YaHei, sans-serif";
+    ctx.font = "600 12px Microsoft YaHei, sans-serif";
     ctx.fillText("TwoGether · 桌面里的陪伴伙伴，把今天的温柔留下来", W / 2, blurbY);
 
     sharePreview.value = canvas.toDataURL("image/png");
