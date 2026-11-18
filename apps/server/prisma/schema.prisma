@@ -299,15 +299,23 @@ model Feedback {
 }
 
 model DesktopUser {
-  id         String           @id @default(cuid())
-  code       String           @unique @db.VarChar(12)
-  nickname   String           @db.VarChar(20)
-  secretHash String           @unique @db.VarChar(64)
-  enabled    Boolean          @default(true)
-  createdAt  DateTime         @default(now())
-  lastSeenAt DateTime         @default(now())
-  grants     CharacterGrant[]
-  applications CharacterApplication[]
+  id                String           @id @default(cuid())
+  code              String           @unique @db.VarChar(12)
+  nickname          String           @db.VarChar(20)
+  secretHash        String           @unique @db.VarChar(64)
+  enabled           Boolean          @default(true)
+  createdAt         DateTime         @default(now())
+  lastSeenAt        DateTime         @default(now())
+  /// Cumulative companion time reported by the desktop client (milliseconds).
+  totalCompanionMs  BigInt           @default(0)
+  /// Calendar days with companion time ≥ 1 minute (reported by desktop).
+  usageDays         Int              @default(0)
+  /// Last reported desktop app version, e.g. 0.0.4.
+  appVersion        String           @default("") @db.VarChar(32)
+  /// Last reported OS: windows | macos | unknown.
+  platform          String           @default("") @db.VarChar(16)
+  grants            CharacterGrant[]
+  applications      CharacterApplication[]
 }
 
 model CharacterApplication {

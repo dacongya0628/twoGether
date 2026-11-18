@@ -1,4 +1,6 @@
 import { shallowRef } from "vue";
+import { getVersion } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
 import { apiBaseUrl, apiRequest, IS_TEST_BUILD } from "../api/client";
 
 interface DesktopUser {
@@ -8,9 +10,16 @@ interface DesktopUser {
   enabled: boolean;
 }
 
+interface ActivityPresence {
+  totalCompanionMs: number;
+  usageDays: number;
+}
+
 export const desktopUser = shallowRef<DesktopUser | null>(null);
 let database: Promise<IDBDatabase> | undefined;
 let connecting: Promise<void> | undefined;
+let presenceTimer: number | undefined;
+let presenceBusy = false;
 
 /** Share one durable per-environment installation credential between both desktop windows. */
 function db(): Promise<IDBDatabase> {
@@ -80,4 +89,47 @@ export async function saveNickname(nickname: string): Promise<void> {
   await saveProfile(await apiRequest<Omit<DesktopUser, "token">>("/desktop-user/nickname", {
     method: "PUT", token: user.token, body: { nickname }, signal: AbortSignal.timeout(15_000),
   }));
+}
+
+/** Map the current runtime to the admin OS label. */
+function detectPlatform(): "windows" | "macos" | "unknown" {
+  const ua = navigator.userAgent;
+  if (/Windows/i.test(ua)) return "windows";
+  if (/Macintosh|Mac OS X/i.test(ua)) return "macos";
+  return "unknown";
+}
+
+/** Push cumulative usage + version/OS and refresh lastSeenAt (online within 2 minutes). */
+export async function reportDesktopPresence(): Promise<void> {
+  if (presenceBusy) return;
+  presenceBusy = true;
+  try {
+    await connectDesktopUser();
+    const user = await loadDesktopUser();
+    if (!user.enabled) return;
+    const stats = await invoke<ActivityPresence>("get_activity_stats");
+    const appVersion = await getVersion().catch(() => "");
+    await apiRequest("/desktop-user/presence", {
+      method: "POST",
+      token: user.token,
+      body: {
+        totalCompanionMs: stats.totalCompanionMs ?? 0,
+        usageDays: stats.usageDays ?? 0,
+        appVersion,
+        platform: detectPlatform(),
+      },
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    // Presence is best-effort; offline should not interrupt the desktop UI.
+  } finally {
+    presenceBusy = false;
+  }
+}
+
+/** Start a single process-window presence loop (idempotent per webview). */
+export function startDesktopPresence(): void {
+  if (presenceTimer) return;
+  void reportDesktopPresence();
+  presenceTimer = window.setInterval(() => { void reportDesktopPresence(); }, 60_000);
 }

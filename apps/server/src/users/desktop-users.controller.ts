@@ -17,6 +17,9 @@ export class DesktopUsersController {
   /** Save the automatic user's editable nickname. */
   @Put("nickname") async nickname(@Req() req: Request, @Body() body: Record<string, unknown>) { return { data: await this.users.nickname(req, body.nickname) }; }
 
+  /** Heartbeat with cumulative usage stats, app version, and OS for the admin user list. */
+  @Post("presence") async presence(@Req() req: Request, @Body() body: Record<string, unknown>) { return { data: await this.users.presence(req, body ?? {}) }; }
+
   /** Load private unread review results after a push or reconnect. */
   @Get("application-results")
   @Header("Cache-Control", "private, no-store")

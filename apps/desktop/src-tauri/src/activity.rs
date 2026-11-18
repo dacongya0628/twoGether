@@ -71,6 +71,8 @@ pub(crate) struct ActivitySnapshot {
     keyboard_status: KeyboardStatus,
     streak_days: u32,
     total_companion_ms: u64,
+    /// Calendar days with companion time ≥ STREAK_MIN_MS (history + today).
+    usage_days: u32,
 }
 
 struct Tracker {
@@ -212,6 +214,13 @@ impl Tracker {
         self.history.iter().fold(self.stats.companion_ms, |sum, day| sum.saturating_add(day.companion_ms))
     }
 
+    /// Count calendar days (history + today) that meet the companion threshold.
+    fn usage_days(&self) -> u32 {
+        let past = self.history.iter().filter(|day| day.companion_ms >= STREAK_MIN_MS).count() as u32;
+        let today = if self.stats.companion_ms >= STREAK_MIN_MS { 1 } else { 0 };
+        past.saturating_add(today)
+    }
+
     /// Count consecutive qualifying days ending today or yesterday.
     fn streak_days(&self, now: DateTime<Local>) -> u32 {
         let today = now.date_naive();
@@ -329,6 +338,7 @@ pub(crate) fn get_activity_stats(activity: tauri::State<'_, Arc<Activity>>) -> A
         keyboard_status: tracker.keyboard_status,
         streak_days: tracker.streak_days(now),
         total_companion_ms: tracker.total_companion_ms(),
+        usage_days: tracker.usage_days(),
     }
 }
 
@@ -551,9 +561,11 @@ mod tests {
         );
         assert_eq!(tracker.streak_days(at(14, 8, 0, 0)), 2);
         assert_eq!(tracker.total_companion_ms(), 210_000);
+        assert_eq!(tracker.usage_days(), 2); // today 30s does not qualify
         tracker.stats.companion_ms = 60_000;
         assert_eq!(tracker.streak_days(at(14, 8, 0, 0)), 3);
         assert_eq!(tracker.total_companion_ms(), 240_000);
+        assert_eq!(tracker.usage_days(), 3);
     }
 
 }

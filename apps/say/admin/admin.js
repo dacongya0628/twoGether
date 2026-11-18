@@ -28,6 +28,24 @@ function adminPreview(image, path) {
   resourcePreviews.get(path).then((url) => { if (url && image.dataset.resource === path && token) image.src = url; });
 }
 
+/** Format reported companion milliseconds for the admin user table. */
+function formatCompanionMs(ms) {
+  const value = Math.max(0, Math.floor(Number(ms) || 0));
+  const hours = Math.floor(value / 3_600_000);
+  const minutes = Math.floor((value % 3_600_000) / 60_000);
+  if (hours > 0) return `${hours} 小时 ${minutes} 分`;
+  if (minutes > 0) return `${minutes} 分`;
+  const seconds = Math.floor((value % 60_000) / 1000);
+  return `${seconds} 秒`;
+}
+
+/** Map stored platform codes to a short Chinese label. */
+function platformLabel(platform) {
+  if (platform === "windows") return "Windows";
+  if (platform === "macos") return "macOS";
+  return platform ? "未知" : "—";
+}
+
 /** Search at most one hundred installations without exposing private credentials. */
 async function refreshUsers() {
   const requestId = ++userSearchRequest;
@@ -37,11 +55,13 @@ async function refreshUsers() {
   $("#user-count").textContent = result.length === 100 ? "显示最近连接的100位用户，可输入用户码精确查找" : `${result.length} 位用户`;
   const list = $("#user-list"); list.replaceChildren();
   if (!users.length) {
-    const row = node("tr"), cell = node("td", "暂无匹配用户"); cell.colSpan = 6; row.append(cell); list.append(row);
+    const row = node("tr"), cell = node("td", "暂无匹配用户"); cell.colSpan = 11; row.append(cell); list.append(row);
   }
   for (const user of users) {
     const row = node("tr");
     row.append(node("td", user.code, "user-code"), node("td", user.nickname));
+    const online = node("td"); online.append(node("span", user.online ? "在线" : "离线", `badge${user.online ? "" : " neutral"}`)); row.append(online);
+    row.append(node("td", platformLabel(user.platform)), node("td", user.appVersion || "—"), node("td", `${user.usageDays ?? 0} 天`), node("td", formatCompanionMs(user.totalCompanionMs)));
     const status = node("td"); status.append(node("span", user.enabled ? "允许" : "停用", `badge${user.enabled ? "" : " neutral"}`)); row.append(status);
     row.append(node("td", String(user.grants.length)), node("td", new Date(user.lastSeenAt).toLocaleString()));
     const actions = node("td"); actions.append(command("角色授权", () => openUser(user), "", "edit")); row.append(actions); list.append(row);

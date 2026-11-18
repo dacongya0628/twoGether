@@ -262,7 +262,7 @@ dialog::backdrop { background: #3e354655; }
   .app-bar { padding: 16px 6px 12px; }.brand { justify-content: center; margin: 0 0 24px; }.brand img { width: 30px; }.brand > span, .tabs button > span, #admin-username { display: none; }
   .tabs button { justify-content: center; padding: 10px 0; }.app-commands { justify-content: center; margin-inline: 0; padding-inline: 0; }
   .page-title { min-height: 68px; padding: 16px; flex-wrap: wrap; gap: 12px; }h2 { font-size: 16px; }.page-body { padding: 20px 16px; }.app-footer { padding-inline: 16px; }
-  .user-search { width: 100%; }.user-table { min-width: 640px; }
+  .user-search { width: 100%; }.user-table { min-width: 980px; }
   .fields { gap: 16px 12px; }.release { grid-template-columns: minmax(0, 1fr); gap: 12px; }.release > .commands { grid-column: 1; }
   .inspector-body { display: block; }.inspector-body .preview { margin-bottom: 20px; }.inspector-body > .file-field { margin-top: 18px; }.inspector-body .hint { margin-top: 12px; }
 }

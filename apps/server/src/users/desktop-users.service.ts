@@ -50,14 +50,53 @@ export class DesktopUsersService {
     return { code: updated.code, nickname: updated.nickname, enabled: updated.enabled };
   }
 
+  /** Persist desktop-reported usage / version / OS and refresh lastSeenAt for online status. */
+  async presence(req: Request, body: Record<string, unknown>) {
+    const user = await this.optional(req);
+    if (!user) throw new UnauthorizedException("请先自动连接用户身份");
+    if (!user.enabled) throw new UnauthorizedException("用户已停用");
+    const totalCompanionMs = Number(body.totalCompanionMs);
+    const usageDays = Number(body.usageDays);
+    if (!Number.isFinite(totalCompanionMs) || totalCompanionMs < 0 || totalCompanionMs > Number.MAX_SAFE_INTEGER) {
+      throw new BadRequestException("累计陪伴时长不正确");
+    }
+    if (!Number.isInteger(usageDays) || usageDays < 0 || usageDays > 100_000) {
+      throw new BadRequestException("累计使用天数不正确");
+    }
+    const appVersion = typeof body.appVersion === "string" ? body.appVersion.trim().slice(0, 32) : "";
+    const platformRaw = typeof body.platform === "string" ? body.platform.trim().toLowerCase() : "";
+    const platform = platformRaw === "windows" || platformRaw === "macos" ? platformRaw : platformRaw ? "unknown" : "";
+    await this.prisma.desktopUser.update({
+      where: { id: user.id },
+      data: {
+        lastSeenAt: new Date(),
+        totalCompanionMs: BigInt(Math.floor(totalCompanionMs)),
+        usageDays,
+        ...(appVersion ? { appVersion } : {}),
+        ...(platform ? { platform } : {}),
+      },
+    });
+    return { ok: true };
+  }
+
   /** Return bounded administrator search results without credential hashes. */
   async list(search = "") {
     const query = search.trim().slice(0, 80);
-    return this.prisma.desktopUser.findMany({
+    const onlineAfter = new Date(Date.now() - 2 * 60 * 1000);
+    const rows = await this.prisma.desktopUser.findMany({
       where: query ? { OR: [{ code: { contains: query } }, { nickname: { contains: query } }] } : {},
       orderBy: [{ lastSeenAt: "desc" }, { id: "asc" }], take: 100,
-      select: { id: true, code: true, nickname: true, enabled: true, createdAt: true, lastSeenAt: true, grants: { select: { characterId: true } } },
+      select: {
+        id: true, code: true, nickname: true, enabled: true, createdAt: true, lastSeenAt: true,
+        totalCompanionMs: true, usageDays: true, appVersion: true, platform: true,
+        grants: { select: { characterId: true } },
+      },
     });
+    return rows.map((user) => ({
+      ...user,
+      totalCompanionMs: Number(user.totalCompanionMs),
+      online: user.lastSeenAt >= onlineAfter,
+    }));
   }
 
   /** Replace one user's explicit grants atomically, checking every referenced character. */

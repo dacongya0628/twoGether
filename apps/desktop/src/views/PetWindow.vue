@@ -18,6 +18,7 @@ import {
 import { ensureInboxCode, ensureInstallId, loadPetState, savePetState } from "../desktop/storage";
 import { apiRequest } from "../api/client";
 import { syncApplicationResults } from "../desktop/application-results";
+import { startDesktopPresence } from "../desktop/user";
 import {
   emitInboxMail,
   EVENT_OWNER_NAME,
@@ -332,6 +333,7 @@ onMounted(async () => {
   });
   updateHitRegions();
   window.addEventListener("resize", updateHitRegions);
+  startDesktopPresence();
 
   const state = await loadPetState();
   unsubscribers.push(await listen(EVENT_UPDATE_QUERY, () => { void publishUpdateProgress(); }));
