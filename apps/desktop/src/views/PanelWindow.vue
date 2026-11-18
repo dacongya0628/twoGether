@@ -677,7 +677,7 @@ function wrapShareText(ctx: CanvasRenderingContext2D, text: string, maxWidth: nu
   return kept;
 }
 
-/** Build a 4:5 share card with a clear hero and compact information area. */
+/** Build an editorial-style 4:5 daily share image without card sections. */
 async function buildShareImage() {
   if (shareBusy.value) return;
   if (!activityStats.value) {
@@ -705,47 +705,64 @@ async function buildShareImage() {
     const downloadUrl = sayPageBase.replace(/\/$/, "");
     const name = partner?.label || "未选择伙伴";
 
-    ctx.fillStyle = "#fff8f7";
+    ctx.fillStyle = "#fff8f5";
     ctx.fillRect(0, 0, W, H);
-    const heroH = 390;
-    const hero = ctx.createLinearGradient(0, 0, W, heroH);
-    hero.addColorStop(0, "#bc4c71");
-    hero.addColorStop(0.58, "#df7897");
-    hero.addColorStop(1, "#f1b5c6");
-    ctx.fillStyle = hero;
+    ctx.fillStyle = "#f3dce1";
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(W, 0);
-    ctx.lineTo(W, heroH - 30);
-    ctx.bezierCurveTo(W * 0.74, heroH + 20, W * 0.26, heroH + 20, 0, heroH - 30);
+    ctx.lineTo(W, 300);
+    ctx.lineTo(0, 354);
     ctx.closePath();
     ctx.fill();
-    const shine = ctx.createRadialGradient(W * 0.5, 155, 10, W * 0.5, 230, 300);
-    shine.addColorStop(0, "rgba(255,255,255,0.35)");
-    shine.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = shine;
-    ctx.fillRect(0, 0, W, heroH);
 
     const logo = await loadShareImage(logoUrl);
     let brandX = 40;
     if (logo) {
-      const logoH = 30;
+      const logoH = 28;
       const logoW = Math.max(1, Math.round((logo.width / logo.height) * logoH));
-      ctx.drawImage(logo, 40, 28, logoW, logoH);
+      ctx.drawImage(logo, 40, 30, logoW, logoH);
       logo.close();
       brandX = 40 + logoW + 12;
     }
-    ctx.fillStyle = "rgba(255,255,255,0.95)";
-    ctx.font = "700 20px Microsoft YaHei, sans-serif";
+    ctx.fillStyle = "#5d3847";
+    ctx.font = "700 19px Microsoft YaHei, sans-serif";
     ctx.fillText("TwoGether", brandX, 50);
-    ctx.fillStyle = "rgba(255,255,255,0.8)";
-    ctx.font = "500 14px Microsoft YaHei, sans-serif";
+    ctx.fillStyle = "#896875";
+    ctx.font = "500 13px Microsoft YaHei, sans-serif";
     ctx.textAlign = "right";
     ctx.fillText(new Date().toLocaleDateString("zh-CN"), W - 40, 50);
     ctx.textAlign = "left";
 
-    const heroBox = 250;
-    const heroTop = 66;
+    ctx.fillStyle = "#a44465";
+    ctx.fillRect(48, 106, 4, 116);
+    ctx.fillStyle = "#8d6270";
+    ctx.font = "600 13px Microsoft YaHei, sans-serif";
+    ctx.fillText("今日陪伴记录", 72, 122);
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#2a252c";
+    ctx.font = "800 42px Microsoft YaHei, sans-serif";
+    const nameLines = wrapShareText(ctx, name, 270, 2);
+    let textY = 174;
+    for (const line of nameLines) {
+      ctx.fillText(line, 72, textY);
+      textY += 48;
+    }
+    ctx.fillStyle = "#a44465";
+    ctx.font = "700 20px Microsoft YaHei, sans-serif";
+    const warmLines = wrapShareText(ctx, `「${warm}」`, 270, 2);
+    textY += 6;
+    for (const line of warmLines) {
+      ctx.fillText(line, 72, textY);
+      textY += 30;
+    }
+    ctx.fillStyle = "#9a7a86";
+    ctx.font = "400 12px Microsoft YaHei, sans-serif";
+    ctx.fillText("今天也在身边陪着你", 72, textY + 12);
+
+    const heroBox = 284;
+    const heroTop = 58;
     const localFrame = characterId.value
       ? getAction(getDefaultAction(characterId.value), characterId.value).frames[0]
       : "";
@@ -756,20 +773,25 @@ async function buildShareImage() {
         const scale = Math.min(heroBox / image.width, heroBox / image.height, 1);
         const drawW = Math.max(1, Math.round(image.width * scale));
         const drawH = Math.max(1, Math.round(image.height * scale));
-        ctx.drawImage(image, Math.round((W - drawW) / 2), heroTop + Math.round((heroBox - drawH) / 2), drawW, drawH);
+        ctx.save();
+        ctx.shadowColor = "rgba(115, 55, 77, 0.18)";
+        ctx.shadowBlur = 22;
+        ctx.shadowOffsetY = 12;
+        ctx.drawImage(image, 372 + Math.round((heroBox - drawW) / 2), heroTop + Math.round((heroBox - drawH) / 2), drawW, drawH);
+        ctx.restore();
         image.close();
       } else {
-        ctx.fillStyle = "rgba(255,255,255,0.85)";
+        ctx.fillStyle = "#8f6f7b";
         ctx.font = "400 16px Microsoft YaHei, sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText("形象加载失败", W / 2, 225);
+        ctx.fillText("形象加载失败", 516, 210);
         ctx.textAlign = "left";
       }
     } else {
-      ctx.fillStyle = "rgba(255,255,255,0.85)";
+      ctx.fillStyle = "#8f6f7b";
       ctx.font = "400 16px Microsoft YaHei, sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText("暂无伙伴形象", W / 2, 225);
+      ctx.fillText("暂无伙伴形象", 516, 210);
       ctx.textAlign = "left";
     }
 
@@ -780,10 +802,6 @@ async function buildShareImage() {
     const rowGap = 54;
     const durationH = 14;
     const blurbY = H - 24;
-    const contentTop = heroH + 48;
-
-    ctx.font = "700 22px Microsoft YaHei, sans-serif";
-    const warmLines = wrapShareText(ctx, `「${warm}」`, W - 120, 2);
     const allApps = activityStats.value.appUsageEnabled ? rankedApps.value : [];
     const slotCount = 10;
     const needMore = allApps.length > slotCount;
@@ -793,24 +811,8 @@ async function buildShareImage() {
     const cells: Array<{ kind: "app"; item: (typeof visibleApps)[number] } | { kind: "more"; count: number }> = visibleApps.map((item) => ({ kind: "app", item }));
     if (overflow > 0) cells.push({ kind: "more", count: overflow });
 
-    let y = contentTop;
+    let y = 376;
     ctx.textAlign = "center";
-    ctx.fillStyle = "#2a252c";
-    ctx.font = "800 36px Microsoft YaHei, sans-serif";
-    ctx.fillText(name, W / 2, y);
-    y += 44;
-    ctx.fillStyle = "#a44465";
-    ctx.font = "700 22px Microsoft YaHei, sans-serif";
-    for (let i = 0; i < warmLines.length; i += 1) {
-      ctx.fillText(warmLines[i], W / 2, y);
-      if (i < warmLines.length - 1) y += 31;
-    }
-    y += warmLines.length > 1 ? 25 : 29;
-    ctx.fillStyle = "#9a7a86";
-    ctx.font = "400 12px Microsoft YaHei, sans-serif";
-    ctx.fillText("今天也在身边陪着你", W / 2, y);
-    y += 38;
-
     const today = formatPosterDuration(activityStats.value.companionMs);
     const total = formatPosterDuration(activityStats.value.totalCompanionMs);
     const stats = [
@@ -820,28 +822,30 @@ async function buildShareImage() {
     ];
     const statsY = y;
     const colW = (W - 96) / 3;
+    ctx.textAlign = "center";
     stats.forEach((item, index) => {
       const cx = 48 + colW * index + colW / 2;
       if (index > 0) {
-        ctx.strokeStyle = "rgba(196, 150, 164, 0.42)";
+        ctx.strokeStyle = "rgba(164, 68, 101, 0.22)";
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(48 + colW * index, statsY - 12);
-        ctx.lineTo(48 + colW * index, statsY + 25);
+        ctx.moveTo(48 + colW * index, statsY - 18);
+        ctx.lineTo(48 + colW * index, statsY + 28);
         ctx.stroke();
       }
-      ctx.fillStyle = "#9a7a86";
+      ctx.fillStyle = "#977885";
       ctx.font = "400 12px Microsoft YaHei, sans-serif";
       ctx.fillText(item.label, cx, statsY);
       ctx.fillStyle = "#a44465";
       ctx.font = "700 18px Microsoft YaHei, sans-serif";
       ctx.fillText(item.value, cx, statsY + 25);
     });
-    y += 72;
+    y += 78;
 
-    ctx.fillStyle = "#9a7a86";
-    ctx.font = "600 13px Microsoft YaHei, sans-serif";
-    ctx.fillText(allApps.length ? "今天一起打开过" : "开启软件统计后显示常用应用", W / 2, y);
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#6f4b59";
+    ctx.font = "700 14px Microsoft YaHei, sans-serif";
+    ctx.fillText(allApps.length ? "今天一起打开过" : "开启软件统计后显示常用应用", 52, y);
     const iconY = y + 20;
     const gridW = cols * iconSize + (cols - 1) * gapX;
     const gridLeft = Math.round((W - gridW) / 2);
@@ -879,7 +883,7 @@ async function buildShareImage() {
 
     const appRows = cells.length ? Math.ceil(cells.length / cols) : 0;
     const appsBottom = appRows ? iconY + (appRows - 1) * rowGap + iconSize + durationH : y;
-    const stampTop = Math.min(H - 92, appsBottom + 28);
+    const stampTop = Math.min(H - 104, appsBottom + 28);
     const footerY = stampTop;
     const qrDataUrl = await QRCode.toDataURL(downloadUrl, {
       width: 72,
@@ -905,7 +909,7 @@ async function buildShareImage() {
     const footerW = qrSize + footerGap + Math.max(nameW, subW);
     const footerLeft = Math.round((W - footerW) / 2);
     if (qr) {
-      ctx.fillStyle = "rgba(255,255,255,0.88)";
+      ctx.fillStyle = "rgba(255,255,255,0.92)";
       pathRoundRect(ctx, footerLeft - 4, footerY - 4, qrSize + 8, qrSize + 8, 6);
       ctx.fill();
       ctx.drawImage(qr, footerLeft, footerY, qrSize, qrSize);
