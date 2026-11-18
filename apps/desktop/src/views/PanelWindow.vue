@@ -693,7 +693,7 @@ async function buildShareImage() {
     const partner = characterChoices.value.find((item) => item.id === characterId.value);
     const canvas = document.createElement("canvas");
     canvas.width = 720;
-    canvas.height = 900;
+    canvas.height = 960;
     const ctx = canvas.getContext("2d");
     if (!ctx) {
       shareStatus.value = "无法生成分享图";
@@ -761,7 +761,7 @@ async function buildShareImage() {
     ctx.font = "400 12px Microsoft YaHei, sans-serif";
     ctx.fillText("今天也在身边陪着你", 72, textY + 12);
 
-    const heroBox = 284;
+    const heroBox = 330;
     const heroTop = 58;
     const localFrame = characterId.value
       ? getAction(getDefaultAction(characterId.value), characterId.value).frames[0]
@@ -777,30 +777,30 @@ async function buildShareImage() {
         ctx.shadowColor = "rgba(115, 55, 77, 0.18)";
         ctx.shadowBlur = 22;
         ctx.shadowOffsetY = 12;
-        ctx.drawImage(image, 372 + Math.round((heroBox - drawW) / 2), heroTop + Math.round((heroBox - drawH) / 2), drawW, drawH);
+        ctx.drawImage(image, 344 + Math.round((heroBox - drawW) / 2), heroTop + Math.round((heroBox - drawH) / 2), drawW, drawH);
         ctx.restore();
         image.close();
       } else {
         ctx.fillStyle = "#8f6f7b";
         ctx.font = "400 16px Microsoft YaHei, sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText("形象加载失败", 516, 210);
+        ctx.fillText("形象加载失败", 512, 230);
         ctx.textAlign = "left";
       }
     } else {
       ctx.fillStyle = "#8f6f7b";
       ctx.font = "400 16px Microsoft YaHei, sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText("暂无伙伴形象", 516, 210);
+      ctx.fillText("暂无伙伴形象", 512, 230);
       ctx.textAlign = "left";
     }
 
     const qrSize = 48;
     const cols = 5;
-    const iconSize = 36;
-    const gapX = 32;
-    const rowGap = 54;
-    const durationH = 14;
+    const iconSize = 38;
+    const gapX = 38;
+    const rowGap = 72;
+    const durationH = 20;
     const blurbY = H - 24;
     const allApps = activityStats.value.appUsageEnabled ? rankedApps.value : [];
     const slotCount = 10;
@@ -845,8 +845,8 @@ async function buildShareImage() {
     ctx.textAlign = "left";
     ctx.fillStyle = "#6f4b59";
     ctx.font = "700 14px Microsoft YaHei, sans-serif";
-    ctx.fillText(allApps.length ? "今天一起打开过" : "开启软件统计后显示常用应用", 52, y);
-    const iconY = y + 20;
+    ctx.fillText(allApps.length ? "今日使用" : "开启软件统计后显示常用应用", 52, y);
+    const iconY = y + 24;
     const gridW = cols * iconSize + (cols - 1) * gapX;
     const gridLeft = Math.round((W - gridW) / 2);
     for (let i = 0; i < cells.length; i += 1) {
@@ -881,9 +881,7 @@ async function buildShareImage() {
       ctx.fillText(formatCompactDuration(entry.item.ms), cx, cellY + iconSize + durationH);
     }
 
-    const appRows = cells.length ? Math.ceil(cells.length / cols) : 0;
-    const appsBottom = appRows ? iconY + (appRows - 1) * rowGap + iconSize + durationH : y;
-    const stampTop = Math.min(H - 104, appsBottom + 28);
+    const stampTop = H - 112;
     const footerY = stampTop;
     const qrDataUrl = await QRCode.toDataURL(downloadUrl, {
       width: 72,
