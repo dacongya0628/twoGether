@@ -244,11 +244,12 @@ test("desktop applies under its automatic identity and renders pending, rejected
   } finally { await f.close(); }
 });
 
-test("admin edits common and character share quotes and fits narrow dialogs", browserTest, async () => {
+test("admin quote workbench appends batches, edits and deletes individual common and character quotes", browserTest, async () => {
   const f = await fixture();
   try {
     const page = await f.context.newPage(); page.on("dialog", dialog => dialog.accept()); await page.goto(f.adminUrl);
-    await page.locator("#edit-share-quotes").click();
+    await page.locator('[data-tab="quotes"]').click();
+    await page.locator("#add-quotes").click();
     const common = page.locator("#share-quotes-dialog");
     await common.locator('[name="quoteSeparator"]').selectOption("comma");
     await common.locator("textarea").fill("Common quote，Second quote");
@@ -259,33 +260,55 @@ test("admin edits common and character share quotes and fits narrow dialogs", br
     await common.getByRole("button", { name: "保存语录", exact: true }).click();
     await page.waitForFunction(() => !document.querySelector('#share-quotes-dialog').open);
     assert.deepEqual(f.requests.find(item => item.path.endsWith("/share-quotes")).body.shareQuotes, ["Common quote", "Second quote"]);
-    assert.equal(await page.locator("#publish-content").isEnabled(), true);
-    await page.locator("#publish-content").click();
-    await page.waitForFunction(() => document.querySelector('#publish-content').disabled);
-    await page.locator("#edit-share-quotes").click();
-    assert.equal(await common.locator("textarea").inputValue(), "Common quote\nSecond quote");
+    assert.equal(await page.locator("#quote-list .quote-row").count(), 2);
+    await page.getByRole("button", { name: "编辑第1条语录", exact: true }).click();
+    assert.equal(await common.locator("textarea").inputValue(), "Common quote");
+    assert.equal(await page.locator("#quote-separator-field").isVisible(), false);
+    await common.locator("textarea").fill("Edited, punctuation preserved");
+    await common.getByRole("button", { name: "保存语录", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('#share-quotes-dialog').open);
+    await page.getByRole("button", { name: "删除第2条语录", exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll('#quote-list .quote-row').length === 1);
+    assert.equal(await page.locator("#quote-list .quote-copy").textContent(), "Edited, punctuation preserved");
+    await page.locator("#publish-quotes").click();
+    await page.waitForFunction(() => document.querySelector('#publish-quotes').disabled);
+    await page.reload(); await page.locator('[data-tab="quotes"]').click();
+    assert.equal(await page.locator("#quote-list .quote-copy").textContent(), "Edited, punctuation preserved");
+    await page.locator("#add-quotes").click();
+    assert.equal(await common.locator("textarea").inputValue(), "");
     assert.equal(await common.locator('[name="quoteSeparator"]').inputValue(), "newline");
     await common.getByRole("button", { name: "取消", exact: true }).click();
-    await page.locator("#edit-character").click();
-    const character = page.locator("#character-dialog");
-    await character.locator('[name="quoteSeparator"]').selectOption("semicolon");
-    await character.getByLabel("专属分享语录", { exact: true }).fill("Special quote；Another quote;Third quote");
+    await page.locator("#quote-scope").selectOption("request0");
+    await page.locator("#add-quotes").click();
+    await common.locator('[name="quoteSeparator"]').selectOption("semicolon");
+    await common.locator("textarea").fill("Special quote；Another quote;Third quote");
     for (const width of [1440, 640, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
-      assert.equal(await character.evaluate(item => item.scrollWidth > item.clientWidth + 1 || item.getBoundingClientRect().right > innerWidth + 1), false);
+      assert.equal(await common.evaluate(item => item.scrollWidth > item.clientWidth + 1 || item.getBoundingClientRect().right > innerWidth + 1), false);
     }
-    if (process.env.TEST_ARTIFACT_DIR) await page.screenshot({ path: path.join(process.env.TEST_ARTIFACT_DIR, "character-quotes-320.png") });
-    await character.getByRole("button", { name: "保存角色", exact: true }).click();
-    await page.waitForFunction(() => !document.querySelector('#character-dialog').open);
+    await common.getByRole("button", { name: "保存语录", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('#share-quotes-dialog').open);
     assert.deepEqual(f.roles[0].shareQuotes, ["Special quote", "Another quote", "Third quote"]);
-    assert.equal(await page.locator("#publish-content").isEnabled(), true);
-    await page.locator("#edit-character").click();
-    assert.equal(await character.locator('[name="shareQuotes"]').inputValue(), "Special quote\nAnother quote\nThird quote");
-    assert.equal(await character.locator('[name="quoteSeparator"]').inputValue(), "newline");
-    await character.locator('[name="shareQuotes"]').fill("");
-    await character.getByRole("button", { name: "保存角色", exact: true }).click();
-    await page.waitForFunction(() => !document.querySelector('#character-dialog').open);
+    await page.locator("#add-quotes").click(); await common.locator("textarea").fill("<img src=x onerror=alert(1)>");
+    await common.getByRole("button", { name: "保存语录", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('#share-quotes-dialog').open);
+    assert.equal(await page.locator("#quote-list .quote-row").count(), 4);
+    assert.equal(await page.locator("#quote-list img").count(), 0);
+    for (const width of [1440, 960, 640, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.locator("#quotes").evaluate(item => item.scrollWidth > item.clientWidth + 1), false);
+      assert.equal(await page.locator("#quote-scope").evaluate(item => item.getBoundingClientRect().right > innerWidth), false);
+      if ((width === 1440 || width === 320) && process.env.TEST_ARTIFACT_DIR) await page.screenshot({ path: path.join(process.env.TEST_ARTIFACT_DIR, `quotes-workbench-${width}.png`) });
+    }
+    while (await page.locator("#quote-list .quote-row").count()) {
+      const count = await page.locator("#quote-list .quote-row").count();
+      await page.getByRole("button", { name: "删除第1条语录", exact: true }).click();
+      await page.waitForFunction(count => document.querySelectorAll('#quote-list .quote-row').length === count - 1, count);
+    }
     assert.deepEqual(f.roles[0].shareQuotes, []);
+    assert.match(await page.locator("#quote-fallback").textContent(), /公用语录/);
+    await page.locator("#quote-scope").selectOption("");
+    assert.equal(await page.locator("#quote-list .quote-copy").textContent(), "Edited, punctuation preserved");
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

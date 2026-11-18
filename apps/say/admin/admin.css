@@ -44,6 +44,18 @@ h3 { font-size: 13px; margin: 0; line-height: 1.5; }
 .view { height: 100%; min-width: 0; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #e4d6df transparent; }
 .page-title { position: sticky; z-index: 2; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 72px; padding: 16px 24px; border-bottom: 1px solid var(--line); background: #fff; }
 .page-body { padding: 24px; }
+/* Quote drafts share one compact work area for common and role-specific copy. */
+.quotes-workbench { display: flex; flex-direction: column; overflow: hidden; }
+.quotes-workbench .page-title { flex-shrink: 0; }
+.quote-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; padding: 16px 24px; border-bottom: 1px solid var(--line); background: #fff; }
+.quote-toolbar label { display: flex; align-items: center; gap: 12px; min-width: 0; max-width: 100%; margin: 0; }
+.quote-toolbar select { flex: 1; min-width: 0; width: 180px; max-width: 100%; }
+.quote-toolbar .muted { margin: 0; }
+.quote-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 24px; }
+.quote-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) 76px; align-items: start; gap: 12px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.quote-number { padding-top: 7px; font-size: 11px; color: var(--muted); }
+.quote-copy { margin: 0; padding-top: 5px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.quotes-workbench .publish-bar { flex-shrink: 0; flex-wrap: wrap; }
 .user-views { display: flex; gap: 4px; padding: 12px 24px; border-bottom: 1px solid var(--line); background: #fff; }
 .user-views button { border-color: transparent; background: transparent; }
 .user-views button.active { color: var(--accent); background: var(--pink); border-color: #edc4d4; }

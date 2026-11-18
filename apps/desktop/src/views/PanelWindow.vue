@@ -662,17 +662,16 @@ function wrapShareText(ctx: CanvasRenderingContext2D, text: string, maxWidth: nu
     if (!part) return [] as string[];
     if (ctx.measureText(part).width <= maxWidth) return [part];
     const rows: string[] = [];
-    let rest = part;
-    while (rest) {
-      if (ctx.measureText(rest).width <= maxWidth) {
-        rows.push(rest);
-        break;
+    let line = "";
+    for (const character of part) {
+      if (line && ctx.measureText(line + character).width > maxWidth) {
+        const letters = Array.from(line);
+        const carry = /[，。！？、；：…）】》」』”’]/.test(character) && letters.length > 1 ? letters.pop()! : "";
+        rows.push(carry ? letters.join("") : line); line = carry;
       }
-      let cut = rest.length;
-      while (cut > 1 && ctx.measureText(rest.slice(0, cut)).width > maxWidth) cut -= 1;
-      rows.push(rest.slice(0, cut));
-      rest = rest.slice(cut);
+      line += character;
     }
+    if (line) rows.push(line);
     return rows;
   });
   if (forced.length <= maxLines) return forced;
@@ -717,8 +716,8 @@ async function buildShareImage() {
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(W, 0);
-    ctx.lineTo(W, 300);
-    ctx.lineTo(0, 400);
+    ctx.lineTo(W, 350);
+    ctx.lineTo(0, 410);
     ctx.closePath();
     ctx.fill();
 
@@ -753,22 +752,31 @@ async function buildShareImage() {
       textY += 40;
     }
     ctx.fillStyle = "#a44465";
-    ctx.font = "700 24px Microsoft YaHei, sans-serif";
-    const warmLines = wrapShareText(ctx, `“${warm}”`, 270, 2);
-    textY += 10;
+    const quoteTop = textY;
+    let quoteSize = 24;
+    let warmLines: string[] = [];
+    // Fit all quote text in the existing left column without changing the poster layout.
+    for (; quoteSize >= 1; quoteSize -= 0.5) {
+      ctx.font = `700 ${quoteSize}px Microsoft YaHei, sans-serif`;
+      warmLines = wrapShareText(ctx, `“${warm}”`, 270, Infinity);
+      if (warmLines.length * quoteSize * 1.5 <= 320 - quoteTop && warmLines.every((line) => ctx.measureText(line).width <= 270)) break;
+    }
+    if (quoteSize < 1) throw new Error("语录过长，无法在当前分享图完整显示");
+    textY = quoteTop + quoteSize;
     for (const line of warmLines) {
       ctx.fillText(line, 48, textY);
-      textY += 36;
+      textY += quoteSize * 1.5;
     }
 
-    textY = 340;
+    textY = 355;
     ctx.fillStyle = "#9a7a86";
     ctx.font = "400 16px Microsoft YaHei, sans-serif";
     ctx.fillText("今天也在身边陪着你", 48, textY);
 
-    const heroBox = 340;
-    const heroTop = 76;
-    const heroLeft = W - 48 - heroBox;
+    const heroWidth = 356;
+    const heroHeight = 368;
+    const heroTop = 50;
+    const heroLeft = W  - heroWidth;
     const localFrame = characterId.value
       ? getAction(getDefaultAction(characterId.value), characterId.value).frames[0]
       : "";
@@ -776,14 +784,14 @@ async function buildShareImage() {
     if (preview) {
       const image = await loadShareImage(preview);
       if (image) {
-        const scale = Math.min(heroBox / image.width, heroBox / image.height);
+        const scale = Math.min(heroWidth / image.width, heroHeight / image.height);
         const drawW = Math.max(1, Math.round(image.width * scale));
         const drawH = Math.max(1, Math.round(image.height * scale));
         ctx.save();
         ctx.shadowColor = "rgba(115, 55, 77, 0.18)";
-        ctx.shadowBlur = 22;
-        ctx.shadowOffsetY = 12;
-        ctx.drawImage(image, heroLeft + Math.round((heroBox - drawW) / 2), heroTop + Math.round((heroBox - drawH) / 2), drawW, drawH);
+        ctx.shadowBlur = 16;
+        ctx.shadowOffsetY = 8;
+        ctx.drawImage(image, heroLeft + Math.round((heroWidth - drawW) / 2), heroTop + Math.round((heroHeight - drawH) / 2), drawW, drawH);
         ctx.restore();
         image.close();
       } else {
@@ -852,7 +860,7 @@ async function buildShareImage() {
     ctx.textAlign = "left";
     ctx.fillStyle = "#6f4b59";
     ctx.font = "700 18px Microsoft YaHei, sans-serif";
-    ctx.fillText("今日使用", 48, y);
+    ctx.fillText("今日软件使用统计", 48, y);
     const iconY = y + 48;
     const gridW = cols * iconSize + (cols - 1) * gapX;
     const gridLeft = Math.round((W - gridW) / 2);
@@ -882,12 +890,9 @@ async function buildShareImage() {
       }
       const image = iconImages[i];
       if (image) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(cx, cy, iconSize / 2, 0, Math.PI * 2);
-        ctx.clip();
-        ctx.drawImage(image, x, cellY, iconSize, iconSize);
-        ctx.restore();
+        const scale = Math.min(iconSize / image.width, iconSize / image.height);
+        const drawW = image.width * scale, drawH = image.height * scale;
+        ctx.drawImage(image, x + (iconSize - drawW) / 2, cellY + (iconSize - drawH) / 2, drawW, drawH);
         image.close();
       } else {
         ctx.fillStyle = "#f3dce1";

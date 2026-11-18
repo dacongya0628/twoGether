@@ -6,9 +6,9 @@
   <meta name="robots" content="noindex, nofollow" />
   <title>TwoGether 管理端</title>
   <link rel="icon" type="image/png" href="/logo.png?v=20261116" />
-  <link rel="stylesheet" href="./admin.css?v=017notifications" />
+  <link rel="stylesheet" href="./admin.css?v=018quotes-workbench" />
   <script src="./fflate.js?v=014" defer></script>
-  <script src="./admin.js?v=018share-quotes" defer></script>
+  <script src="./admin.js?v=018quotes-workbench" defer></script>
 </head>
 <body>
   <div id="notice" role="status" aria-live="polite"></div><progress id="progress" max="100" hidden></progress>
@@ -27,6 +27,7 @@
       <h1 id="page-heading" class="sr-only">角色与动作</h1>
       <nav class="tabs" aria-label="管理功能">
         <button type="button" data-tab="characters" class="active" aria-current="page" title="角色与动作"><svg class="glyph" aria-hidden="true"><use href="./icons.svg?v=016workbench#shapes" /></svg><span>角色与动作</span></button>
+        <button type="button" data-tab="quotes" title="分享语录"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#edit" /></svg><span>分享语录</span></button>
         <button type="button" data-tab="users" title="用户管理"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#users" /></svg><span>用户管理</span><b id="pending-application-count" class="pending-count" hidden></b></button>
         <button type="button" data-tab="releases" title="安装包与更新"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#package" /></svg><span>安装包与更新</span></button>
         <button type="button" data-tab="developer" title="开发者信息"><svg class="glyph" aria-hidden="true"><use href="./icons.svg?v=016workbench#contact-round" /></svg><span>开发者信息</span></button>
@@ -51,7 +52,7 @@
             <div id="character-empty" class="empty"><img class="empty-illustration" src="../logo.png" alt="" /><strong>还没有角色</strong><button id="empty-new-character" class="primary" type="button"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#plus" /></svg>新增角色</button></div>
             <div id="character-editor" hidden><div class="section-title"><h3>动作素材 <span id="action-count" class="count"></span></h3></div><div id="action-list" class="action-grid" role="group" aria-label="选择动作"></div></div>
           </div>
-          <footer class="publish-bar"><div class="publication-state"><span id="published-at"></span><span id="draft-status" class="badge"></span></div><div class="commands"><button id="edit-share-quotes" type="button"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#edit" /></svg>公用语录</button><button id="publish-content" class="primary" type="button"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#upload" /></svg>发布资源</button></div></footer>
+          <footer class="publish-bar"><div class="publication-state"><span id="published-at"></span><span id="draft-status" class="badge"></span></div><button id="publish-content" data-publish-content class="primary" type="button"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#upload" /></svg>发布资源</button></footer>
         </section>
         <aside id="action-dialog" class="action-inspector" aria-label="动作属性">
           <div id="inspector-empty" class="empty"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#edit" /></svg><strong>未选择动作</strong></div>
@@ -65,6 +66,12 @@
             <div class="inspector-footer"><button id="delete-action" class="icon danger" type="button" title="删除动作" aria-label="删除动作"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#trash" /></svg></button><button class="primary" type="submit"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#save" /></svg>保存动作</button></div>
           </form>
         </aside>
+      </section>
+      <section id="quotes" class="view quotes-workbench" hidden>
+        <div class="page-title"><h2>分享语录 <span id="quote-count" class="count"></span></h2><button id="add-quotes" class="primary" type="button"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#plus" /></svg>批量添加</button></div>
+        <div class="quote-toolbar"><label>所属范围<select id="quote-scope" aria-label="语录所属范围"><option value="">公用语录</option></select></label><span id="quote-fallback" class="muted"></span></div>
+        <div id="quote-list" class="quote-list" role="list" aria-label="分享语录列表"></div>
+        <footer class="publish-bar"><span id="quote-draft-status" class="badge"></span><button id="publish-quotes" data-publish-content class="primary" type="button"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#upload" /></svg>发布资源</button></footer>
       </section>
       <section id="users" class="view" hidden>
         <div class="user-views" role="group" aria-label="用户管理视图"><button type="button" data-user-view="accounts" class="active">全部用户</button><button type="button" data-user-view="applications">授权申请</button></div>
@@ -120,14 +127,12 @@
     <div class="dialog-heading"><div><p class="dialog-caption">角色资料</p><h2 id="character-dialog-title">编辑角色</h2></div><button type="button" class="icon close-dialog" title="关闭" aria-label="关闭"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#close" /></svg></button></div>
     <div class="fields"><label>角色名称<input name="name" maxlength="40" required /></label><label>角色标识<input name="id" pattern="[a-z][a-z0-9_\-]{0,39}" maxlength="40" required placeholder="例如 female" /></label><label>性别<select name="gender"><option value="male">男生</option><option value="female">女生</option></select></label><label class="check"><span>启用角色</span><input class="toggle" name="enabled" type="checkbox" checked /></label><label class="wide">开放范围<select name="accessMode"><option value="public">公开 · 所有用户可用</option><option value="request">可申请 · 展示名称，审核后可用</option><option value="invite">仅邀请 · 隐藏，凭邀请码申请</option></select></label></div>
     <div id="character-invitation" class="invitation-area" hidden><h3>角色邀请</h3><p class="hint">邀请码用于提交申请，仍需审核通过。重新生成后旧码失效；已有申请和授权保留。</p><div class="commands"><button type="button" id="generate-invitation">生成 / 更换邀请码</button><button type="button" id="revoke-invitation" class="danger">停用邀请码</button></div><div id="invitation-result" class="invitation-result" hidden><input id="invitation-code" readonly aria-label="本次生成的邀请码" /><button id="copy-invitation" class="icon" type="button" title="复制邀请码" aria-label="复制邀请码"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#copy" /></svg></button></div><p id="invitation-status" class="muted" role="status"></p></div>
-    <label class="review-note">语录分隔方式<select name="quoteSeparator"><option value="newline">换行</option><option value="comma">逗号（，或 ,）及换行</option><option value="semicolon">分号（；或 ;）及换行</option><option value="pipe">竖线（|）及换行</option></select></label>
-    <label class="review-note">专属分享语录<textarea name="shareQuotes" rows="4" placeholder="可一次输入多条；留空使用公用语录"></textarea></label>
     <div class="dialog-footer"><button id="delete-character" class="danger" type="button"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#trash" /></svg>删除角色</button><span class="spacer"></span><button type="button" class="close-dialog">取消</button><button class="primary" type="submit"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#save" /></svg>保存角色</button></div>
   </form></dialog>
   <dialog id="share-quotes-dialog"><form id="share-quotes-form">
-    <div class="dialog-heading"><h2>公用分享语录</h2><button type="button" class="icon close-dialog" title="关闭" aria-label="关闭"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#close" /></svg></button></div>
-    <label>语录分隔方式<select name="quoteSeparator"><option value="newline">换行</option><option value="comma">逗号（，或 ,）及换行</option><option value="semicolon">分号（；或 ;）及换行</option><option value="pipe">竖线（|）及换行</option></select></label>
-    <label class="review-note">分享语录<textarea name="shareQuotes" rows="8" placeholder="可一次输入多条；留空使用内置语录"></textarea></label>
+    <div class="dialog-heading"><div><p id="quote-dialog-scope" class="dialog-caption"></p><h2 id="quote-dialog-title">批量添加语录</h2></div><button type="button" class="icon close-dialog" title="关闭" aria-label="关闭"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#close" /></svg></button></div>
+    <label id="quote-separator-field">语录分隔方式<select name="quoteSeparator"><option value="newline">换行</option><option value="comma">逗号（，或 ,）及换行</option><option value="semicolon">分号（；或 ;）及换行</option><option value="pipe">竖线（|）及换行</option></select></label>
+    <label class="review-note">分享语录<textarea name="shareQuotes" rows="8" required></textarea></label>
     <div class="dialog-footer"><button type="button" class="close-dialog">取消</button><button class="primary" type="submit"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#save" /></svg>保存语录</button></div>
   </form></dialog>
   <dialog id="application-dialog"><form id="application-form">

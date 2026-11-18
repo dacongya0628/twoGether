@@ -3,6 +3,7 @@ const $ = (selector) => document.querySelector(selector);
 const api = "/api/v1/admin";
 let token = sessionStorage.getItem("twogether-admin") || "";
 let state, selectedId = "", editingCharacter = "", editingAction = "", editingRelease = "", working = false;
+let quoteScope = "", editingQuote = -1;
 const platformNames = { "windows-x86_64": "Windows x64", "darwin-universal": "macOS 通用版", "darwin-aarch64": "macOS Apple Silicon（旧版）", "darwin-x86_64": "macOS Intel（旧版）", "linux-x86_64": "Linux x64" };
 let previewUrls = [], previewTimer, previewIndex = 0, previewRunning = false, previewRequest = 0;
 let previewController, previewCancel, previewLoading = false;
@@ -235,7 +236,7 @@ async function run(callback) {
     working = false; buttons.forEach((button) => { button.disabled = false; });
     $("#new-action").disabled = !state?.characters.some((item) => item.id === selectedId);
     $("#preview-toggle").disabled = previewLoading || (!previewUrls.length && !editingAction && !$("#action-form").elements.file.files[0]);
-    $("#publish-content").disabled = !state || !hasDraft();
+    document.querySelectorAll("[data-publish-content]").forEach((button) => { button.disabled = !state || !hasDraft(); });
     for (const field of ["wechatQr", "qqQr"]) $(`[data-contact="${field}"] .contact-remove`).disabled = $(`#developer-${field}`).hidden && !$("#developer-form").elements[field].files[0];
     if (!$("#action-form").hidden) {
       const form = $("#action-form");
@@ -322,7 +323,8 @@ function render() {
   $("#published-at").textContent = `已发布 ${state.catalog.characters.length} 个角色`;
   $("#draft-status").textContent = hasDraft() ? "有未发布修改" : "已与发布内容同步";
   $("#draft-status").className = `badge${hasDraft() ? " draft" : ""}`;
-  $("#publish-content").disabled = !hasDraft();
+  document.querySelectorAll("[data-publish-content]").forEach((button) => { button.disabled = !hasDraft(); });
+  renderQuotes();
   const list = $("#character-list");
   list.replaceChildren();
   for (const character of state.characters) {
@@ -604,7 +606,6 @@ function openCharacter(character) {
   form.elements.id.value = character?.id || "";
   form.elements.id.readOnly = !!character;
   form.elements.name.value = character?.name || "";
-  form.elements.shareQuotes.value = (character?.shareQuotes ?? []).join("\n");
   form.elements.gender.value = character?.gender || "male";
   form.elements.enabled.checked = character?.enabled ?? true;
   form.elements.accessMode.value = character?.accessMode || (character?.restricted ? "invite" : "public");
@@ -732,7 +733,7 @@ $("#copy-invitation").addEventListener("click", () => run(async () => {
 $("#character-form").addEventListener("submit", (event) => { event.preventDefault(); const form = event.currentTarget; run(async () => {
   const id = form.elements.id.value;
   if (!editingCharacter && state.characters.some((item) => item.id === id)) throw new Error("该角色标识已存在");
-  await request(`/characters/${id}`, "PUT", { name: form.elements.name.value, gender: form.elements.gender.value, enabled: form.elements.enabled.checked, accessMode: form.elements.accessMode.value, shareQuotes: parseShareQuotes(form.elements.shareQuotes.value, form.elements.quoteSeparator.value) });
+  await request(`/characters/${id}`, "PUT", { name: form.elements.name.value, gender: form.elements.gender.value, enabled: form.elements.enabled.checked, accessMode: form.elements.accessMode.value });
   selectedId = id; $("#character-dialog").close(); await refresh(); notify("角色已保存，发布后生效");
 }); });
 /** Confirm deletion from either the character detail or its edit dialog. */
@@ -775,20 +776,67 @@ function parseShareQuotes(value, separator = "newline") {
   const delimiters = { newline: /\r?\n/, comma: /[\r\n,，]+/, semicolon: /[\r\n;；]+/, pipe: /[\r\n|]+/ };
   return value.split(delimiters[separator] || delimiters.newline).map(line => line.trim()).filter(Boolean);
 }
-$("#edit-share-quotes").addEventListener("click", () => {
-  $("#share-quotes-form").reset();
-  $("#share-quotes-form").elements.shareQuotes.value = (state.shareQuotes ?? []).join("\n");
+/** Read the selected draft without mixing common and character quotes. */
+function selectedQuotes() { return (quoteScope ? state.characters.find((item) => item.id === quoteScope)?.shareQuotes : state.shareQuotes) ?? []; }
+/** Render individual quotes using the same workbench controls as other resources. */
+function renderQuotes() {
+  if (quoteScope && !state.characters.some((item) => item.id === quoteScope)) quoteScope = "";
+  const scope = $("#quote-scope"); scope.replaceChildren();
+  const common = node("option", "公用语录"); common.value = ""; scope.append(common);
+  for (const character of state.characters) { const option = node("option", character.name); option.value = character.id; scope.append(option); }
+  scope.value = quoteScope;
+  const quotes = selectedQuotes();
+  $("#quote-count").textContent = `${quotes.length} 条`;
+  $("#quote-fallback").textContent = quoteScope ? "未设置专属语录时使用公用语录" : "未设置公用语录时使用内置语录";
+  $("#quote-draft-status").textContent = $("#draft-status").textContent;
+  $("#quote-draft-status").className = $("#draft-status").className;
+  const list = $("#quote-list"); list.replaceChildren();
+  if (!quotes.length) list.append(node("p", "暂无语录", "empty"));
+  quotes.forEach((quote, index) => {
+    const row = node("article", undefined, "quote-row"); row.setAttribute("role", "listitem");
+    const copy = node("p", quote, "quote-copy");
+    const commands = node("div", undefined, "commands");
+    const edit = command("", () => openQuote(index), "icon", "edit");
+    edit.title = `编辑第${index + 1}条语录`; edit.setAttribute("aria-label", edit.title);
+    const remove = command("", () => run(async () => {
+      if (!confirm("删除这条语录？发布资源后生效。")) return;
+      const next = [...selectedQuotes()]; next.splice(index, 1); await saveQuotes(next);
+    }), "icon danger", "trash");
+    remove.title = `删除第${index + 1}条语录`; remove.setAttribute("aria-label", remove.title);
+    commands.append(edit, remove); row.append(node("span", String(index + 1), "quote-number"), copy, commands); list.append(row);
+  });
+}
+/** Edit one quote or append a batch without replacing the other entries. */
+function openQuote(index = -1) {
+  editingQuote = index;
+  const form = $("#share-quotes-form"); form.reset();
+  form.elements.shareQuotes.value = index < 0 ? "" : selectedQuotes()[index];
+  $("#quote-dialog-title").textContent = index < 0 ? "批量添加语录" : "编辑语录";
+  $("#quote-dialog-scope").textContent = $("#quote-scope").selectedOptions[0].textContent;
+  $("#quote-separator-field").hidden = index >= 0;
   $("#share-quotes-dialog").showModal();
-});
+}
+/** Persist the chosen quote draft through the existing authenticated endpoints. */
+async function saveQuotes(shareQuotes) {
+  if (quoteScope) {
+    const character = state.characters.find((item) => item.id === quoteScope);
+    await request(`/characters/${quoteScope}`, "PUT", { name: character.name, gender: character.gender, enabled: character.enabled, accessMode: character.accessMode || (character.restricted ? "invite" : "public"), shareQuotes });
+  } else await request("/share-quotes", "PUT", { shareQuotes });
+  await refresh(); notify("语录已保存，发布后生效");
+}
+$("#quote-scope").addEventListener("change", (event) => { quoteScope = event.target.value; renderQuotes(); });
+$("#add-quotes").addEventListener("click", () => openQuote());
 $("#share-quotes-form").addEventListener("submit", (event) => { event.preventDefault(); const form = event.currentTarget; run(async () => {
-  await request("/share-quotes", "PUT", { shareQuotes: parseShareQuotes(form.elements.shareQuotes.value, form.elements.quoteSeparator.value) });
-  $("#share-quotes-dialog").close(); await refresh(); notify("语录已保存，发布后生效");
+  const next = [...selectedQuotes()];
+  if (editingQuote >= 0) { const quote = form.elements.shareQuotes.value.trim(); if (!quote || /[\r\n]/.test(quote)) throw new Error("每条语录请使用一段文字，不要换行"); next[editingQuote] = quote; }
+  else { const quotes = parseShareQuotes(form.elements.shareQuotes.value, form.elements.quoteSeparator.value); if (!quotes.length) throw new Error("请输入语录"); next.push(...quotes); }
+  await saveQuotes(next); $("#share-quotes-dialog").close();
 }); });
-$("#publish-content").addEventListener("click", () => run(async () => {
+document.querySelectorAll("[data-publish-content]").forEach((button) => button.addEventListener("click", () => run(async () => {
   if (!hasDraft()) return;
   if (!confirm("发布角色、动作和分享语录？在线桌面端将自动同步更新。")) return;
   await request("/publish", "POST"); await refresh(); notify("角色资源已发布");
-}));
+})));
 $("#new-release").addEventListener("click", () => openRelease());
 $("#release-form").elements.platform.addEventListener("change", () => { $("#release-form").elements.file.value = ""; $("#release-form").elements.installer.value = ""; clearReleaseSignature(); updateReleaseFileType(); });
 $("#release-form").elements.file.addEventListener("change", () => { clearReleaseSignature(); updateReleaseFileType(); });

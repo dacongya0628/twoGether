@@ -52,7 +52,7 @@ test("invalid quotes are rejected without mutating existing drafts", () => {
 test("batch paste accepts selected delimiters, preserves sentence commas and has no quote count cap", () => {
   const source = fs.readFileSync(path.resolve(__dirname, "../apps/say/admin/admin.js"), "utf8");
   const start = source.indexOf("function parseShareQuotes(");
-  const end = source.indexOf('$("#edit-share-quotes")', start);
+  const end = source.indexOf('/** Read the selected draft', start);
   const context = {};
   vm.runInNewContext(source.slice(start, end), context);
   for (const [input, separator, expected] of [
