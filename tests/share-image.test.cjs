@@ -10,7 +10,7 @@ test("share poster uses the selected partner name and keeps the missing-partner 
   const lines = source.match(/^    const nameLines = .+$/m)?.[0];
   assert(name && lines);
   for (const partner of [{ label: "Actual partner" }, undefined]) {
-    const context = { partner, ctx: {}, wrapShareText: (_ctx, text) => [text], result: null };
+    const context = { partner, copy: { width: 270 }, ctx: {}, wrapShareText: (_ctx, text) => [text], result: null };
     vm.runInNewContext(`${name}\n${lines}\nresult = nameLines.join("");`, context, { timeout: 1000 });
     assert.equal(context.result, partner?.label || "\u672a\u9009\u62e9\u4f19\u4f34");
   }
