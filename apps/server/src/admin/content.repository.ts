@@ -67,6 +67,7 @@ export class ContentRepository {
       id: item.id, name: item.name, gender: item.gender as ContentCharacter["gender"], enabled: item.enabled,
       restricted: item.restricted,
       accessMode: item.accessMode as ContentCharacter["accessMode"],
+      shareQuotes: (item.shareQuotes ?? []) as string[],
       ...(item.defaultActionId ? { defaultActionId: item.defaultActionId } : {}),
       actions: item.actions.map(({ stage: _stage, characterId: _characterId, sortOrder: _order, ...action }) => action),
     }));
@@ -89,7 +90,8 @@ export class ContentRepository {
     }
     return {
       characters: convert("draft"),
-      catalog: { revision: settings.contentRevision, characters: convert("published") },
+      shareQuotes: (settings.shareQuotes ?? []) as string[],
+      catalog: { revision: settings.contentRevision, shareQuotes: (settings.publishedShareQuotes ?? []) as string[], characters: convert("published") },
       releases: releases.map(({ sortOrder: _order, installerUrl, publishedAt, createdAt, ...item }) => ({
         ...item, createdAt: createdAt.toISOString(),
         ...(installerUrl ? { installerUrl } : {}), ...(publishedAt ? { publishedAt: publishedAt.toISOString() } : {}),
@@ -102,9 +104,10 @@ export class ContentRepository {
 
   /** Persist individual business fields rather than storing the old state as a JSON blob. */
   private async save(tx: Prisma.TransactionClient, before: AdminState | null, state: AdminState): Promise<void> {
-    if (!before || before.instructions !== state.instructions || before.catalog.revision !== state.catalog.revision || !isDeepStrictEqual(before.developer, state.developer)) {
+    if (!before || before.instructions !== state.instructions || before.catalog.revision !== state.catalog.revision || !isDeepStrictEqual(before.developer, state.developer) || !isDeepStrictEqual(before.shareQuotes, state.shareQuotes)) {
       await tx.siteSettings.update({ where: { id: 1 }, data: {
         initialized: true, contentRevision: state.catalog.revision, instructions: state.instructions,
+        shareQuotes: state.shareQuotes ?? [], publishedShareQuotes: state.catalog.shareQuotes ?? [],
         developerName: state.developer.name, developerEmail: state.developer.email,
         wechatQr: state.developer.wechatQr, qqQr: state.developer.qqQr,
       } });
@@ -119,7 +122,7 @@ export class ContentRepository {
         const oldIndex = previous.findIndex((item) => item.id === character.id);
         const old = previous[oldIndex];
         const { actions, defaultActionId, ...fields } = character;
-        const data = { ...fields, restricted: fields.restricted ?? false, accessMode: fields.accessMode ?? (fields.restricted ? "invite" : "public"), defaultActionId: defaultActionId ?? null, sortOrder };
+        const data = { ...fields, shareQuotes: fields.shareQuotes ?? [], restricted: fields.restricted ?? false, accessMode: fields.accessMode ?? (fields.restricted ? "invite" : "public"), defaultActionId: defaultActionId ?? null, sortOrder };
         if (!old || oldIndex !== sortOrder || !isDeepStrictEqual({ ...old, actions: [] }, { ...character, actions: [] })) {
           await tx.contentCharacter.upsert({ where: { stage_id: { stage, id: character.id } }, create: { stage, ...data }, update: data });
         }

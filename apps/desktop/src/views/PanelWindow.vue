@@ -6,14 +6,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { emit, emitTo, listen } from "@tauri-apps/api/event";
 import QRCode from "qrcode";
-import { Bell, Check, Clock, Copy, Eye, EyeOff, Hand, Heart, Inbox, Info, LockKeyhole, MessageCircle, Plus, RefreshCw, Send, Settings, Smile, Trash2, Users, X } from "lucide-vue-next";
+import { Bell, Check, Clock, Copy, Download, Eye, EyeOff, Hand, Heart, Inbox, Info, LockKeyhole, MessageCircle, Plus, RefreshCw, Send, Settings, Smile, Trash2, Users, X } from "lucide-vue-next";
 import { CHARACTER_FPS, getAction, getActions, getCharacters, getDefaultAction, type ActionId, type CharacterId } from "../character/animations";
 import { clearUnusedContent, contentNotice, contentProgress, dismissContentNotice, getContentCacheUsage, restoreContent, syncContent, type ContentCacheUsage, type ContentProgress } from "../character/content";
 import WeekdayPicker from "../components/WeekdayPicker.vue";
 import LocalCharacters from "../components/LocalCharacters.vue";
 import { localCharacters } from "../character/local-characters";
 import { ensureInboxCode, loadPetState, savePetState } from "../desktop/storage";
-import { connectDesktopUser, desktopUser, loadDesktopUser, saveNickname, startDesktopPresence } from "../desktop/user";
+import { connectDesktopUser, desktopUser, loadDesktopUser, saveNickname } from "../desktop/user";
 import { applicationResults, readApplicationResult, restoreApplicationResults, syncApplicationResults, type ApplicationResult } from "../desktop/application-results";
 import {
   emitAction,
@@ -62,6 +62,9 @@ const nicknameDraft = ref("");
 const nicknameStatus = ref("");
 const nicknameBusy = ref(false);
 const userCodeCopied = ref(false);
+const reportUsage = ref(false);
+const reportingBusy = ref(false);
+const reportingStatus = ref("");
 const onboardingComplete = ref(true);
 const selfTestStage = ref<"idle" | "sending" | "waiting" | "received" | "error">("idle");
 const selfTestStatus = ref("");
@@ -648,8 +651,9 @@ const SHARE_WARM_LINES = [
 ];
 
 /** Pick one warm line for this poster. */
-function pickShareWarmLine() {
-  return SHARE_WARM_LINES[Math.floor(Math.random() * SHARE_WARM_LINES.length)] || SHARE_WARM_LINES[0];
+function pickShareWarmLine(quotes?: string[]) {
+  const lines = quotes?.length ? quotes : SHARE_WARM_LINES;
+  return lines[Math.floor(Math.random() * lines.length)] || SHARE_WARM_LINES[0];
 }
 
 /** Wrap poster copy for up to maxLines (Chinese-friendly by character). */
@@ -673,11 +677,13 @@ function wrapShareText(ctx: CanvasRenderingContext2D, text: string, maxWidth: nu
   });
   if (forced.length <= maxLines) return forced;
   const kept = forced.slice(0, maxLines);
-  kept[maxLines - 1] = `${kept[maxLines - 1].replace(/…$/, "")}…`;
+  let last = kept[maxLines - 1].replace(/…$/, "");
+  while (last && ctx.measureText(`${last}…`).width > maxWidth) last = Array.from(last).slice(0, -1).join("");
+  kept[maxLines - 1] = `${last}…`;
   return kept;
 }
 
-/** Build an editorial-style 4:5 daily share image without card sections. */
+/** Build a 2:3 daily share image with separate bounds for copy, character, apps and footer. */
 async function buildShareImage() {
   if (shareBusy.value) return;
   if (!activityStats.value) {
@@ -701,7 +707,7 @@ async function buildShareImage() {
     }
     const W = canvas.width;
     const H = canvas.height;
-    const warm = pickShareWarmLine();
+    const warm = pickShareWarmLine(partner?.shareQuotes);
     const downloadUrl = sayPageBase.replace(/\/$/, "");
     const name = partner?.label || "未选择伙伴";
 
@@ -733,7 +739,6 @@ async function buildShareImage() {
     ctx.textAlign = "right";
     ctx.fillText(new Date().toLocaleDateString("zh-CN"), W - 40, 50);
     ctx.textAlign = "left";
-;
     ctx.fillStyle = "#8d6270";
     ctx.font = "600 20px Microsoft YaHei, sans-serif";
     ctx.fillText("今日陪伴记录", 48, 125);
@@ -741,20 +746,19 @@ async function buildShareImage() {
     ctx.textAlign = "left";
     ctx.fillStyle = "#2a252c";
     ctx.font = "800 30px Microsoft YaHei, sans-serif";
-    // const nameLines = wrapShareText(ctx, name, 270, 2);
-    const nameLines = wrapShareText(ctx, "这里是角色的名字哦", 270, 2);
+    const nameLines = wrapShareText(ctx, name, 270, 2);
     let textY = 170;
     for (const line of nameLines) {
       ctx.fillText(line, 48, textY);
       textY += 40;
     }
     ctx.fillStyle = "#a44465";
-    ctx.font = "700 30px Microsoft YaHei, sans-serif";
-    const warmLines = wrapShareText(ctx, `“${warm}”`, 360, 2);
+    ctx.font = "700 24px Microsoft YaHei, sans-serif";
+    const warmLines = wrapShareText(ctx, `“${warm}”`, 270, 2);
     textY += 10;
     for (const line of warmLines) {
       ctx.fillText(line, 48, textY);
-      textY += 45;
+      textY += 36;
     }
 
     textY = 340;
@@ -762,8 +766,9 @@ async function buildShareImage() {
     ctx.font = "400 16px Microsoft YaHei, sans-serif";
     ctx.fillText("今天也在身边陪着你", 48, textY);
 
-    const heroBox = 450;
-    const heroTop = -30;
+    const heroBox = 340;
+    const heroTop = 76;
+    const heroLeft = W - 48 - heroBox;
     const localFrame = characterId.value
       ? getAction(getDefaultAction(characterId.value), characterId.value).frames[0]
       : "";
@@ -771,14 +776,14 @@ async function buildShareImage() {
     if (preview) {
       const image = await loadShareImage(preview);
       if (image) {
-        const scale = Math.min(heroBox / image.width, heroBox / image.height, 1);
+        const scale = Math.min(heroBox / image.width, heroBox / image.height);
         const drawW = Math.max(1, Math.round(image.width * scale));
         const drawH = Math.max(1, Math.round(image.height * scale));
         ctx.save();
         ctx.shadowColor = "rgba(115, 55, 77, 0.18)";
         ctx.shadowBlur = 22;
         ctx.shadowOffsetY = 12;
-        ctx.drawImage(image, 344 + Math.round((heroBox - drawW) / 2), heroTop + Math.round((heroBox - drawH) / 2), drawW, drawH);
+        ctx.drawImage(image, heroLeft + Math.round((heroBox - drawW) / 2), heroTop + Math.round((heroBox - drawH) / 2), drawW, drawH);
         ctx.restore();
         image.close();
       } else {
@@ -796,12 +801,12 @@ async function buildShareImage() {
       ctx.textAlign = "left";
     }
 
-    const qrSize = 48;
+    const qrSize = 74;
     const cols = 5;
-    const iconSize = 50;
-    const gapX = 60;
-    const rowGap = 120;
-    const durationH = 30;
+    const iconSize = 48;
+    const gapX = 62;
+    const rowGap = 134;
+    const durationH = 24;
     const blurbY = H - 24;
     const allApps = activityStats.value.appUsageEnabled ? rankedApps.value : [];
     const slotCount = 10;
@@ -839,17 +844,27 @@ async function buildShareImage() {
       ctx.fillText(item.label, cx, statsY);
       ctx.fillStyle = "#a44465";
       ctx.font = "700 25px Microsoft YaHei, sans-serif";
+      for (let size = 24; ctx.measureText(item.value).width > colW - 24 && size >= 14; size -= 1) ctx.font = `700 ${size}px Microsoft YaHei, sans-serif`;
       ctx.fillText(item.value, cx, statsY + 45);
     });
 
-    y += 120;
+    y += 128;
     ctx.textAlign = "left";
     ctx.fillStyle = "#6f4b59";
     ctx.font = "700 18px Microsoft YaHei, sans-serif";
-    ctx.fillText(allApps.length ? "今日软件使用时长" : "开启软件统计后显示常用应用", 48, y);
-    const iconY = y + 50;
+    ctx.fillText("今日使用", 48, y);
+    const iconY = y + 48;
     const gridW = cols * iconSize + (cols - 1) * gapX;
     const gridLeft = Math.round((W - gridW) / 2);
+    const iconImages = await Promise.all(visibleApps.map((item) => {
+      const src = item.path ? appIcons.value[item.path] : "";
+      return src ? loadShareImage(src) : null;
+    }));
+    if (!cells.length) {
+      ctx.fillStyle = "#8f7e8c";
+      ctx.font = "400 16px Microsoft YaHei, sans-serif";
+      ctx.fillText(activityStats.value.appUsageEnabled ? "今天还没有软件使用记录" : "软件统计未开启", 48, iconY + 24);
+    }
     for (let i = 0; i < cells.length; i += 1) {
       const col = i % cols;
       const row = Math.floor(i / cols);
@@ -862,11 +877,10 @@ async function buildShareImage() {
         ctx.textAlign = "center";
         ctx.fillStyle = "#a44465";
         ctx.font = "700 16px Microsoft YaHei, sans-serif";
-        ctx.fillText(`+${entry.count}`, cx, cy + 20);
+        ctx.fillText(`+${entry.count}`, cx, cy + 6);
         continue;
       }
-      const iconSrc = entry.item.path ? appIcons.value[entry.item.path] : "";
-      const image = iconSrc ? await loadShareImage(iconSrc) : null;
+      const image = iconImages[i];
       if (image) {
         ctx.save();
         ctx.beginPath();
@@ -875,6 +889,14 @@ async function buildShareImage() {
         ctx.drawImage(image, x, cellY, iconSize, iconSize);
         ctx.restore();
         image.close();
+      } else {
+        ctx.fillStyle = "#f3dce1";
+        pathRoundRect(ctx, x, cellY, iconSize, iconSize, 8);
+        ctx.fill();
+        ctx.fillStyle = "#8d6270";
+        ctx.font = "600 20px Microsoft YaHei, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(Array.from(entry.item.name)[0] || "·", cx, cy + 7);
       }
       ctx.textAlign = "center";
       ctx.fillStyle = "#8f7e8c";
@@ -882,11 +904,11 @@ async function buildShareImage() {
       ctx.fillText(formatCompactDuration(entry.item.ms), cx, cellY + iconSize + durationH);
     }
 
-    const stampTop = H - 112;
+    const stampTop = H - 146;
     const footerY = stampTop;
     const qrDataUrl = await QRCode.toDataURL(downloadUrl, {
-      width: 72,
-      margin: 0,
+      width: qrSize * 2,
+      margin: 2,
       color: { dark: "#5a4a52", light: "#ffffff" },
     });
     const qr = await loadShareImage(qrDataUrl);
@@ -895,16 +917,16 @@ async function buildShareImage() {
     const ver = `v${appVersion.value || "—"}`;
     let nameLine = devName;
     let subLine = `${devEmail} · ${ver}`;
-    const textMax = W - 170;
-    ctx.font = "700 14px Microsoft YaHei, sans-serif";
-    while (nameLine.length > 1 && ctx.measureText(nameLine).width > textMax) nameLine = `${nameLine.slice(0, -1)}…`;
-    ctx.font = "400 12px Microsoft YaHei, sans-serif";
-    while (subLine.length > 8 && ctx.measureText(subLine).width > textMax) subLine = `${subLine.slice(0, -2)}…`;
-    ctx.font = "700 14px Microsoft YaHei, sans-serif";
-    const nameW = ctx.measureText(nameLine).width;
-    ctx.font = "400 12px Microsoft YaHei, sans-serif";
-    const subW = ctx.measureText(subLine).width;
     const footerGap = 18;
+    const textMax = W - 96 - qrSize - footerGap;
+    ctx.font = "700 16px Microsoft YaHei, sans-serif";
+    while (nameLine.length > 1 && ctx.measureText(nameLine).width > textMax) nameLine = `${nameLine.slice(0, -2)}…`;
+    ctx.font = "400 14px Microsoft YaHei, sans-serif";
+    while (subLine.length > 8 && ctx.measureText(subLine).width > textMax) subLine = `${subLine.slice(0, -2)}…`;
+    ctx.font = "700 16px Microsoft YaHei, sans-serif";
+    const nameW = ctx.measureText(nameLine).width;
+    ctx.font = "400 14px Microsoft YaHei, sans-serif";
+    const subW = ctx.measureText(subLine).width;
     const footerW = qrSize + footerGap + Math.max(nameW, subW);
     const footerLeft = Math.round((W - footerW) / 2);
     if (qr) {
@@ -921,7 +943,7 @@ async function buildShareImage() {
     ctx.font = "700 16px Microsoft YaHei, sans-serif";
     ctx.fillText(nameLine, textX, textMidY - 8);
     ctx.fillStyle = "#8f7e8c";
-    ctx.font = "400 16px Microsoft YaHei, sans-serif";
+    ctx.font = "400 14px Microsoft YaHei, sans-serif";
     ctx.fillText(subLine, textX, textMidY + 20);
 
     ctx.textAlign = "center";
@@ -977,7 +999,6 @@ async function onClearMails() {
 
 onMounted(async () => {
   await loadDesktopUser();
-  startDesktopPresence();
   await restoreApplicationResults();
   unlistenResults = await listen("twogether://applications/updated", () => { void restoreApplicationResults(); void refreshDiscovery(); });
   void syncApplicationResults().catch(() => {});
@@ -985,6 +1006,7 @@ onMounted(async () => {
   void refreshStatistics();
   void refreshDeveloper();
   const state = await loadPetState();
+  reportUsage.value = state.reportUsage;
   unlistenUpdate = await listen<UpdateProgress>(EVENT_UPDATE_PROGRESS, ({ payload }) => { updateProgress.value = payload; });
   await emitTo("pet", EVENT_UPDATE_QUERY, null);
   quietHours.value = state.quietHours;
@@ -1165,6 +1187,22 @@ async function persistReminders() {
   reminders.value = next;
   await savePetState({ reminders: next });
   await emitReminders(next);
+}
+
+/** Persist the independent usage-reporting preference without changing local statistics. */
+async function onReportingChange(event: Event) {
+  const enabled = (event.target as HTMLInputElement).checked;
+  reportingBusy.value = true;
+  reportingStatus.value = "";
+  try {
+    await savePetState({ reportUsage: enabled });
+    reportUsage.value = enabled;
+  } catch {
+    reportingStatus.value = "设置保存失败，请重试";
+  } finally {
+    (event.target as HTMLInputElement).checked = reportUsage.value;
+    reportingBusy.value = false;
+  }
 }
 
 /** Remove a built-in reminder permanently from local settings. */
@@ -1528,7 +1566,7 @@ async function openSharePage() {
             <div><dt>连续陪伴</dt><dd>{{ activityStats ? `${activityStats.streakDays} 天` : "—" }}</dd></div>
             <div><dt>累计陪伴</dt><dd>{{ activityTotal }}</dd></div>
           </dl>
-          <p class="status">当天陪伴满 1 分钟才计入连续天数；历史最多保留约 400 天，仅存本机。</p>
+          <p class="status">当天陪伴满 1 分钟计入使用天数；历史明细最多保留 400 天，长期累计单独保存在本机。</p>
         </section>
         <section class="section" aria-label="输入统计">
           <div class="section-heading"><h2>输入统计</h2><span class="tag" :class="{ mint: activityStats?.keyboardStatus === 'listening' }">{{ activityInputStatus }}</span></div>
@@ -1558,10 +1596,9 @@ async function openSharePage() {
         </section>
         <section class="section" aria-label="分享图">
           <div class="section-heading"><h2>分享图</h2><span class="tag">仅本机</span></div>
-          <p class="status">封面式海报：软件最多 10 个（一行 5）；底部署名+产品宣传句。</p>
           <div class="cache-actions">
             <button type="button" class="button primary" :disabled="!activityStats || shareBusy" @click="buildShareImage"><Heart :size="16" />{{ shareBusy ? "生成中…" : "生成分享图" }}</button>
-            <button type="button" class="button" :disabled="!sharePreview || shareBusy" @click="downloadShareImage"><Copy :size="16" />保存图片</button>
+            <button type="button" class="button" :disabled="!sharePreview || shareBusy" @click="downloadShareImage"><Download :size="16" />保存图片</button>
           </div>
           <p v-if="shareStatus" class="status" role="status">{{ shareStatus }}</p>
           <figure v-if="sharePreview" class="share-preview"><img :src="sharePreview" alt="今日陪伴分享图预览" /></figure>
@@ -1571,13 +1608,19 @@ async function openSharePage() {
       <div v-show="activeTab === 'settings'" class="page-content">
         <section class="section">
           <div class="section-heading"><h2>我的身份</h2><span v-if="desktopUser?.code" class="tag" :class="{ mint: desktopUser.enabled }">{{ desktopUser.enabled ? '已识别' : '受限资源已停用' }}</span></div>
-          <div class="setting-row"><span>用户码</span><div class="commands"><code>{{ desktopUser?.code || '首次联网后自动分配' }}</code><button type="button" class="icon-button" title="复制用户码" aria-label="复制用户码" :disabled="!desktopUser?.code" @click="copyUserCode"><Check v-if="userCodeCopied" :size="16" /><Copy v-else :size="16" /></button></div></div>
+          <div class="setting-row"><span>用户码</span><div class="user-code"><code>{{ desktopUser?.code || '首次联网后自动分配' }}</code><button type="button" class="icon-button" title="复制用户码" aria-label="复制用户码" :disabled="!desktopUser?.code" @click="copyUserCode"><Check v-if="userCodeCopied" :size="16" /><Copy v-else :size="16" /></button></div></div>
           <form @submit.prevent="updateNickname"><label class="field">用户昵称<input v-model="nicknameDraft" maxlength="20" required :disabled="nicknameBusy" /></label><button type="submit" class="button" :disabled="nicknameBusy || !nicknameDraft.trim()"><Check :size="16" />{{ nicknameBusy ? '保存中…' : '保存昵称' }}</button></form>
           <p v-if="nicknameStatus" class="status" role="status">{{ nicknameStatus }}</p>
         </section>
         <section class="section">
           <div class="section-heading"><h2>启动设置</h2></div>
           <label class="setting-row"><span>开机自启</span><input v-model="autoStart" class="toggle" type="checkbox" @change="onAutoStartChange" /></label>
+        </section>
+        <section class="section" aria-label="隐私设置">
+          <div class="section-heading"><h2>隐私设置</h2></div>
+          <label class="setting-row"><span>上报累计使用信息</span><input class="toggle" type="checkbox" :checked="reportUsage" :disabled="reportingBusy" @change="onReportingChange" /></label>
+          <p class="status">默认关闭。开启后向服务器上报累计陪伴时长与使用天数，不包含按键、鼠标或软件明细。关闭后保留服务器已有汇总；在线状态、版本和系统信息仍会更新。</p>
+          <p v-if="reportingStatus" class="status error" role="status">{{ reportingStatus }}</p>
         </section>
         <section class="section" aria-label="角色资源缓存">
           <div class="section-heading"><h2>角色资源缓存</h2><span class="tag">{{ cacheUsage ? updateBytes(cacheUsage.totalBytes) : '读取不可用' }}</span></div>
@@ -1722,6 +1765,8 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
 .slider-row input { width: 100%; accent-color: #c57591; }
 .slider-row output { color: #8f7e8c; font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; }
+.user-code { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.user-code code { min-width: 0; overflow-wrap: anywhere; }
 .cache-usage { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; }
 .cache-usage dt { color: var(--muted); font-size: 11px; }
 .cache-usage dd { margin: 6px 0 0; font-weight: 600; overflow-wrap: anywhere; }
@@ -1765,7 +1810,8 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
 }
 .share-preview { margin: 12px 0 0; }
 .share-preview img { width: min(100%, 360px); border: 1px solid var(--line, #f0d4de); border-radius: 12px; background: #fff; }
-.cache-actions { display: flex; flex-wrap: wrap; gap: 0 10px; }
+.cache-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.cache-actions > .button { margin-top: 0; }
 .toggle { appearance: none; width: 32px; height: 19px; flex: 0 0 32px; margin: 0; border-radius: 12px; border: 1px solid #d8d5dd; background: #e8e5eb; cursor: pointer; transition: background .15s; }
 .toggle::before { content: ""; display: block; width: 13px; height: 13px; margin: 2px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px #0001; transition: transform .15s; }
 .toggle:checked { background: #bd718d; border-color: #bd718d; }

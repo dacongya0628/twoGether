@@ -298,8 +298,8 @@ function selectedCharacter() { return state.characters.find((item) => item.id ==
 /** Compare only published character data when reporting pending resource changes. */
 function hasDraft() {
   const characters = state.characters.filter((item) => item.enabled).map((item) => ({ ...item, actions: item.actions.filter((action) => action.enabled) }));
-  const fields = ["id", "name", "gender", "enabled", "restricted", "accessMode", "defaultActionId", "actions", "fps", "loop", "sha256", "url", "preview", "frameCount"];
-  return JSON.stringify(characters, fields) !== JSON.stringify(state.catalog.characters, fields);
+  const fields = ["id", "name", "gender", "enabled", "restricted", "accessMode", "defaultActionId", "shareQuotes", "actions", "fps", "loop", "sha256", "url", "preview", "frameCount"];
+  return JSON.stringify(characters, fields) !== JSON.stringify(state.catalog.characters, fields) || JSON.stringify(state.shareQuotes ?? []) !== JSON.stringify(state.catalog.shareQuotes ?? []);
 }
 
 /** Fetch a fresh management snapshot after every successful mutation. */
@@ -604,6 +604,7 @@ function openCharacter(character) {
   form.elements.id.value = character?.id || "";
   form.elements.id.readOnly = !!character;
   form.elements.name.value = character?.name || "";
+  form.elements.shareQuotes.value = (character?.shareQuotes ?? []).join("\n");
   form.elements.gender.value = character?.gender || "male";
   form.elements.enabled.checked = character?.enabled ?? true;
   form.elements.accessMode.value = character?.accessMode || (character?.restricted ? "invite" : "public");
@@ -731,7 +732,7 @@ $("#copy-invitation").addEventListener("click", () => run(async () => {
 $("#character-form").addEventListener("submit", (event) => { event.preventDefault(); const form = event.currentTarget; run(async () => {
   const id = form.elements.id.value;
   if (!editingCharacter && state.characters.some((item) => item.id === id)) throw new Error("该角色标识已存在");
-  await request(`/characters/${id}`, "PUT", { name: form.elements.name.value, gender: form.elements.gender.value, enabled: form.elements.enabled.checked, accessMode: form.elements.accessMode.value });
+  await request(`/characters/${id}`, "PUT", { name: form.elements.name.value, gender: form.elements.gender.value, enabled: form.elements.enabled.checked, accessMode: form.elements.accessMode.value, shareQuotes: parseShareQuotes(form.elements.shareQuotes.value, form.elements.quoteSeparator.value) });
   selectedId = id; $("#character-dialog").close(); await refresh(); notify("角色已保存，发布后生效");
 }); });
 /** Confirm deletion from either the character detail or its edit dialog. */
@@ -769,9 +770,23 @@ $("#action-form").addEventListener("submit", (event) => { event.preventDefault()
   } else await request(`/characters/${selectedId}/actions/${id}`, "PUT", metadata);
   editingAction = id; await refresh(); notify("动作已保存，发布后生效");
 }); });
+/** Split pasted quotes using the selected delimiter while preserving sentence punctuation by default. */
+function parseShareQuotes(value, separator = "newline") {
+  const delimiters = { newline: /\r?\n/, comma: /[\r\n,，]+/, semicolon: /[\r\n;；]+/, pipe: /[\r\n|]+/ };
+  return value.split(delimiters[separator] || delimiters.newline).map(line => line.trim()).filter(Boolean);
+}
+$("#edit-share-quotes").addEventListener("click", () => {
+  $("#share-quotes-form").reset();
+  $("#share-quotes-form").elements.shareQuotes.value = (state.shareQuotes ?? []).join("\n");
+  $("#share-quotes-dialog").showModal();
+});
+$("#share-quotes-form").addEventListener("submit", (event) => { event.preventDefault(); const form = event.currentTarget; run(async () => {
+  await request("/share-quotes", "PUT", { shareQuotes: parseShareQuotes(form.elements.shareQuotes.value, form.elements.quoteSeparator.value) });
+  $("#share-quotes-dialog").close(); await refresh(); notify("语录已保存，发布后生效");
+}); });
 $("#publish-content").addEventListener("click", () => run(async () => {
   if (!hasDraft()) return;
-  if (!confirm("发布有修改的角色和动作？在线桌面端将收到通知并自动同步所选角色。")) return;
+  if (!confirm("发布角色、动作和分享语录？在线桌面端将自动同步更新。")) return;
   await request("/publish", "POST"); await refresh(); notify("角色资源已发布");
 }));
 $("#new-release").addEventListener("click", () => openRelease());

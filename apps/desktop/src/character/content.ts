@@ -18,7 +18,8 @@ interface RemoteAction {
 }
 interface Catalog {
   revision: string;
-  characters: { id: string; name: string; restricted?: boolean; defaultActionId?: string; actions: RemoteAction[]; local?: boolean }[];
+  shareQuotes?: string[];
+  characters: { id: string; name: string; shareQuotes?: string[]; restricted?: boolean; defaultActionId?: string; actions: RemoteAction[]; local?: boolean }[];
 }
 
 export interface ContentProgress {
@@ -141,6 +142,9 @@ export async function clearUnusedContent(characterId: string): Promise<number> {
 /** Constrain remotely supplied identifiers, archive URLs and resource counts. */
 function validate(value: Catalog): Catalog {
   if (!value || typeof value.revision !== "string" || !Array.isArray(value.characters) || value.characters.length > 40) throw new Error("无效的角色目录");
+  for (const quotes of [value.shareQuotes, ...value.characters.map((item) => item.shareQuotes)]) {
+    if (quotes !== undefined && (!Array.isArray(quotes) || quotes.some((line) => typeof line !== "string" || !line.trim() || /[\x00-\x1f\x7f]/.test(line)))) throw new Error("无效的分享语录");
+  }
   const ids = new Set<string>();
   for (const character of value.characters) {
     if (!ID.test(character.id) || ids.has(character.id) || typeof character.name !== "string" || !Array.isArray(character.actions) || !character.actions.length || character.actions.length > 30) throw new Error("无效的角色");
@@ -316,7 +320,7 @@ async function activate(catalog: Catalog, online: boolean, characterId: string, 
   };
   const urls: string[] = [];
   try {
-    const characters: { id: string; name: string; preview?: string; defaultActionId?: string; actions: AnimationConfig[] }[] = [];
+    const characters: { id: string; name: string; preview?: string; shareQuotes?: string[]; defaultActionId?: string; actions: AnimationConfig[] }[] = [];
     for (const character of catalog.characters) {
       const actions: AnimationConfig[] = character.id === selected?.id ? [] : character.actions.map((action) => ({
         actionId: action.id, label: action.name, fps: action.fps, loop: action.loop, durationMs: 0, frames: [],
@@ -353,7 +357,7 @@ async function activate(catalog: Catalog, online: boolean, characterId: string, 
           : character.restricted ? await privatePreview(defaultAction.sha256, false).catch(() => undefined)
           : new URL(`/downloads/content/${defaultAction.sha256}.png`, import.meta.env.VITE_SAY_PAGE_URL ?? apiBaseUrl()).href : undefined;
       if (preview?.startsWith("blob:")) urls.push(preview);
-      characters.push({ id: character.id, name: character.name, preview, defaultActionId: character.defaultActionId ?? "idle", actions });
+      characters.push({ id: character.id, name: character.name, shareQuotes: character.shareQuotes, preview, defaultActionId: character.defaultActionId ?? "idle", actions });
     }
     if (selected && !selected.local) await write("settings", `character:${selected.id}`, selected);
     if (online) await write("settings", "catalog", remoteCatalog);
@@ -362,7 +366,7 @@ async function activate(catalog: Catalog, online: boolean, characterId: string, 
     loadedRevision = revision;
     // Re-decoded frames must restart rendering even when the published hashes are unchanged.
     const playbackRevision = JSON.stringify([selected?.id ?? "", selected, characters.find((item) => item.id === selected?.id)?.actions.map((item) => item.frames[0])]);
-    applyCharacterCatalog(playbackRevision, characters);
+    applyCharacterCatalog(playbackRevision, characters, catalog.shareQuotes);
     const retained = new Set(urls);
     previous.filter((url) => !retained.has(url)).forEach((url) => URL.revokeObjectURL(url));
     const generation = ++previewGeneration;
@@ -378,7 +382,7 @@ async function activate(catalog: Catalog, online: boolean, characterId: string, 
         if (generation !== previewGeneration) { URL.revokeObjectURL(preview); return; }
         choice.preview = preview;
         activeUrls.push(preview);
-        applyCharacterCatalog(playbackRevision, [...characters]);
+        applyCharacterCatalog(playbackRevision, [...characters], catalog.shareQuotes);
       }
     })().catch(() => {});
   } catch (error) {

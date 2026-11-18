@@ -83,6 +83,18 @@ test("automatic desktop identities, grants and protected archives enforce server
     assert.equal((await call("admin/users")).status, 401);
     const sessions = await Promise.all(Array.from({ length: 5 }, () => call("desktop-user/session", "POST", undefined, device)));
     assert(sessions.every(session => session.status === 201), JSON.stringify(sessions));
+    assert.equal((await call("desktop-user/presence", "POST", { totalCompanionMs: 123456, usageDays: 4, appVersion: "0.0.5", platform: "windows" }, device)).status, 201);
+    assert.equal((await call("desktop-user/presence", "POST", { appVersion: "0.0.5", platform: "macos" }, device)).status, 201);
+    const presence = await db.prisma.desktopUser.findUnique({ where: { secretHash: crypto.createHash("sha256").update(device).digest("hex") } });
+    assert.equal(presence.totalCompanionMs, 123456n);
+    assert.equal(presence.usageDays, 4);
+    assert.equal(presence.platform, "macos");
+    assert.equal(presence.appVersion, "0.0.5");
+    assert(Date.now() - presence.lastSeenAt.getTime() < 10_000);
+    assert.equal((await call("desktop-user/presence", "POST", { totalCompanionMs: 2 }, device)).status, 400);
+    assert.equal((await call("desktop-user/presence", "POST", { usageDays: 2 }, device)).status, 400);
+    assert.equal((await call("desktop-user/presence", "POST", { totalCompanionMs: -1, usageDays: 2 }, device)).status, 400);
+    assert.equal((await call("desktop-user/presence", "POST", { appVersion: "0.0.5" })).status, 401);
     assert(sessions.every(session => session.data.code === sessions[0].data.code));
     const profile = sessions[0].data;
     assert.match(profile.code, /^[A-F0-9]{12}$/);

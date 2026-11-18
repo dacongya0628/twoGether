@@ -16,6 +16,7 @@ export interface ContentCharacter {
   gender: "male" | "female";
   enabled: boolean;
   defaultActionId?: string;
+  shareQuotes?: string[];
   restricted?: boolean;
   accessMode?: "public" | "request" | "invite";
   actions: ContentAction[];
@@ -23,6 +24,7 @@ export interface ContentCharacter {
 
 export interface ContentCatalog {
   revision: string;
+  shareQuotes?: string[];
   characters: ContentCharacter[];
 }
 
@@ -48,6 +50,7 @@ export interface DeveloperInfo {
 }
 
 export interface AdminState {
+  shareQuotes?: string[];
   characters: ContentCharacter[];
   catalog: ContentCatalog;
   releases: Release[];

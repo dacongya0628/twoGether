@@ -57,10 +57,11 @@ export class DesktopUsersService {
     if (!user.enabled) throw new UnauthorizedException("用户已停用");
     const totalCompanionMs = Number(body.totalCompanionMs);
     const usageDays = Number(body.usageDays);
-    if (!Number.isFinite(totalCompanionMs) || totalCompanionMs < 0 || totalCompanionMs > Number.MAX_SAFE_INTEGER) {
+    const includesUsage = "totalCompanionMs" in body || "usageDays" in body;
+    if (includesUsage && (!Number.isFinite(totalCompanionMs) || totalCompanionMs < 0 || totalCompanionMs > Number.MAX_SAFE_INTEGER)) {
       throw new BadRequestException("累计陪伴时长不正确");
     }
-    if (!Number.isInteger(usageDays) || usageDays < 0 || usageDays > 100_000) {
+    if (includesUsage && (!Number.isInteger(usageDays) || usageDays < 0 || usageDays > 100_000)) {
       throw new BadRequestException("累计使用天数不正确");
     }
     const appVersion = typeof body.appVersion === "string" ? body.appVersion.trim().slice(0, 32) : "";
@@ -70,8 +71,7 @@ export class DesktopUsersService {
       where: { id: user.id },
       data: {
         lastSeenAt: new Date(),
-        totalCompanionMs: BigInt(Math.floor(totalCompanionMs)),
-        usageDays,
+        ...(includesUsage ? { totalCompanionMs: BigInt(Math.floor(totalCompanionMs)), usageDays } : {}),
         ...(appVersion ? { appVersion } : {}),
         ...(platform ? { platform } : {}),
       },

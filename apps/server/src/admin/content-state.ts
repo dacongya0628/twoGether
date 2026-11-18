@@ -38,6 +38,12 @@ function id(value: unknown): string {
   return result;
 }
 
+/** Reject empty entries and control characters before saving share copy. */
+function shareQuotes(value: unknown): string[] {
+  if (!Array.isArray(value) || value.some((line) => typeof line !== "string" || !line.trim() || /[\x00-\x1f\x7f]/.test(line))) throw new BadRequestException("语录须为非空文字，不能包含控制字符");
+  return value.map((line: string) => line.trim());
+}
+
 /** Apply existing content validation to a single database transaction's detached state. */
 export class ContentState {
   readonly downloads = resolve(process.env.DOWNLOADS_DIR || "../say/downloads");
@@ -235,6 +241,7 @@ export class ContentState {
     let character = this.state.characters.find((item) => item.id === characterId);
     const accessMode = body.accessMode ?? (body.restricted === undefined ? character?.accessMode ?? (character?.restricted ? "invite" : "public") : body.restricted ? "invite" : "public");
     if (!["public", "request", "invite"].includes(String(accessMode))) throw new BadRequestException("角色开放范围不正确");
+    const quotes = body.shareQuotes === undefined ? character?.shareQuotes ?? [] : shareQuotes(body.shareQuotes);
     if (!character) {
       if (this.state.characters.length >= 40) throw new BadRequestException("角色数量上限为40");
       character = { id: characterId, name, gender: body.gender as "male" | "female", enabled: body.enabled, restricted: body.restricted === true, actions: [] };
@@ -242,6 +249,7 @@ export class ContentState {
     } else Object.assign(character, { name, gender: body.gender, enabled: body.enabled, restricted: body.restricted ?? character.restricted ?? false });
     character.accessMode = accessMode as ContentCharacter["accessMode"];
     character.restricted = accessMode !== "public";
+    character.shareQuotes = quotes;
     return character;
   }
 
@@ -329,6 +337,12 @@ export class ContentState {
     }
   }
 
+  /** Save common copy as a draft alongside character changes. */
+  putShareQuotes(body: Record<string, unknown>) {
+    this.state.shareQuotes = shareQuotes(body.shareQuotes);
+    return { shareQuotes: this.state.shareQuotes };
+  }
+
   /** Publish a complete character snapshot with an enabled looping default action. */
   publish() {
     const characters = structuredClone(this.state.characters).filter((item) => item.enabled);
@@ -337,8 +351,9 @@ export class ContentState {
       if (!character.actions.some((item) => item.id === (character.defaultActionId ?? "idle") && item.loop)) throw new BadRequestException(`${character.name} 需要设置一个已启用、循环播放的默认动作`);
     }
     const previous = this.state.catalog.characters;
-    if (isDeepStrictEqual(previous, characters)) return this.catalog();
-    this.state.catalog = { revision: randomUUID(), characters };
+    const quotes = this.state.shareQuotes ?? [];
+    if (isDeepStrictEqual(previous, characters) && isDeepStrictEqual(this.state.catalog.shareQuotes ?? [], quotes)) return this.catalog();
+    this.state.catalog = { revision: randomUUID(), shareQuotes: structuredClone(quotes), characters };
     return this.catalog();
   }
 

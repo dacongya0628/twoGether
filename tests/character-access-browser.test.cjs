@@ -32,6 +32,7 @@ async function fixture() {
         if (command === "plugin:app|version") return "0.0.1";
         if (command === "plugin:autostart|is_enabled") return false;
         if (command === "plugin:dialog|message") return "Yes";
+        if (command === "get_activity_stats") return { companionMs: 60000, totalCompanionMs: 120000, usageDays: 2, streakDays: 2, keyboardEnabled: false, keyboardStatus: "disabled", appUsageEnabled: false, apps: [], keyPresses: 0, mouseClicks: 0 };
         return null;
       },
     };
@@ -65,6 +66,8 @@ async function fixture() {
       let data = {};
       if (p.endsWith("/admin/users/applications/events")) return route.continue();
       if (p.endsWith("/admin/state")) data = state;
+      else if (p.endsWith("/admin/share-quotes")) { state.shareQuotes = body.shareQuotes; data = body; }
+      else if (p.endsWith("/admin/publish")) { state.catalog = { revision: "published", shareQuotes: state.shareQuotes, characters: structuredClone(roles) }; data = state.catalog; }
       else if (p.endsWith("/admin/account")) data = { username: "admin" };
       else if (p.endsWith("/admin/users/applications")) data = [application];
       else if (p.endsWith("/admin/users/applications/application1")) { Object.assign(application, body); push(); data = { ok: true }; }
@@ -90,6 +93,47 @@ async function fixture() {
     close: async () => { await browser.close(); for (const response of streams) response.end(); await new Promise(resolve => eventServer.close(resolve)); },
   };
 }
+
+test("preferences and statistics keep controls separated and visible at desktop and narrow widths", browserTest, async () => {
+  const f = await fixture();
+  try {
+    const page = await f.context.newPage(); await page.goto("http://localhost:5900/?window=panel");
+    await page.getByRole("button", { name: "偏好设置", exact: true }).click();
+    const privacy = page.getByRole("region", { name: "隐私设置" });
+    const toggle = privacy.getByRole("checkbox");
+    await toggle.waitFor(); assert.equal(await toggle.isChecked(), false);
+    await toggle.check(); await page.waitForFunction(() => !document.querySelector('[aria-label="隐私设置"] input').disabled);
+    assert.equal(await toggle.isChecked(), true);
+    await toggle.uncheck();
+    for (const width of [320, 480, 660, 960]) {
+      await page.setViewportSize({ width, height: 900 });
+      const spacing = await page.locator(".user-code").evaluate(item => {
+        const code = item.querySelector("code").getBoundingClientRect(), button = item.querySelector("button").getBoundingClientRect();
+        return { gap: button.left - code.right, buttonWidth: button.width, right: button.right };
+      });
+      assert(spacing.gap >= 9); assert.equal(spacing.buttonWidth, 32); assert(spacing.right <= width);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    }
+    if (process.env.TEST_ARTIFACT_DIR) {
+      await page.setViewportSize({ width: 320, height: 900 });
+      await page.screenshot({ path: path.join(process.env.TEST_ARTIFACT_DIR, "preferences-320.png") });
+    }
+    await page.getByRole("button", { name: "陪伴统计", exact: true }).click();
+    for (const width of [320, 480, 660, 960]) {
+      await page.setViewportSize({ width, height: 900 });
+      const buttons = page.getByRole("region", { name: "分享图" }).getByRole("button");
+      assert.equal(await buttons.count(), 2);
+      assert(await buttons.evaluateAll(items => items.every(item => item.scrollWidth <= item.clientWidth + 1)));
+      const separate = await buttons.evaluateAll(items => {
+        const a = items[0].getBoundingClientRect(), b = items[1].getBoundingClientRect();
+        return b.left >= a.right + 9 || b.top >= a.bottom + 9;
+      });
+      assert(separate); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    }
+    if (process.env.TEST_ARTIFACT_DIR) await page.screenshot({ path: path.join(process.env.TEST_ARTIFACT_DIR, "statistics-960.png") });
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
 
 test("desktop imports, previews, edits and deletes personal characters with a readable tutorial", browserTest, async () => {
   const f = await fixture();
@@ -196,6 +240,52 @@ test("desktop applies under its automatic identity and renders pending, rejected
     await page.getByRole("button", { name: "提交申请", exact: true }).click();
     await page.waitForFunction(() => !document.querySelector("dialog[open]"));
     assert.equal(f.requests.find(item => item.path.endsWith("/invited/apply")).body.inviteCode, `TG-${"1".repeat(32)}`);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test("admin edits common and character share quotes and fits narrow dialogs", browserTest, async () => {
+  const f = await fixture();
+  try {
+    const page = await f.context.newPage(); page.on("dialog", dialog => dialog.accept()); await page.goto(f.adminUrl);
+    await page.locator("#edit-share-quotes").click();
+    const common = page.locator("#share-quotes-dialog");
+    await common.locator('[name="quoteSeparator"]').selectOption("comma");
+    await common.locator("textarea").fill("Common quote，Second quote");
+    for (const width of [1440, 640, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await common.evaluate(item => item.scrollWidth > item.clientWidth + 1 || item.getBoundingClientRect().right > innerWidth + 1), false);
+    }
+    await common.getByRole("button", { name: "保存语录", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('#share-quotes-dialog').open);
+    assert.deepEqual(f.requests.find(item => item.path.endsWith("/share-quotes")).body.shareQuotes, ["Common quote", "Second quote"]);
+    assert.equal(await page.locator("#publish-content").isEnabled(), true);
+    await page.locator("#publish-content").click();
+    await page.waitForFunction(() => document.querySelector('#publish-content').disabled);
+    await page.locator("#edit-share-quotes").click();
+    assert.equal(await common.locator("textarea").inputValue(), "Common quote\nSecond quote");
+    assert.equal(await common.locator('[name="quoteSeparator"]').inputValue(), "newline");
+    await common.getByRole("button", { name: "取消", exact: true }).click();
+    await page.locator("#edit-character").click();
+    const character = page.locator("#character-dialog");
+    await character.locator('[name="quoteSeparator"]').selectOption("semicolon");
+    await character.getByLabel("专属分享语录", { exact: true }).fill("Special quote；Another quote;Third quote");
+    for (const width of [1440, 640, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await character.evaluate(item => item.scrollWidth > item.clientWidth + 1 || item.getBoundingClientRect().right > innerWidth + 1), false);
+    }
+    if (process.env.TEST_ARTIFACT_DIR) await page.screenshot({ path: path.join(process.env.TEST_ARTIFACT_DIR, "character-quotes-320.png") });
+    await character.getByRole("button", { name: "保存角色", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('#character-dialog').open);
+    assert.deepEqual(f.roles[0].shareQuotes, ["Special quote", "Another quote", "Third quote"]);
+    assert.equal(await page.locator("#publish-content").isEnabled(), true);
+    await page.locator("#edit-character").click();
+    assert.equal(await character.locator('[name="shareQuotes"]').inputValue(), "Special quote\nAnother quote\nThird quote");
+    assert.equal(await character.locator('[name="quoteSeparator"]').inputValue(), "newline");
+    await character.locator('[name="shareQuotes"]').fill("");
+    await character.getByRole("button", { name: "保存角色", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('#character-dialog').open);
+    assert.deepEqual(f.roles[0].shareQuotes, []);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

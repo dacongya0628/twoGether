@@ -55,6 +55,9 @@ export class AdminController {
   /** Publish the edited character catalog. */
   @Post("publish") async publish() { return { data: await this.content.publish() }; }
 
+  /** Save common share quotes under the administrator session. */
+  @Put("share-quotes") async shareQuotes(@Body() body: Record<string, unknown>) { return { data: await this.content.putShareQuotes(body) }; }
+
   /** Upload an installer together with its matching updater signature. */
   @Post("releases")
   @UseInterceptors(FileFieldsInterceptor([{ name: "file", maxCount: 1 }, { name: "installer", maxCount: 1 }], { storage, limits: { fileSize: 512 * 1024 * 1024, fields: 8, fieldSize: 16_384, files: 2 } }))

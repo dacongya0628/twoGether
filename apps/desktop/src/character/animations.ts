@@ -10,17 +10,19 @@ export type ActionId = string;
 export type CharacterId = string;
 
 export const contentRevision = shallowRef("");
-const remoteCharacters = shallowRef<{ id: string; name: string; preview?: string; defaultActionId?: ActionId; actions: AnimationConfig[] }[] | null>(null);
+const remoteCharacters = shallowRef<{ id: string; name: string; preview?: string; shareQuotes?: string[]; defaultActionId?: ActionId; actions: AnimationConfig[] }[] | null>(null);
+const commonShareQuotes = shallowRef<string[]>([]);
 
 /** Replace choices after the selected default action has been verified and cached. */
-export function applyCharacterCatalog(revision: string, characters: { id: string; name: string; preview?: string; defaultActionId?: ActionId; actions: AnimationConfig[] }[]) {
+export function applyCharacterCatalog(revision: string, characters: { id: string; name: string; preview?: string; shareQuotes?: string[]; defaultActionId?: ActionId; actions: AnimationConfig[] }[], shareQuotes: string[] = []) {
   remoteCharacters.value = characters;
+  commonShareQuotes.value = shareQuotes;
   contentRevision.value = revision;
 }
 
 /** Build choices only from the published catalog or its last complete offline cache. */
 export function getCharacters() {
-  return remoteCharacters.value?.map((item) => ({ id: item.id, label: item.name, preview: getAction(getDefaultAction(item.id), item.id).frames[0] ?? item.preview })) ?? [];
+  return remoteCharacters.value?.map((item) => ({ id: item.id, label: item.name, shareQuotes: item.shareQuotes?.length ? item.shareQuotes : commonShareQuotes.value, preview: getAction(getDefaultAction(item.id), item.id).frames[0] ?? item.preview })) ?? [];
 }
 
 export interface AnimationConfig {

@@ -2,6 +2,7 @@ import { shallowRef } from "vue";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { apiBaseUrl, apiRequest, IS_TEST_BUILD } from "../api/client";
+import { loadPetState } from "./storage";
 
 interface DesktopUser {
   token: string;
@@ -99,22 +100,28 @@ function detectPlatform(): "windows" | "macos" | "unknown" {
   return "unknown";
 }
 
-/** Push cumulative usage + version/OS and refresh lastSeenAt (online within 2 minutes). */
+/** Refresh online/version/OS; include cumulative usage only when independently opted in. */
 export async function reportDesktopPresence(): Promise<void> {
   if (presenceBusy) return;
   presenceBusy = true;
   try {
-    await connectDesktopUser();
-    const user = await loadDesktopUser();
+    let user = await loadDesktopUser();
+    if (!user.code) {
+      await connectDesktopUser();
+      user = await loadDesktopUser();
+    }
     if (!user.enabled) return;
-    const stats = await invoke<ActivityPresence>("get_activity_stats");
+    const { reportUsage } = await loadPetState();
+    const stats = reportUsage ? await invoke<ActivityPresence>("get_activity_stats") : undefined;
     const appVersion = await getVersion().catch(() => "");
     await apiRequest("/desktop-user/presence", {
       method: "POST",
       token: user.token,
       body: {
-        totalCompanionMs: stats.totalCompanionMs ?? 0,
-        usageDays: stats.usageDays ?? 0,
+        ...(stats && (await loadPetState()).reportUsage ? {
+          totalCompanionMs: stats.totalCompanionMs ?? 0,
+          usageDays: stats.usageDays ?? 0,
+        } : {}),
         appVersion,
         platform: detectPlatform(),
       },
@@ -127,7 +134,7 @@ export async function reportDesktopPresence(): Promise<void> {
   }
 }
 
-/** Start a single process-window presence loop (idempotent per webview). */
+/** Run the presence loop in the persistent pet window; the panel never starts a second loop. */
 export function startDesktopPresence(): void {
   if (presenceTimer) return;
   void reportDesktopPresence();

@@ -28,6 +28,8 @@ export interface PetWindowState {
   updateMode: UpdateMode;
   quietHours: QuietHours;
   onboardingComplete: boolean;
+  /** Share cumulative usage with the server independently of local statistics. */
+  reportUsage: boolean;
 }
 
 const DEFAULT_STATE: PetWindowState = {
@@ -43,6 +45,7 @@ const DEFAULT_STATE: PetWindowState = {
   updateMode: "confirm",
   quietHours: normalizeQuietHours(),
   onboardingComplete: false,
+  reportUsage: false,
 };
 
 const store = new LazyStore(IS_TEST_BUILD ? "pet-settings.dev.json" : "pet-settings.json");
@@ -69,6 +72,7 @@ export async function loadPetState(): Promise<PetWindowState> {
   merged.updateMode = saved?.updateMode === "auto" ? "auto" : "confirm";
   merged.quietHours = normalizeQuietHours(saved?.quietHours);
   merged.onboardingComplete = saved?.onboardingComplete === true;
+  merged.reportUsage = saved?.reportUsage === true;
   return merged;
 }
 

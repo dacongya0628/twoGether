@@ -193,6 +193,8 @@ model SiteSettings {
   id              Int     @id
   initialized     Boolean @default(false)
   contentRevision String  @default("builtin")
+  shareQuotes     Json?
+  publishedShareQuotes Json?
   instructions    String  @db.Text
   developerName   String  @db.VarChar(80)
   developerEmail  String  @db.VarChar(254)
@@ -209,6 +211,7 @@ model ContentCharacter {
   restricted      Boolean         @default(false)
   accessMode      String          @default("public") @db.VarChar(16)
   defaultActionId String?         @db.VarChar(40)
+  shareQuotes     Json?
   sortOrder       Int
   actions         ContentAction[]
 

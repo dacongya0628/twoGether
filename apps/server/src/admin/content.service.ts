@@ -129,6 +129,8 @@ export class ContentService implements OnModuleInit {
   }
   /** Save one draft character. */
   putCharacter(id: string, body: Record<string, unknown>) { return this.run(true, (content) => content.putCharacter(id, body)); }
+  /** Save common share quotes for the next content publication. */
+  putShareQuotes(body: Record<string, unknown>) { return this.run(true, (content) => content.putShareQuotes(body)); }
   /** Remove one draft character. */
   deleteCharacter(id: string) { return this.run(true, (content) => content.deleteCharacter(id)); }
   /** Save validated animation metadata and resource paths. */

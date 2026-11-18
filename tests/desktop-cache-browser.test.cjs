@@ -13,7 +13,7 @@ async function fixture() {
   const instance = await require(process.env.TEST_BROWSER_MODULE).chromium.launch({ headless: true, channel: "msedge" });
   const context = await instance.newContext();
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6XcAAAAASUVORK5CYII=", "base64");
-  const archives = new Map(), downloads = [];
+  const archives = new Map(), downloads = [], presence = [];
   const catalog = { revision: "initial", characters: ["first", "second"].map((id) => {
     const bytes = desktop("fflate").zipSync({ "frame_0000.png": png, "name.txt": Buffer.from(id) });
     const sha256 = createHash("sha256").update(bytes).digest("hex");
@@ -25,6 +25,7 @@ async function fixture() {
   await context.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v1/desktop-user/session") return route.fulfill({ json: { data: { code: "fixture-code", nickname: "fixture-name", enabled: true } } });
+    if (url.pathname === "/api/v1/desktop-user/presence") { presence.push(route.request().postDataJSON()); return route.fulfill({ json: { data: { ok: true } } }); }
     if (url.pathname.includes("/desktop-user/application-results")) {
       if (failResults) return route.fulfill({ status: 503 });
       if (url.pathname.endsWith("/read")) { acknowledgements.push(route.request().postDataJSON()); return route.fulfill({ json: { data: { ok: true } } }); }
@@ -61,6 +62,12 @@ async function fixture() {
     function load(name) {
       if (name === "vue") return Vue;
       if (name === "fflate") return fflate;
+      if (name === "@tauri-apps/api/app") return { getVersion: async () => "0.0.5" };
+      if (name === "@tauri-apps/api/core") return { invoke: async () => {
+        window.statsReads = (window.statsReads || 0) + 1;
+        if (window.statsGate) await window.statsGate;
+        return { totalCompanionMs: 90000, usageDays: 2 };
+      } };
       if (name === "@tauri-apps/plugin-store") return { LazyStore };
       if (loaded[name]) return loaded[name];
       const exports = loaded[name] = {};
@@ -82,8 +89,75 @@ async function fixture() {
       }) }).mount(host);
     };
   ` });
-  return { instance, context, catalog, archives, downloads, png, results, acknowledgements, setResultsFailure(value) { failResults = value; }, setFailure(value) { failDownload = value; }, setPause(value) { pauseDownload = value; } };
+  return { instance, context, catalog, archives, downloads, png, results, acknowledgements, presence, setResultsFailure(value) { failResults = value; }, setFailure(value) { failDownload = value; }, setPause(value) { pauseDownload = value; } };
 }
+
+test("published share quotes synchronize, survive offline restart and clear character overrides", browserTest, async () => {
+  const f = await fixture();
+  try {
+    f.catalog.shareQuotes = ["Common quote"];
+    f.catalog.characters[0].shareQuotes = Array.from({ length: 250 }, (_, i) => `Special quote ${i}`);
+    const expected = [f.catalog.characters[0].shareQuotes, ["Common quote"]];
+    const page = await f.context.newPage(); await page.goto("https://example.test/");
+    await page.evaluate(() => app.syncContent("first"));
+    assert.deepEqual(await page.evaluate(() => app.getCharacters().map(item => item.shareQuotes)), expected);
+    const downloads = f.downloads.length;
+    await page.route("**/api/**", route => route.abort("internetdisconnected"));
+    await page.reload();
+    assert.equal(await page.evaluate(() => app.restoreContent("first")), true);
+    assert.deepEqual(await page.evaluate(() => app.getCharacters().map(item => item.shareQuotes)), expected);
+    await page.unroute("**/api/**");
+    f.catalog.revision = "quotes-only";
+    f.catalog.characters[0].shareQuotes = [];
+    f.catalog.shareQuotes = ["Changed common quote"];
+    await page.evaluate(() => app.syncContent("first"));
+    assert.deepEqual(await page.evaluate(() => app.getCharacters().map(item => item.shareQuotes)), [["Changed common quote"], ["Changed common quote"]]);
+    assert.equal(f.downloads.length, downloads);
+  } finally { await f.instance.close(); }
+});
+
+test("presence defaults to private, persists opt-in across windows and rechecks before sending totals", browserTest, async () => {
+  const f = await fixture();
+  try {
+    const pet = await f.context.newPage(), panel = await f.context.newPage();
+    await pet.goto("https://example.test/"); await panel.goto("https://example.test/");
+    await pet.evaluate(() => app.reportDesktopPresence());
+    assert.equal(f.presence.length, 1);
+    assert.equal(f.presence[0].appVersion, "0.0.5");
+    assert.equal("totalCompanionMs" in f.presence[0], false);
+    assert.equal(await pet.evaluate(() => window.statsReads || 0), 0);
+    await panel.evaluate(() => app.savePetState({ reportUsage: true }));
+    await pet.evaluate(() => app.reportDesktopPresence());
+    assert.equal(f.presence[1].totalCompanionMs, 90000);
+    assert.equal(f.presence[1].usageDays, 2);
+    await pet.reload();
+    assert.equal(await pet.evaluate(async () => (await app.loadPetState()).reportUsage), true);
+    await pet.evaluate(() => {
+      window.statsGate = new Promise(resolve => { window.releaseStats = resolve; });
+      window.pendingPresence = app.reportDesktopPresence();
+    });
+    await pet.waitForFunction(() => window.statsReads === 1);
+    await panel.evaluate(() => app.savePetState({ reportUsage: false }));
+    await pet.evaluate(async () => { window.releaseStats(); await window.pendingPresence; window.statsGate = null; });
+    assert.equal("totalCompanionMs" in f.presence[2], false);
+    assert.equal("usageDays" in f.presence[2], false);
+    await pet.route("**/api/v1/desktop-user/presence", route => route.abort("internetdisconnected"));
+    await pet.evaluate(() => app.reportDesktopPresence());
+    await pet.unroute("**/api/v1/desktop-user/presence");
+    await pet.evaluate(() => app.reportDesktopPresence());
+    assert.equal(f.presence.length, 4);
+    await pet.evaluate(async () => {
+      window.intervalCount = 0;
+      const original = window.setInterval;
+      window.setInterval = (...args) => { window.intervalCount++; return original(...args); };
+      app.startDesktopPresence(); app.startDesktopPresence();
+      await app.reportDesktopPresence();
+    });
+    assert.equal(await pet.evaluate(() => window.intervalCount), 1);
+    const panelSource = fs.readFileSync(path.join(root, "apps/desktop/src/views/PanelWindow.vue"), "utf8");
+    assert.equal(panelSource.includes("startDesktopPresence"), false);
+  } finally { await f.instance.close(); }
+});
 
 test("review notices persist across windows, stay read offline and acknowledge exact decisions on reconnect", browserTest, async () => {
   const f = await fixture();
