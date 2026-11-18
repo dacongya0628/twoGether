@@ -48,7 +48,7 @@ test("all four randomly selected poster layouts export complete 2:3 images witho
         textBounds.push({ text: String(text), left, right: left + m.width, top: y - m.actualBoundingBoxAscent, bottom: y + m.actualBoundingBoxDescent });
         return original.call(this, text, x, y, ...args);
       };
-      (0, eval)(code + '\nwindow.renderPoster = buildShareImage; window.posterWrap = wrapShareText; window.posterStyles = SHARE_POSTER_STYLES;');
+      (0, eval)(code + '\nwindow.renderPoster = buildShareImage; window.posterWrap = wrapShareText; window.posterStyles = SHARE_POSTER_STYLES; window.resetShareStyleMemory = () => { lastShareStyleId = ""; }; window.currentShareStyleId = () => lastShareStyleId;');
     }, { code, qr });
     const compositions = new Set();
     for (let styleIndex = 0; styleIndex < 4; styleIndex++) {
@@ -61,6 +61,7 @@ test("all four randomly selected poster layouts export complete 2:3 images witho
     ]) {
       const result = await page.evaluate(async ({ count, keyPresses, mouseClicks, styleIndex }) => {
         textBounds.length = 0; imageBounds.length = 0;
+        resetShareStyleMemory();
         Math.random = () => (styleIndex + 0.5) / posterStyles.length;
         sharePreview.value = "";
         characterId.value = "fixture";
@@ -145,5 +146,16 @@ test("all four randomly selected poster layouts export complete 2:3 images witho
     assert.equal(await page.evaluate(() => textBounds.some(item => /[\d,]+ 次$/.test(item.text))), false, "disabled input statistics do not expose retained counts or show a misleading zero");
     }
     assert.equal(compositions.size, 4, "layouts change composition rather than just colors");
+    const switched = await page.evaluate(async () => {
+      resetShareStyleMemory();
+      Math.random = () => 0.1;
+      await renderPoster();
+      const first = currentShareStyleId();
+      Math.random = () => 0;
+      await renderPoster();
+      return { first, second: currentShareStyleId(), status: shareStatus.value };
+    });
+    assert.notEqual(switched.first, switched.second, "regenerating excludes the previous layout");
+    assert(switched.status.includes("已生成"), "style switch regenerates a preview");
   } finally { await browser.close(); }
 });

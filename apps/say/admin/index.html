@@ -6,12 +6,12 @@
   <meta name="robots" content="noindex, nofollow" />
   <title>TwoGether 管理端</title>
   <link rel="icon" type="image/png" href="/logo.png?v=20261116" />
-  <link rel="stylesheet" href="./admin.css?v=018quotes-workbench" />
+  <link rel="stylesheet" href="./admin.css?v=018release-progress" />
   <script src="./fflate.js?v=014" defer></script>
-  <script src="./admin.js?v=018quotes-workbench" defer></script>
+  <script src="./admin.js?v=018release-progress" defer></script>
 </head>
 <body>
-  <div id="notice" role="status" aria-live="polite"></div><progress id="progress" max="100" hidden></progress>
+  <div id="notice" role="status" aria-live="polite"></div>
   <main id="session-view" class="login-view" role="status">正在恢复登录…</main>
   <main id="login-view" class="login-view" hidden>
     <form id="login-form" class="login-form">
@@ -158,5 +158,9 @@
     </div>
     <div class="dialog-footer"><button type="button" class="close-dialog">取消</button><button class="primary" type="submit"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#save" /></svg>保存版本</button></div>
   </form></dialog>
+  <dialog id="progress-dialog" aria-labelledby="progress-title" aria-describedby="progress-detail" aria-busy="true">
+    <h2 id="progress-title">正在处理</h2><p id="progress-detail" role="status" aria-live="polite">请稍候</p>
+    <div class="progress-track"><progress id="progress" max="100" aria-label="任务进度"></progress><span id="progress-value"></span></div>
+  </dialog>
 </body>
 </html>

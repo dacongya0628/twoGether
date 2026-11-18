@@ -714,6 +714,14 @@ const SHARE_POSTER_STYLES = [
     apps: { y: 718, offset: 38, rowGap: 106 }, footer: { y: 976, qrSize: 64 },
   },
 ];
+let lastShareStyleId = "";
+
+/** Pick a poster layout while avoiding the previous one when alternatives remain. */
+function pickSharePosterStyle(excludeId = lastShareStyleId) {
+  const pool = SHARE_POSTER_STYLES.filter((item) => item.id !== excludeId);
+  const choices = pool.length ? pool : SHARE_POSTER_STYLES;
+  return choices[Math.floor(Math.random() * choices.length)] || SHARE_POSTER_STYLES[0];
+}
 
 /** Draw only the selected layout's background, before any text or images. */
 function drawShareBackground(ctx: CanvasRenderingContext2D, style: (typeof SHARE_POSTER_STYLES)[number], width: number, height: number) {
@@ -784,7 +792,8 @@ async function buildShareImage() {
     const W = canvas.width;
     const H = canvas.height;
     const warm = pickShareWarmLine(partner?.shareQuotes);
-    const style = SHARE_POSTER_STYLES[Math.floor(Math.random() * SHARE_POSTER_STYLES.length)]!;
+    const style = pickSharePosterStyle();
+    lastShareStyleId = style.id;
     const { copy, hero } = style;
     const downloadUrl = sayPageBase.replace(/\/$/, "");
     const name = partner?.label || "未选择伙伴";
@@ -1080,7 +1089,6 @@ onMounted(async () => {
   await restoreApplicationResults();
   unlistenResults = await listen("twogether://applications/updated", () => { void restoreApplicationResults(); void refreshDiscovery(); });
   void syncApplicationResults().catch(() => {});
-  nicknameDraft.value = desktopUser.value?.nickname ?? "";
   void refreshStatistics();
   void refreshDeveloper();
   const state = await loadPetState();
@@ -1097,6 +1105,7 @@ onMounted(async () => {
   clickThrough.value = state.clickThrough;
   alwaysOnTop.value = state.alwaysOnTop ?? true;
   ownerName.value = state.ownerName ?? "";
+  nicknameDraft.value = ownerName.value || desktopUser.value?.nickname || "";
   onboardingComplete.value = state.onboardingComplete;
   reminders.value = normalizeReminders(state.reminders);
   updateMode.value = state.updateMode;
@@ -1119,8 +1128,8 @@ onMounted(async () => {
   });
   void syncContent("").then(() => {
     void refreshDiscovery();
-    nicknameDraft.value = desktopUser.value?.nickname ?? "";
-    if (!ownerName.value && nicknameDraft.value) {
+    if (!ownerName.value && desktopUser.value?.nickname) {
+      nicknameDraft.value = desktopUser.value.nickname;
       ownerName.value = nicknameDraft.value;
       void savePetState({ ownerName: ownerName.value });
     }
@@ -1178,15 +1187,24 @@ onUnmounted(() => {
   unlistenMail?.();
 });
 
-/** Greet by the saved name only after a nonempty name changes. */
+/** Keep the greeting name and profile nickname in sync; retain local edits offline. */
 async function onOwnerNameChange() {
   const name = ownerName.value.trim().slice(0, 20);
   const previous = (await loadPetState()).ownerName;
   ownerName.value = name;
   await savePetState({ ownerName: name });
+  nicknameDraft.value = name;
   if (name !== previous) {
     resetSelfTest();
     if (name) await emitTo("pet", EVENT_OWNER_NAME, { name });
+  }
+  if (name && name !== desktopUser.value?.nickname) {
+    try {
+      await saveNickname(name);
+      nicknameStatus.value = "昵称已保存";
+    } catch {
+      nicknameStatus.value = "名字已保存在本机，昵称同步失败，请联网后重试保存";
+    }
   }
 }
 
@@ -1676,6 +1694,7 @@ async function openSharePage() {
           <div class="section-heading"><h2>分享图</h2><span class="tag">仅本机</span></div>
           <div class="cache-actions">
             <button type="button" class="button primary" :disabled="!activityStats || shareBusy" @click="buildShareImage"><Heart :size="16" />{{ shareBusy ? "生成中…" : "生成分享图" }}</button>
+            <button type="button" class="button" :disabled="!sharePreview || shareBusy" @click="buildShareImage"><RefreshCw :size="16" />换一个样式</button>
             <button type="button" class="button" :disabled="!sharePreview || shareBusy" @click="downloadShareImage"><Download :size="16" />保存图片</button>
           </div>
           <p v-if="shareStatus" class="status" role="status">{{ shareStatus }}</p>

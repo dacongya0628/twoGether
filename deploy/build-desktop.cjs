@@ -23,12 +23,17 @@ function versionJson(source, version) {
 
 /** Build signed desktop artifacts and collect only the files accepted by the administrator. */
 function main() {
-  const { values } = parseArgs({ options: { "current-version": { type: "boolean" }, test: { type: "boolean" }, help: { type: "boolean" } } });
+  const { values } = parseArgs({ options: { major: { type: "boolean" }, minor: { type: "boolean" }, "current-version": { type: "boolean" }, test: { type: "boolean" }, help: { type: "boolean" } } });
   if (values.help) {
-    console.log("pnpm release:desktop                   自动递增版本号并打包。");
+    console.log("pnpm release:desktop                   递增补丁版本 C 并打包。");
+    console.log("pnpm release:desktop --major           递增主版本 A，B / C 清零并打包。");
+    console.log("pnpm release:desktop --minor           递增次版本 B，C 清零并打包。");
     console.log("pnpm release:desktop --current-version 沿用当前版本，适用于重试或另一个平台。");
     console.log("pnpm release:desktop --test            独立本地测试包，不递增版本、不需要更新签名。");
     return;
+  }
+  if ([values.major, values.minor, values["current-version"], values.test].filter(Boolean).length > 1) {
+    throw new Error("--major、--minor、--current-version 和 --test 不能同时使用，请选择一种打包方式。");
   }
   const mac = process.platform === "darwin";
   if (!mac && (process.platform !== "win32" || process.arch !== "x64")) throw new Error("请在 Windows x64 或 macOS 上运行桌面打包工具。");
@@ -42,7 +47,10 @@ function main() {
   const current = JSON.parse(configSource.replace(/^\uFEFF/, "")).version;
   const parts = /^(\d+)\.(\d+)\.(\d+)$/.exec(current);
   if (!parts) throw new Error("桌面版本号必须为三段数字，例如 0.1.4。");
-  const version = values.test || values["current-version"] ? current : `${parts[1]}.${parts[2]}.${Number(parts[3]) + 1}`;
+  const version = values.test || values["current-version"] ? current
+    : values.major ? `${Number(parts[1]) + 1}.0.0`
+    : values.minor ? `${parts[1]}.${Number(parts[2]) + 1}.0`
+    : `${parts[1]}.${parts[2]}.${Number(parts[3]) + 1}`;
   const productName = values.test ? "TwoGether Dev" : "TwoGether";
   const cargoSections = cargoSource.split(/(?=^\[)/m);
   const packageIndex = cargoSections.findIndex((section) => section.startsWith("[package]"));

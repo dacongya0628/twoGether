@@ -280,6 +280,13 @@ test("administrator publication, dynamic capabilities and installer signatures",
     assert.equal((await (await fetch(`${base}/api/v1/content/update?platform=windows-x86_64`)).json()).version, "0.1.4");
     assert.equal((await call("admin/state")).data.releases.length, 3);
     assert.deepEqual((await (await db.content()).downloadInfo()).packages, nextDownloads);
+    // The guarded deletion endpoint withdraws current Windows links without affecting Mac downloads.
+    assert.equal((await call(`admin/releases/${nextRelease.data.id}`, "DELETE", undefined, false)).status, 401);
+    assert.equal((await call(`admin/releases/${nextRelease.data.id}`, "DELETE")).status, 200);
+    assert.equal((await call(`admin/releases/${nextRelease.data.id}`, "DELETE")).status, 404);
+    assert.equal((await fetch(`${base}/api/v1/content/update?platform=windows-x86_64`)).status, 204);
+    assert.deepEqual((await call("content/download")).data.packages["darwin-universal"], nextDownloads["darwin-universal"]);
+    assert.equal(fs.existsSync(path.join(process.env.DOWNLOADS_DIR, path.basename(nextRelease.data.url))), false);
     // Check account edits, persistence and session revocation through the guarded API.
     assert.equal((await call("admin/account", "GET", undefined, false)).status, 401);
     assert.equal((await call("admin/account", "PUT", {}, false)).status, 401);

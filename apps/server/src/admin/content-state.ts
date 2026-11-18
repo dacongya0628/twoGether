@@ -431,6 +431,38 @@ export class ContentState {
     return release;
   }
 
+  /** Withdraw this release's published links and schedule unreferenced installer files for cleanup. */
+  deleteRelease(releaseId: string) {
+    const release = this.state.releases.find((item) => item.id === releaseId);
+    if (!release) throw new NotFoundException("版本不存在");
+    this.state.releases = this.state.releases.filter((item) => item.id !== releaseId);
+    const removed = [release.url, release.installerUrl];
+    const latest = this.publishedInfo();
+    if (latest) {
+      const targets = release.platform === "darwin-universal" ? ["darwin-aarch64", "darwin-x86_64"] : [release.platform];
+      for (const target of targets) {
+        const artifact = latest.platforms[target];
+        if (!artifact) continue;
+        const matching = this.publicUrl(release.url) === artifact.url;
+        const replaced = release.publishedAt && artifact.version === release.version && !this.state.releases.some((item) => this.publicUrl(item.url) === artifact.url);
+        if (!matching && !replaced) continue;
+        removed.push(artifact.url, latest.installers?.[target]?.url);
+        if (target.startsWith("darwin")) removed.push(latest.installers?.["darwin-universal"]?.url);
+        delete latest.platforms[target];
+        delete latest.installers?.[target];
+        if (target.startsWith("darwin")) delete latest.installers?.["darwin-universal"];
+      }
+      const remaining = Object.values(latest.platforms).sort((a, b) => (b.pub_date ?? "").localeCompare(a.pub_date ?? ""))[0];
+      this.state.latest = remaining ? { ...latest, version: remaining.version!, title: remaining.title, notes: remaining.notes!, pub_date: remaining.pub_date! } : null;
+    }
+    for (const url of removed) {
+      if (!url) continue;
+      const path = new URL(this.publicUrl(url)).pathname;
+      if (/^\/downloads\/[^/\\]+$/.test(path)) this.obsoleteFiles.push(join(this.downloads, path.slice("/downloads/".length)));
+    }
+    return { ok: true };
+  }
+
   /** Publish immutable per-platform copy without discarding other platform downloads. */
   publishRelease(releaseId: string) {
     const release = this.state.releases.find((item) => item.id === releaseId);

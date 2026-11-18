@@ -1,7 +1,18 @@
 use super::{Activity, AppRef, KeyboardStatus};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use std::{ffi::OsStr, io::Cursor, os::windows::ffi::OsStrExt, path::Path, sync::{Arc, OnceLock}, thread, time::Duration};
-use windows::{core::{PCWSTR, PWSTR}, Win32::{
+use std::{
+    ffi::OsStr,
+    io::Cursor,
+    os::windows::ffi::OsStrExt,
+    path::Path,
+    sync::{
+        mpsc::{channel, Sender},
+        Arc, OnceLock,
+    },
+    thread,
+    time::Duration,
+};
+use windows::{core::{w, PCWSTR, PWSTR}, Win32::{
     Foundation::{CloseHandle, LPARAM, LRESULT, WPARAM},
     Graphics::Gdi::{
         CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
@@ -9,37 +20,48 @@ use windows::{core::{PCWSTR, PWSTR}, Win32::{
     },
     Storage::FileSystem::FILE_ATTRIBUTE_NORMAL,
     System::{
-        RemoteDesktop::{WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx,
-            WTSINFOEXW, WTSActive, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_UNLOCK},
+        StationsAndDesktops::{CloseDesktop, OpenInputDesktop, DESKTOP_READOBJECTS},
         Threading::{GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION},
         WindowsProgramming::QueryUnbiasedInterruptTimePrecise,
     },
     UI::{
+        Input::{GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE,
+            RAWINPUTHEADER, RIDEV_INPUTSINK, RIDEV_REMOVE, RID_INPUT, RIM_TYPEKEYBOARD},
         Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON},
         WindowsAndMessaging::{
-            CallNextHookEx, DestroyIcon, DispatchMessageW, DrawIconEx, GetForegroundWindow,
+            CallNextHookEx, CreateWindowExW, DestroyIcon, DestroyWindow, DispatchMessageW, DrawIconEx, GetForegroundWindow,
             GetMessageW, GetWindowThreadProcessId, KillTimer, SetTimer, SetWindowsHookExW,
-            UnhookWindowsHookEx, DI_NORMAL, KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WH_MOUSE_LL,
-            WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
-            WM_SYSKEYUP, WM_TIMER, WM_XBUTTONDOWN,
+            UnhookWindowsHookEx, DI_NORMAL, HWND_MESSAGE, MSG, RI_KEY_BREAK, WH_MOUSE_LL,
+            WM_INPUT, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_TIMER, WM_XBUTTONDOWN,
         },
     },
 }};
 
-static ACTIVITY: OnceLock<Arc<Activity>> = OnceLock::new();
+enum InputEvent {
+    Key { code: u16, down: bool },
+    MouseClick,
+}
 
-/// Forward key transitions immediately and never suppress the original input.
-unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 {
-        let message = wparam.0 as u32;
-        if matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP) {
-            let key = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
-            if let Some(activity) = ACTIVITY.get() {
-                activity.key(key.vkCode as u16, matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN), false);
-            }
-        }
+static EVENTS: OnceLock<Sender<InputEvent>> = OnceLock::new();
+
+/// Queue the event without locking tracker state inside the OS hook callback.
+fn enqueue(event: InputEvent) {
+    if let Some(sender) = EVENTS.get() {
+        let _ = sender.send(event);
     }
-    CallNextHookEx(None, code, wparam, lparam)
+}
+
+/// Read physical key transitions independently of editor hooks without reading typed text.
+unsafe fn keyboard_input(lparam: LPARAM) {
+    let mut input = RAWINPUT::default();
+    let mut size = std::mem::size_of::<RAWINPUT>() as u32;
+    let copied = GetRawInputData(HRAWINPUT(lparam.0 as *mut _), RID_INPUT,
+        Some((&mut input as *mut RAWINPUT).cast()), &mut size, std::mem::size_of::<RAWINPUTHEADER>() as u32);
+    if copied == u32::MAX || copied < (std::mem::size_of::<RAWINPUTHEADER>() + std::mem::size_of::<windows::Win32::UI::Input::RAWKEYBOARD>()) as u32 || input.header.dwType != RIM_TYPEKEYBOARD.0 { return; }
+    let key = input.data.keyboard;
+    if key.VKey != 255 {
+        enqueue(InputEvent::Key { code: key.VKey, down: key.Flags as u32 & RI_KEY_BREAK == 0 });
+    }
 }
 
 /// Count button downs only; ignore moves and never read coordinates from the hook struct.
@@ -47,25 +69,40 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
     if code >= 0 {
         let message = wparam.0 as u32;
         if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN) {
-            if let Some(activity) = ACTIVITY.get() {
-                activity.mouse_click();
-            }
+            enqueue(InputEvent::MouseClick);
         }
     }
     CallNextHookEx(None, code, wparam, lparam)
 }
 
-/// Install keyboard and mouse hooks only while enabled; a timer lets disabling remove them promptly.
+/// Register background keyboard input and a mouse hook only while input counting is enabled.
 pub(super) fn listen(activity: Arc<Activity>) {
-    let _ = ACTIVITY.set(activity.clone());
+    let (sender, receiver) = channel::<InputEvent>();
+    let _ = EVENTS.set(sender);
+    let consumer = activity.clone();
+    thread::spawn(move || {
+        while let Ok(event) = receiver.recv() {
+            match event {
+                InputEvent::Key { code, down } => consumer.key(code, down, false),
+                InputEvent::MouseClick => consumer.mouse_click(),
+            }
+        }
+    });
     loop {
         if !activity.enabled() { thread::sleep(Duration::from_millis(500)); continue; }
         unsafe {
+            let Ok(window) = CreateWindowExW(Default::default(), w!("STATIC"), w!("TwoGether Input"),
+                Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None) else {
+                activity.set_status(KeyboardStatus::Unavailable);
+                thread::sleep(Duration::from_millis(500));
+                continue;
+            };
+            let device = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 6, dwFlags: RIDEV_INPUTSINK, hwndTarget: window };
             match (
-                SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), None, 0),
+                RegisterRawInputDevices(&[device], std::mem::size_of::<RAWINPUTDEVICE>() as u32),
                 SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), None, 0),
             ) {
-                (Ok(keyboard), Ok(mouse)) => {
+                (Ok(()), Ok(mouse)) => {
                     activity.clear_keys();
                     activity.set_status(KeyboardStatus::Listening);
                     let timer = SetTimer(None, 0, 500, None);
@@ -73,19 +110,20 @@ pub(super) fn listen(activity: Arc<Activity>) {
                         let mut message = MSG::default();
                         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
                             if message.message == WM_TIMER && !activity.enabled() { break; }
+                            if message.message == WM_INPUT { keyboard_input(message.lParam); }
                             DispatchMessageW(&message);
                         }
                         let _ = KillTimer(None, timer);
                     }
                     let _ = UnhookWindowsHookEx(mouse);
-                    let _ = UnhookWindowsHookEx(keyboard);
                 }
-                (keyboard, mouse) => {
-                    if let Ok(hook) = keyboard { let _ = UnhookWindowsHookEx(hook); }
+                (_, mouse) => {
                     if let Ok(hook) = mouse { let _ = UnhookWindowsHookEx(hook); }
                     activity.set_status(KeyboardStatus::Unavailable);
                 }
             }
+            let _ = RegisterRawInputDevices(&[RAWINPUTDEVICE { dwFlags: RIDEV_REMOVE, hwndTarget: Default::default(), ..device }], std::mem::size_of::<RAWINPUTDEVICE>() as u32);
+            let _ = DestroyWindow(window);
         }
         activity.clear_keys();
         activity.set_status(KeyboardStatus::Unavailable);
@@ -96,21 +134,16 @@ pub(super) fn listen(activity: Arc<Activity>) {
 /// Windows global input listening does not need a separate permission prompt.
 pub(super) fn request_permission() {}
 
-/// Query the current user's session, including RDP, without accessing other users.
+/// Prefer the interactive input desktop; lock / UAC secure desktops fail this check.
 pub(super) fn session_active() -> bool {
     unsafe {
-        let mut buffer = PWSTR::null();
-        let mut bytes = 0;
-        if WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut buffer, &mut bytes).is_err() {
-            return false;
+        match OpenInputDesktop(Default::default(), false, DESKTOP_READOBJECTS) {
+            Ok(desktop) => {
+                let _ = CloseDesktop(desktop);
+                true
+            }
+            Err(_) => false,
         }
-        let active = if bytes as usize >= std::mem::size_of::<WTSINFOEXW>() {
-            let info = &*(buffer.0 as *const WTSINFOEXW);
-            let session = info.Data.WTSInfoExLevel1;
-            info.Level == 1 && session.SessionState == WTSActive && session.SessionFlags == WTS_SESSIONSTATE_UNLOCK as i32
-        } else { false };
-        WTSFreeMemory(buffer.0.cast());
-        active
     }
 }
 

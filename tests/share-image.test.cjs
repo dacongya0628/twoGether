@@ -5,6 +5,24 @@ const path = require("node:path");
 const vm = require("node:vm");
 const source = fs.readFileSync(path.resolve(__dirname, "../apps/desktop/src/views/PanelWindow.vue"), "utf8");
 
+test("share poster style picker avoids the previous layout when alternatives remain", () => {
+  const fn = source.match(/function pickSharePosterStyle[\s\S]*?\n\}/)?.[0];
+  assert(fn);
+  assert(source.includes("换一个样式"));
+  const context = {
+    SHARE_POSTER_STYLES: [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }],
+    lastShareStyleId: "a",
+    Math,
+    results: [],
+  };
+  vm.runInNewContext(`${fn}\nfor (let i = 0; i < 40; i++) results.push(pickSharePosterStyle().id);`, context, { timeout: 1000 });
+  assert(context.results.every((id) => id !== "a"));
+  assert.equal(new Set(context.results).size, 3);
+  context.SHARE_POSTER_STYLES = [{ id: "only" }];
+  context.lastShareStyleId = "only";
+  assert.equal(vm.runInNewContext(`${fn}\npickSharePosterStyle().id`, context, { timeout: 1000 }), "only");
+});
+
 test("share poster uses the selected partner name and keeps the missing-partner fallback", () => {
   const name = source.match(/^    const name = .+$/m)?.[0];
   const lines = source.match(/^    const nameLines = .+$/m)?.[0];

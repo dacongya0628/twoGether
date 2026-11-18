@@ -72,6 +72,9 @@ export class AdminController {
   /** Save update titles and release notes. */
   @Put("releases/:id") async release(@Param("id") id: string, @Body() body: Record<string, unknown>) { return { data: await this.content.putRelease(id, body) }; }
 
+  /** Delete any release and reclaim files no longer used by drafts or published downloads. */
+  @Delete("releases/:id") async deleteRelease(@Param("id") id: string) { return { data: await this.content.deleteRelease(id) }; }
+
   /** Make an uploaded release available to automatic update checks. */
   @Post("releases/:id/publish") async publishRelease(@Param("id") id: string) { return { data: await this.content.publishRelease(id) }; }
 

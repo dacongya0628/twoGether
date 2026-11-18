@@ -200,16 +200,27 @@ async function request(path, method = "GET", body) {
   return json.data;
 }
 
+/** Keep upload and server processing visible in the same modal until the operation finishes. */
+function showProgress(title, detail, percent) {
+  $("#progress-title").textContent = title;
+  $("#progress-detail").textContent = detail;
+  if (percent === undefined) $("#progress").removeAttribute("value");
+  else $("#progress").value = percent;
+  $("#progress-value").textContent = percent === undefined ? "处理中" : `${Math.floor(percent)}%`;
+  if (!$("#progress-dialog").open) $("#progress-dialog").showModal();
+}
+$("#progress-dialog").addEventListener("cancel", (event) => event.preventDefault());
+
 /** Show upload progress for large animation archives and desktop installers. */
-function upload(path, form) {
+function upload(path, form, title = "上传文件") {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", api + path);
     xhr.setRequestHeader("Authorization", `Bearer ${token}`);
     xhr.timeout = 10 * 60_000;
-    $("#progress").hidden = false;
-    $("#progress").value = 0;
-    xhr.upload.onprogress = (event) => { if (event.lengthComputable) $("#progress").value = event.loaded / event.total * 100; };
+    showProgress(title, "正在上传文件", 0);
+    xhr.upload.onprogress = (event) => { if (event.lengthComputable) showProgress(title, `已上传 ${(event.loaded / 1024 / 1024).toFixed(1)} / ${(event.total / 1024 / 1024).toFixed(1)} MB`, event.loaded / event.total * 100); };
+    xhr.upload.onload = () => showProgress(title, "上传完成，服务器正在校验并保存");
     xhr.onload = () => {
       let json = {};
       try { json = JSON.parse(xhr.responseText); } catch { /* Nginx can return an HTML upload error. */ }
@@ -218,7 +229,6 @@ function upload(path, form) {
       else reject(new Error(json.error?.message || (xhr.status === 413 ? "上传文件过大，请检查 Nginx 上传限制" : `上传失败（${xhr.status}）`)));
     };
     xhr.onerror = xhr.ontimeout = () => reject(new Error("上传连接中断，请重试"));
-    xhr.onloadend = () => { $("#progress").hidden = true; };
     xhr.send(form);
   });
 }
@@ -231,6 +241,7 @@ async function run(callback) {
   buttons.forEach((button) => { button.disabled = true; });
   try { await callback(); } catch (error) { notify(error.message, true); }
   finally {
+    $("#progress-dialog").close();
     $("#session-view").hidden = true;
     if ($("#workspace").hidden) $("#login-view").hidden = false;
     working = false; buttons.forEach((button) => { button.disabled = false; });
@@ -301,6 +312,16 @@ function hasDraft() {
   const characters = state.characters.filter((item) => item.enabled).map((item) => ({ ...item, actions: item.actions.filter((action) => action.enabled) }));
   const fields = ["id", "name", "gender", "enabled", "restricted", "accessMode", "defaultActionId", "shareQuotes", "actions", "fps", "loop", "sha256", "url", "preview", "frameCount"];
   return JSON.stringify(characters, fields) !== JSON.stringify(state.catalog.characters, fields) || JSON.stringify(state.shareQuotes ?? []) !== JSON.stringify(state.catalog.shareQuotes ?? []);
+}
+
+/** Name the actual pending changes because both publication buttons commit the same draft. */
+function publicationLabel() {
+  const characters = state.characters.filter((item) => item.enabled).map((item) => ({ ...item, actions: item.actions.filter((action) => action.enabled) }));
+  const fields = ["id", "name", "gender", "enabled", "restricted", "accessMode", "defaultActionId", "actions", "fps", "loop", "sha256", "url", "preview", "frameCount"];
+  const labels = [];
+  if (JSON.stringify(characters, fields) !== JSON.stringify(state.catalog.characters, fields)) labels.push("角色与动作");
+  if (JSON.stringify(state.shareQuotes ?? []) !== JSON.stringify(state.catalog.shareQuotes ?? []) || characters.some((item) => JSON.stringify(item.shareQuotes ?? []) !== JSON.stringify(state.catalog.characters.find((character) => character.id === item.id)?.shareQuotes ?? []))) labels.push("分享语录");
+  return labels.join("、") || "资源";
 }
 
 /** Fetch a fresh management snapshot after every successful mutation. */
@@ -404,8 +425,14 @@ function render() {
     const commands = node("div", undefined, "commands");
     commands.append(command("编辑或替换", () => openRelease(release), "", "edit"), command("发布更新", () => run(async () => {
       if (!confirm(`发布 v${release.version}（${release.platform}）？桌面端将按用户设置提示或自动安装。`)) return;
-      await request(`/releases/${release.id}/publish`, "POST"); await refresh(); notify("版本更新已发布");
+      showProgress("发布安装包更新", `正在发布 v${release.version} · ${platformNames[release.platform] || release.platform}`);
+      await request(`/releases/${release.id}/publish`, "POST"); await refresh(); notify(`安装包更新已发布：v${release.version} · ${platformNames[release.platform] || release.platform}`);
     }), "primary", "upload"));
+    commands.append(command("删除", () => run(async () => {
+      if (!confirm(`删除 v${release.version}（${platformNames[release.platform] || release.platform}）？如果是当前版本，将同时撤下对应下载和自动更新入口；未被引用的文件将从磁盘删除。`)) return;
+      showProgress("删除安装包记录", "正在撤下下载入口并清理文件");
+      await request(`/releases/${release.id}`, "DELETE"); await refresh(); notify("安装包记录已删除，未被引用的文件已清理");
+    }), "danger", "trash"));
     const link = node("a", release.platform.startsWith("darwin") && !release.installerUrl ? "下载更新包" : "下载安装包", "button"); link.prepend(icon("download")); link.href = release.installerUrl || release.url; link.setAttribute("download", ""); commands.append(link);
     row.append(meta, copy, commands); releases.append(row);
   }
@@ -767,7 +794,7 @@ $("#action-form").addEventListener("submit", (event) => { event.preventDefault()
   const metadata = { name: form.elements.name.value, fps: Number(form.elements.fps.value), loop: form.elements.loop.checked, enabled: form.elements.enabled.checked, isDefault: form.elements.isDefault.checked };
   if (file) {
     const data = new FormData(); data.set("file", file); for (const [key, value] of Object.entries(metadata)) data.set(key, String(value));
-    await upload(`/characters/${selectedId}/actions/${id}/upload`, data);
+    await upload(`/characters/${selectedId}/actions/${id}/upload`, data, "上传动作素材");
   } else await request(`/characters/${selectedId}/actions/${id}`, "PUT", metadata);
   editingAction = id; await refresh(); notify("动作已保存，发布后生效");
 }); });
@@ -834,8 +861,10 @@ $("#share-quotes-form").addEventListener("submit", (event) => { event.preventDef
 }); });
 document.querySelectorAll("[data-publish-content]").forEach((button) => button.addEventListener("click", () => run(async () => {
   if (!hasDraft()) return;
-  if (!confirm("发布角色、动作和分享语录？在线桌面端将自动同步更新。")) return;
-  await request("/publish", "POST"); await refresh(); notify("角色资源已发布");
+  const label = publicationLabel();
+  if (!confirm(`发布${label}？在线桌面端将自动同步更新。`)) return;
+  showProgress(`发布${label}`, "正在保存发布内容并通知在线桌面端");
+  await request("/publish", "POST"); await refresh(); notify(`${label}已发布`);
 })));
 $("#new-release").addEventListener("click", () => openRelease());
 $("#release-form").elements.platform.addEventListener("change", () => { $("#release-form").elements.file.value = ""; $("#release-form").elements.installer.value = ""; clearReleaseSignature(); updateReleaseFileType(); });
@@ -860,7 +889,7 @@ $("#release-form").addEventListener("submit", (event) => { event.preventDefault(
     data.set("platform", form.elements.platform.value);
     if (form.elements.file.files[0].size > 512 * 1024 * 1024) throw new Error("安装包不能超过512MB");
     if (form.elements.installer.files[0]?.size > 512 * 1024 * 1024) throw new Error("DMG 安装包不能超过512MB");
-    await upload("/releases", data);
+    await upload("/releases", data, "上传安装包");
   } else await request(`/releases/${editingRelease}`, "PUT", { title: form.elements.title.value, notes: form.elements.notes.value, instructions: form.elements.instructions.value });
   $("#release-dialog").close(); await refresh(); notify("已保存，发布更新后生效");
 }); });
@@ -882,7 +911,7 @@ $("#developer-form").addEventListener("submit", (event) => { event.preventDefaul
     else if (file.size > 1024 * 1024) throw new Error("联系二维码不能超过1MB");
     data.set(`remove${field}`, form.elements[`remove${field}`].value);
   }
-  await upload("/developer", data); form.reset(); await refresh(); notify("开发者信息已发布");
+  await upload("/developer", data, "保存开发者信息"); form.reset(); await refresh(); notify("开发者信息已发布");
 }); });
 if (token) run(refresh);
 else { $("#session-view").hidden = true; $("#login-view").hidden = false; }

@@ -226,7 +226,18 @@ input::file-selector-button:hover { border-color: #ca8ba3; background: #fff8fa; 
 #notice { position: fixed; z-index: 40; bottom: 40px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 40px); border-radius: 6px; padding: 11px 18px; font-size: 12px; box-shadow: 0 4px 24px #38263214; display: none; overflow-wrap: anywhere; pointer-events: none; }
 #notice.show { display: block; color: #59856b; background: #edf7f1; border: 1px solid #c8e0d1; }
 #notice.error { background: #fff0f4; color: #a84968; border-color: #edc4d4; }
-progress { position: fixed; z-index: 45; top: 0; left: 0; width: 100%; height: 4px; accent-color: #bb6887; border: 0; }
+#progress-dialog { width: min(400px, calc(100% - 32px)); padding: 28px; outline: none; }
+#progress-dialog h2 { font-size: 17px; line-height: 1.5; }
+#progress-detail { margin: 12px 0 20px; font-size: 13px; line-height: 1.7; color: var(--muted); overflow-wrap: anywhere; }
+.progress-track { display: flex; align-items: center; gap: 12px; }
+#progress { display: block; flex: 1; min-width: 0; width: 100%; height: 8px; accent-color: #bb6887; border: 0; border-radius: 4px; overflow: hidden; }
+#progress::-webkit-progress-bar { background: #f3e9ee; border-radius: 4px; }
+#progress::-webkit-progress-value { background: #bb6887; border-radius: 4px; }
+#progress:not([value]) { appearance: none; background: #f3e9ee; }
+#progress:not([value])::-webkit-progress-bar { background: linear-gradient(90deg, #f3e9ee 0%, #bb6887 50%, #f3e9ee 100%); background-size: 200% 100%; animation: processing 1.5s linear infinite; }
+@keyframes processing { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { #progress:not([value])::-webkit-progress-bar { animation: none; } }
+#progress-value { min-width: 42px; text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 dialog { width: min(640px, calc(100% - 32px)); max-height: calc(100dvh - 40px); margin: auto; padding: 24px; border: 1px solid #ebdfe7; border-radius: 8px; color: var(--ink); background: #fff; box-shadow: 0 18px 70px #3e293b1a; overflow-y: auto; }
 dialog::backdrop { background: #3e354655; }
 #character-dialog, #user-dialog { width: min(560px, calc(100% - 32px)); }

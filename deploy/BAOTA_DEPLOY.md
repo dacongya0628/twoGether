@@ -44,7 +44,7 @@ if [[ ! -f .env ]]; then touch .env; fi
 docker compose --project-directory "$PWD" -f "$reset_backup/release/docker-compose.yml" -f "$reset_backup/release/docker-compose.prod.yml" down --volumes
 
 # 仅归档项目文件，不清空站点根目录或移动宝塔文件。
-for entry in apps packages docker deploy docs tests .github node_modules admin-data downloads .env .env.example .dockerignore .gitattributes .gitignore AGENTS.md README.md build-desktop.cmd docker-compose.yml docker-compose.dev.yml docker-compose.prod.yml package.json pnpm-lock.yaml pnpm-workspace.yaml; do
+for entry in apps packages docker deploy docs tests .github node_modules admin-data downloads .env .env.example .dockerignore .gitattributes .gitignore AGENTS.md README.md build-desktop.cmd build-desktop-major.cmd build-desktop-minor.cmd docker-compose.yml docker-compose.dev.yml docker-compose.prod.yml package.json pnpm-lock.yaml pnpm-workspace.yaml; do
   if [[ -e "$entry" || -L "$entry" ]]; then
     mv -- "$entry" "$reset_backup/project/"
   fi

@@ -75,16 +75,12 @@ export class ContentService implements OnModuleInit {
         this.logger.warn("Could not export latest.json; committed update remains available through the API");
       } finally { rmSync(temporary, { force: true }); }
     }
-    for (const file of files) {
-      try { rmSync(file, { force: true }); }
-      catch { this.logger.warn("Could not remove a replaced installer"); }
-    }
-    if (write) await this.cleanupResources();
+    if (write) await this.cleanupResources(files);
     return result;
   }
 
-  /** Recheck committed references under the upload lock before removing orphaned character files. */
-  private async cleanupResources(): Promise<void> {
+  /** Recheck committed references under the upload lock before removing orphaned resources and installers. */
+  private async cleanupResources(obsolete: string[] = []): Promise<void> {
     try {
       await this.repository.mutate((state) => {
         const referenced = new Set([...state.characters, ...state.catalog.characters]
@@ -93,6 +89,21 @@ export class ContentService implements OnModuleInit {
           if (!file.isFile() || !/^[a-f0-9]{64}\.(zip|png)$/.test(file.name) || referenced.has(`/downloads/content/${file.name}`)) continue;
           try { rmSync(join(this.downloads, "content", file.name), { force: true }); }
           catch { this.logger.warn(`Could not remove unused character resource: ${file.name}`); }
+        }
+        const installers = new Set([...state.releases.flatMap((item) => [item.url, item.installerUrl]),
+          ...Object.values(state.latest?.platforms ?? {}).map((item) => item.url),
+          ...Object.values(state.latest?.installers ?? {}).map((item) => item.url)]
+          .filter((url): url is string => !!url).map((url) => new URL(url, "https://twogether.dacongya.cn").pathname));
+        for (const path of obsolete) {
+          const file = path.slice(this.downloads.length + 1);
+          if (resolve(this.downloads, file) !== path || /[/\\]/.test(file) || installers.has(`/downloads/${file}`)) continue;
+          try { rmSync(path, { force: true }); }
+          catch { this.logger.warn(`Could not remove unused installer: ${file}`); }
+        }
+        for (const file of readdirSync(this.downloads, { withFileTypes: true })) {
+          if (!file.isFile() || !/^TwoGether_[^/\\]+\.(exe|dmg|app\.tar\.gz|AppImage\.tar\.gz)(\.sig)?$/.test(file.name) || installers.has(`/downloads/${file.name.replace(/\.sig$/, "")}`)) continue;
+          try { rmSync(join(this.downloads, file.name), { force: true }); }
+          catch { this.logger.warn(`Could not remove unused installer: ${file.name}`); }
         }
       });
     } catch { this.logger.warn("Could not clean unused character resources; cleanup will retry on the next management save or restart"); }
@@ -149,6 +160,8 @@ export class ContentService implements OnModuleInit {
   }
   /** Save release descriptions. */
   putRelease(id: string, body: Record<string, unknown>) { return this.run(true, (content) => content.putRelease(id, body)); }
+  /** Remove a release and withdraw its current platform links before reclaiming unused files. */
+  deleteRelease(id: string) { return this.run(true, (content) => content.deleteRelease(id)); }
   /** Commit the latest desktop update and installer links. */
   publishRelease(id: string) { return this.run(true, (content) => content.publishRelease(id)); }
   /** Save public installation instructions. */
