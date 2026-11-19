@@ -148,6 +148,18 @@ test("automatic desktop identities, grants and protected archives enforce server
     const grant = { enabled: true, characterIds: ["private"] };
     assert.equal((await call(`admin/users/${userId}`, "PUT", grant, admin)).status, 200);
     assert.equal(updates.at(-1).characterIds.length, 0);
+    assert.equal((await call(`admin/users/${userId}`, "PUT", { ...grant, enabled: false, adminNote: "仅删除这条备注" }, admin)).status, 200);
+    const updateCount = updates.length;
+    assert.equal((await call(`admin/users/${userId}/note`, "DELETE")).status, 401);
+    assert.equal((await call("admin/users/missing/note", "DELETE", undefined, admin)).status, 404);
+    assert.equal((await call(`admin/users/${userId}/note`, "DELETE", { enabled: true, characterIds: [] }, admin)).status, 200);
+    const cleared = (await call(`admin/users?search=${profile.code}`, "GET", undefined, admin)).data[0];
+    assert.equal(cleared.adminNote, "");
+    assert.equal(cleared.enabled, false);
+    assert.deepEqual(cleared.grants.map(item => item.characterId), ["private"]);
+    assert.equal((await call(`admin/users/${userId}/note`, "DELETE", undefined, admin)).status, 200);
+    assert.equal(updates.length, updateCount);
+    assert.equal((await call(`admin/users/${userId}`, "PUT", grant, admin)).status, 200);
     assert.equal((await call(`admin/users/${userId}`, "PUT", { ...grant, characterIds: ["missing"] }, admin)).status, 400);
     const granted = (await call("content/catalog", "GET", undefined, device)).data;
     assert.deepEqual(granted.characters.map(character => character.id), ["public", "private"]);

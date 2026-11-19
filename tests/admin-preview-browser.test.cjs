@@ -34,7 +34,7 @@ async function fixture(options = {}) {
   });
   await context.route("**/*", async (route) => {
     const request = route.request(), p = new URL(request.url()).pathname;
-    requests.push({ path: p, method: request.method(), authorization: request.headers().authorization });
+    requests.push({ path: p, method: request.method(), authorization: request.headers().authorization, body: request.postData() });
     if (p.startsWith("/api/v1/admin/files/")) {
       if (p.endsWith(".png")) {
         if (options.slowPng) await new Promise(resolve => pending.push(resolve));
@@ -59,7 +59,9 @@ async function fixture(options = {}) {
         data = state;
       }
       else if (p.endsWith("/account")) { accountRequested = true; releaseState?.(); data = { username: "admin" }; }
-      else if (p.endsWith("/users") || p.endsWith("/applications")) data = [];
+      else if (p.endsWith("/users")) data = options.users || [];
+      else if (p.endsWith("/applications")) data = [];
+      else if (request.method() === "DELETE" && p.endsWith("/note")) options.users.find(user => p.endsWith(`/${user.id}/note`)).adminNote = "";
       else if (request.method() === "PUT" && p.includes("/actions/")) Object.assign(actions.find(action => p.endsWith(action.id)), request.postDataJSON());
       else if (request.method() === "DELETE" && p.includes("/releases/")) state.releases = state.releases.filter(item => !p.endsWith(item.id));
       else if (p === "/api/v1/admin/publish") { state.catalog.characters = structuredClone(state.characters); state.catalog.shareQuotes = [...(state.shareQuotes ?? [])]; }
@@ -74,6 +76,34 @@ async function fixture(options = {}) {
   await page.waitForFunction(() => !working);
   return { page, state, requests, errors, options, archive, pending, zipCount: () => requests.filter(item => item.path.endsWith(".zip")).length, close: async () => { pending.splice(0).forEach(resolve => resolve()); await browser.close(); } };
 }
+
+test("clearing an administrator note preserves unsaved grants and account state", browserTest, async () => {
+  const user = { id: "note-user", code: "ABCDEF123456", nickname: "测试伙伴", createdAt: new Date().toISOString(), lastSeenAt: new Date().toISOString(), enabled: true, grants: [], adminNote: "待删除备注" };
+  const f = await fixture({ users: [user] });
+  try {
+    await f.page.locator('[data-tab="users"]').click();
+    await f.page.locator('#user-list button').click();
+    await f.page.locator('#user-form [name="enabled"]').uncheck();
+    await f.page.locator('#user-grants [name="characterIds"]').check();
+    f.page.once("dialog", dialog => dialog.dismiss());
+    await f.page.locator("#clear-user-note").click();
+    await f.page.waitForFunction(() => !working);
+    assert.equal(f.requests.filter(item => item.method === "DELETE").length, 0);
+    f.page.once("dialog", dialog => dialog.accept());
+    await f.page.locator("#clear-user-note").click();
+    await f.page.waitForFunction(() => !working);
+    const mutations = f.requests.filter(item => item.path.includes("/users/") && item.method !== "GET");
+    assert.deepEqual(mutations.map(item => [item.path, item.method, item.body]), [["/api/v1/admin/users/note-user/note", "DELETE", null]]);
+    assert.equal(user.adminNote, "");
+    assert.equal(user.enabled, true);
+    assert.deepEqual(user.grants, []);
+    assert.equal(await f.page.locator('#user-form [name="adminNote"]').inputValue(), "");
+    assert.equal(await f.page.locator('#user-form [name="enabled"]').isChecked(), false);
+    assert.equal(await f.page.locator('#user-grants [name="characterIds"]').isChecked(), true);
+    assert.equal(await f.page.locator("#user-dialog").isVisible(), true);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
 
 test("administrator modal covers upload processing, publishing, errors and deleting current releases", browserTest, async () => {
   const f = await fixture({ slowMutation: true });

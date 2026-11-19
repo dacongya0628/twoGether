@@ -741,7 +741,7 @@ $("#clear-user-note").addEventListener("click", () => run(async () => {
   const form = $("#user-form");
   if (!form.elements.adminNote.value.trim()) { notify("当前没有备注"); return; }
   if (!confirm("删除该用户的管理员备注？")) return;
-  await request(`/users/${encodeURIComponent(editingUser)}`, "PUT", { enabled: form.elements.enabled.checked, characterIds: new FormData(form).getAll("characterIds"), adminNote: "" });
+  await request(`/users/${encodeURIComponent(editingUser)}/note`, "DELETE");
   form.elements.adminNote.value = "";
   await refreshUsers();
   notify("备注已删除");

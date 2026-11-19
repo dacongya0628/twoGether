@@ -125,6 +125,13 @@ export class DesktopUsersService {
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
+  /** Clear only the administrator note, preserving account state and grants. */
+  async clearAdminNote(userId: string) {
+    const result = await this.prisma.desktopUser.updateMany({ where: { id: userId }, data: { adminNote: "" } });
+    if (!result.count) throw new NotFoundException("用户不存在");
+    return { ok: true };
+  }
+
   /** Permanently remove one desktop identity; grants and applications cascade. */
   async remove(userId: string) {
     return this.prisma.$transaction(async (tx) => {
