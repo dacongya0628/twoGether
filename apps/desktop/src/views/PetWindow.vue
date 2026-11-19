@@ -45,6 +45,7 @@ import { isQuietTime, normalizeQuietHours } from "../desktop/quiet-hours";
 
 const action = ref<ActionId>("idle");
 const characterId = ref<CharacterId>("");
+const onboardingComplete = ref(true);
 const availableActions = computed(() => getActions(characterId.value));
 const playback = ref(0);
 const playOnce = ref(false);
@@ -161,6 +162,7 @@ function formatBubbleText(text: string): string {
 
 /** Replay supported actions; the renderer returns to the default after its last frame. */
 async function playAction(next: ActionId, once = false) {
+  if (!onboardingComplete.value && next !== getDefaultAction(characterId.value)) return;
   if (!availableActions.value.some((item) => item.actionId === next)) return;
   const request = ++actionRequest;
   const character = characterId.value;
@@ -230,6 +232,7 @@ async function onPetPointerDown(event: PointerEvent) {
     await persistPosition();
     return;
   }
+  if (!onboardingComplete.value) return;
   const defaultAction = getDefaultAction(characterId.value);
   let choices = availableActions.value.filter((item) => item.actionId !== defaultAction);
   if (choices.length > 1) choices = choices.filter((item) => item.actionId !== lastClickAction);
@@ -336,6 +339,11 @@ onMounted(async () => {
   startDesktopPresence();
 
   const state = await loadPetState();
+  onboardingComplete.value = state.onboardingComplete;
+  unsubscribers.push(await listen("twogether://onboarding/complete", () => {
+    onboardingComplete.value = true;
+    void loadPetState().then(saved => reminderRunner?.restart(saved.reminders));
+  }));
   unsubscribers.push(await listen(EVENT_UPDATE_QUERY, () => { void publishUpdateProgress(); }));
   unsubscribers.push(await listen(EVENT_UPDATE_REQUEST, () => {
     void loadPetState().then((saved) => checkForUpdate(saved.updateMode)).catch(() => {});
@@ -369,7 +377,7 @@ onMounted(async () => {
   unsubscribers.push(await listen<{ reload?: boolean }>("twogether://content/sync", ({ payload }) => { void restoreContent(characterId.value, payload?.reload === true); }));
 
   reminderRunner = new ReminderRunner((text, settings) => noticeQueue.enqueue(text, "reminder", settings.notifyBubble, settings.notifySystem), true);
-  reminderRunner.restart(state.reminders);
+  if (onboardingComplete.value) reminderRunner.restart(state.reminders);
 
   unsubscribers.push(await onAction(playAction));
   unsubscribers.push(await listen<{ name: string }>(EVENT_OWNER_NAME, ({ payload }) => {

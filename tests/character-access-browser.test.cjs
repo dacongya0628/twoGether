@@ -9,11 +9,11 @@ const root = path.resolve(__dirname, "..");
 const browserTest = { skip: !process.env.TEST_BROWSER_MODULE, timeout: 60000 };
 
 /** Run actual built/static pages with isolated HTTP and native IPC fixtures. */
-async function fixture() {
+async function fixture(options = {}) {
   const browser = await require(process.env.TEST_BROWSER_MODULE).chromium.launch({ headless: true, channel: "msedge" });
   const context = await browser.newContext(), errors = [], requests = [];
   context.on("page", page => page.on("pageerror", error => errors.push(error.message)));
-  await context.addInitScript(() => {
+  await context.addInitScript((options) => {
     if (!location.hostname) return;
     sessionStorage.setItem("twogether-admin", "fixture-admin");
     const stores = new Map(), callbacks = new Map(), listeners = new Map(); let id = 0;
@@ -23,11 +23,11 @@ async function fixture() {
       metadata: { currentWindow: { label: "panel" }, currentWebview: { label: "panel" } },
       transformCallback(fn) { callbacks.set(++id, fn); return id; }, unregisterCallback(key) { callbacks.delete(key); },
       async invoke(command, args = {}) {
-        if (command === "plugin:store|load") { stores.set(++id, new Map([["pet", { characterId: "", ownerName: "Test", onboardingComplete: true }]])); return id; }
+        if (command === "plugin:store|load") { stores.set(++id, new Map([["pet", { characterId: "", ownerName: "Test", onboardingComplete: !options.onboarding }]])); return id; }
         const store = stores.get(args.rid);
         if (command === "plugin:store|entries") return [...store];
         if (command === "plugin:store|get") return [store.get(args.key), store.has(args.key)];
-        if (command === "plugin:store|set") store.set(args.key, args.value);
+        if (command === "plugin:store|set") { store.set(args.key, args.value); window.__fixtureSaved = Object.fromEntries(store); }
         if (command === "plugin:event|listen") { listeners.set(args.event, args.handler); return ++id; }
         if (command === "plugin:app|version") return "0.0.1";
         if (command === "plugin:autostart|is_enabled") return false;
@@ -36,7 +36,7 @@ async function fixture() {
         return null;
       },
     };
-  });
+  }, options);
   const user = { id: "fixture", code: "123456789ABC", nickname: "测试用户", enabled: true, grants: [], lastSeenAt: new Date().toISOString() };
   const roles = ["可申请伙伴", "A".repeat(40)].map((name, index) => ({ id: `request${index}`, name, gender: "female", enabled: true, restricted: true, accessMode: "request", actions: [] }));
   const discovery = roles.map((item, index) => ({ ...item, canUse: false, status: index ? "rejected" : "none", reason: "", reviewNote: index ? "<img src=x onerror=alert(1)> 暂不开放" : "" }));
@@ -59,6 +59,11 @@ async function fixture() {
   });
   await new Promise(resolve => eventServer.listen(0, "127.0.0.1", resolve));
   const state = { characters: roles, catalog: { revision: "fixture", characters: roles }, releases: [], latest: null, defaultInstructions: {}, developer: { name: "Test", email: "", wechatQr: "", qqQr: "" } };
+  const desktop = createRequire(path.join(root, "apps/desktop/package.json"));
+  const png = fs.readFileSync(path.join(root, "apps/say/logo.png"));
+  const archive = Buffer.from(desktop("fflate").zipSync({ "frame_0000.png": png }));
+  const hash = require("node:crypto").createHash("sha256").update(archive).digest("hex");
+  const catalog = { revision: "roles", characters: Array.from({ length: options.characters ?? 0 }, (_, i) => ({ id: `role${i}`, name: `伙伴${i}`, defaultActionId: "idle", actions: [{ id: "idle", name: "待机", fps: 24, loop: true, frameCount: 1, sha256: hash, url: `/downloads/content/${hash}.zip` }] })) };
   await context.route("**/*", route => {
     const request = route.request(), url = new URL(request.url()), p = url.pathname, method = request.method();
     if (p.includes("/api/")) {
@@ -80,10 +85,12 @@ async function fixture() {
       else if (p.endsWith("/desktop-user/characters")) data = discovery;
       else if (p.endsWith("/desktop-user/invitation")) data = { id: "invited", name: "邀请伙伴" };
       else if (p.endsWith("/apply")) { const role = discovery.find(item => p.includes(`/${item.id}/`)); if (role) role.status = "pending"; data = { id: "new-application", status: "pending" }; }
-      else if (p.endsWith("/content/catalog")) data = { revision: "empty", characters: [] };
+      else if (p.endsWith("/content/catalog")) data = catalog;
       else if (p.endsWith("/content/developer")) data = state.developer;
       return route.fulfill({ json: { data } });
     }
+    if (p.endsWith(".zip")) return route.fulfill({ body: archive, contentType: "application/zip" });
+    if (p.startsWith("/downloads/content/") && p.endsWith(".png")) return route.fulfill({ body: png, contentType: "image/png" });
     const file = path.join(root, url.port === "5900" ? "apps/desktop/dist" : "apps/say", p.endsWith("/") ? p + "index.html" : p);
     return fs.existsSync(file) && fs.statSync(file).isFile() ? route.fulfill({ path: file }) : route.fulfill({ status: 404 });
   });
@@ -93,6 +100,67 @@ async function fixture() {
     close: async () => { await browser.close(); for (const response of streams) response.end(); await new Promise(resolve => eventServer.close(resolve)); },
   };
 }
+
+test("onboarding isolates setup, saves a chosen companion and name, and permits deferring message test", browserTest, async () => {
+  const f = await fixture({ onboarding: true, characters: 2 });
+  try {
+    const page = await f.context.newPage(); await page.goto("http://localhost:5900/?window=panel");
+    await page.getByRole("heading", { name: "一起开始陪伴" }).waitFor();
+    assert.equal(await page.locator(".sidebar").count(), 0);
+    assert.equal(await page.getByRole("button", { name: "下一步", exact: true }).isDisabled(), true);
+    for (const width of [320, 640, 960]) {
+      await page.setViewportSize({ width, height: 900 }); await layout(page);
+      if (process.env.TEST_ARTIFACT_DIR) await page.screenshot({ path: path.join(process.env.TEST_ARTIFACT_DIR, `onboarding-characters-${width}.png`) });
+    }
+    await page.getByRole("button", { name: "使用伙伴0", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('.onboarding .primary').disabled);
+    await page.getByRole("button", { name: "下一步", exact: true }).click();
+    await page.getByRole("textbox", { name: "你的名字", exact: true }).fill("新伙伴");
+    if (process.env.TEST_ARTIFACT_DIR) await page.screenshot({ path: path.join(process.env.TEST_ARTIFACT_DIR, "onboarding-name.png") });
+    await page.getByRole("button", { name: "下一步", exact: true }).click();
+    if (process.env.TEST_ARTIFACT_DIR) await page.screenshot({ path: path.join(process.env.TEST_ARTIFACT_DIR, "onboarding-message.png") });
+    await page.getByRole("button", { name: "稍后测试，开始陪伴", exact: true }).click();
+    await page.getByRole("button", { name: "偏好设置", exact: true }).waitFor();
+    assert.equal(await page.locator(".onboarding").count(), 0);
+    assert.equal(await page.evaluate(() => window.__fixtureSaved["pet.onboardingComplete"]), true);
+    assert.equal(await page.getByRole("heading", { name: "伙伴0", exact: true }).isVisible(), true);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test("desktop character library keeps published order, pages and downloaded filters without selecting on download", browserTest, async () => {
+  const f = await fixture({ characters: 25 });
+  try {
+    const page = await f.context.newPage(); await page.goto("http://localhost:5900/?window=panel");
+    await page.getByRole("button", { name: "角色管理", exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.character-option').length === 12);
+    assert.equal(await page.locator('.character-caption span').first().textContent(), "伙伴0");
+    await page.getByRole("button", { name: "下一页", exact: true }).click();
+    assert.equal(await page.locator('.character-caption span').first().textContent(), "伙伴12");
+    await page.getByRole("searchbox", { name: "搜索角色", exact: true }).fill("伙伴24");
+    assert.equal(await page.locator('.character-option').count(), 1);
+    await page.getByRole("button", { name: "下载伙伴24的全部动作", exact: true }).click();
+    await page.getByText("角色全部动作已下载，可离线使用", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "使用伙伴24", exact: true }).getAttribute("aria-pressed"), "false");
+    await page.getByRole("button", { name: "已下载", exact: true }).click();
+    assert.equal(await page.locator('.character-option').count(), 1);
+    for (const width of [320, 480, 660, 960]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
+      assert.equal(await page.locator('.character-option').evaluate(item => item.scrollWidth > item.clientWidth + 1), false);
+      if (process.env.TEST_ARTIFACT_DIR) await page.screenshot({ path: path.join(process.env.TEST_ARTIFACT_DIR, `desktop-characters-${width}.png`) });
+    }
+    await page.getByRole("searchbox", { name: "搜索角色", exact: true }).fill("");
+    await page.getByRole("button", { name: "全部角色", exact: true }).click();
+    assert.equal(await page.evaluate(async () => {
+      const [first, second] = document.querySelectorAll('.character-select');
+      first.click(); second.click(); await Promise.resolve(); return second.disabled;
+    }), true);
+    await page.getByText("已切换伙伴", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.__fixtureSaved["pet.characterId"]), "role0");
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
 
 test("preferences and statistics keep controls separated and visible at desktop and narrow widths", browserTest, async () => {
   const f = await fixture();
@@ -122,7 +190,7 @@ test("preferences and statistics keep controls separated and visible at desktop 
     for (const width of [320, 480, 660, 960]) {
       await page.setViewportSize({ width, height: 900 });
       const buttons = page.getByRole("region", { name: "分享图" }).getByRole("button");
-      assert.equal(await buttons.count(), 2);
+      assert.equal(await buttons.count(), 3);
       assert(await buttons.evaluateAll(items => items.every(item => item.scrollWidth <= item.clientWidth + 1)));
       const separate = await buttons.evaluateAll(items => {
         const a = items[0].getBoundingClientRect(), b = items[1].getBoundingClientRect();
@@ -139,6 +207,8 @@ test("desktop imports, previews, edits and deletes personal characters with a re
   const f = await fixture();
   try {
     const page = await f.context.newPage(); await page.goto("http://localhost:5900/?window=panel");
+    await page.getByRole("button", { name: "角色管理", exact: true }).click();
+    await page.getByRole("button", { name: "本地导入", exact: true }).click();
     await page.getByRole("button", { name: "导入角色", exact: true }).click();
     const editor = page.locator("dialog[open]");
     await editor.getByLabel("角色名称", { exact: true }).fill("我的本地伙伴");
@@ -191,7 +261,7 @@ test("desktop shows private review copy across tabs and acknowledges it before r
     await page.waitForTimeout(150);
     const acknowledgement = f.requests.find(item => item.path.endsWith("/review1/read"));
     assert.equal(acknowledgement.body.reviewedAt, "2026-11-17T08:00:00.000Z");
-    await page.reload(); await page.getByRole("button", { name: "导入角色", exact: true }).waitFor();
+    await page.reload(); await page.getByRole("button", { name: "角色管理", exact: true }).waitFor();
     assert.equal(await page.locator(".application-result").count(), 0);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
@@ -214,6 +284,7 @@ test("desktop applies under its automatic identity and renders pending, rejected
   try {
     const page = await f.context.newPage();
     await page.goto("http://localhost:5900/?window=panel");
+    await page.getByRole("button", { name: "角色管理", exact: true }).click();
     await page.getByRole("button", { name: "申请使用", exact: true }).waitFor();
     assert.equal(await page.locator(".review-copy img").count(), 0);
     assert.equal(await page.getByText("暂无已解锁角色", { exact: true }).count(), 1);
@@ -387,6 +458,7 @@ test("desktop resource notice survives reload, appears in every tab and stays di
   try {
     const page = await f.context.newPage();
     await page.goto("http://localhost:5900/?window=panel");
+    await page.getByRole("button", { name: "角色管理", exact: true }).click();
     await page.getByRole("button", { name: "申请使用", exact: true }).waitFor();
     await page.evaluate(async () => {
       const database = await new Promise((resolve, reject) => { const request = indexedDB.open("twogether-content", 1); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
@@ -404,7 +476,7 @@ test("desktop resource notice survives reload, appears in every tab and stays di
     assert.equal(await page.locator(".resource-notice").isVisible(), true);
     await page.getByRole("button", { name: "关闭资源更新提示", exact: true }).click();
     await page.waitForFunction(() => !document.querySelector(".resource-notice"));
-    await page.reload(); await page.getByRole("button", { name: "申请使用", exact: true }).waitFor();
+    await page.reload(); await page.getByRole("button", { name: "角色管理", exact: true }).click(); await page.getByRole("button", { name: "申请使用", exact: true }).waitFor();
     assert.equal(await page.locator(".resource-notice").count(), 0);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
@@ -429,6 +501,7 @@ test("administrator reviews in the user workbench and manages invitations in cha
     await page.waitForFunction(() => !document.querySelector("#application-dialog[open]"));
     assert.deepEqual(f.requests.find(item => item.method === "PUT" && item.path.endsWith("/applications/application1")).body, { status: "approved", reviewNote: "欢迎使用" });
     await page.locator('[data-tab="characters"]').click();
+    await page.locator(".library-character .character-row").first().click();
     await page.locator("#edit-character").click();
     await page.locator('#character-form [name="accessMode"]').selectOption("invite");
     await page.getByRole("button", { name: "保存角色", exact: true }).click();

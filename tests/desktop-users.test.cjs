@@ -134,6 +134,12 @@ test("automatic desktop identities, grants and protected archives enforce server
       assert.equal((await call(`admin/characters/${id}/actions/idle/upload`, "POST", form, admin)).status, 201);
     }
     const snapshot = (await call("admin/state", "GET", undefined, admin)).data;
+    const characterIds = snapshot.characters.map(character => character.id);
+    assert.equal((await call("admin/character-order", "PUT", { characterIds })).status, 401);
+    assert.equal((await call("admin/character-order", "PUT", { characterIds: ["public"] }, admin)).status, 400);
+    assert.equal((await call("admin/character-order", "PUT", { characterIds: [...characterIds].reverse() }, admin)).status, 200);
+    assert.deepEqual((await call("admin/state", "GET", undefined, admin)).data.characters.map(character => character.id), [...characterIds].reverse());
+    assert.equal((await call("admin/character-order", "PUT", { characterIds }, admin)).status, 200);
     const action = snapshot.characters.find(character => character.id === "private").actions[0];
     const fileRoute = `content/files/${action.sha256}.zip`;
     assert.equal((await fetch(`${base}/api/v1/${fileRoute}`)).status, 404);

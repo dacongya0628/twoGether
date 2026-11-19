@@ -253,6 +253,14 @@ export class ContentState {
     return character;
   }
 
+  /** Reorder the complete draft without accepting stale, duplicate or foreign identifiers. */
+  reorderCharacters(body: Record<string, unknown>) {
+    const ids = body.characterIds;
+    if (!Array.isArray(ids) || ids.length !== this.state.characters.length || new Set(ids).size !== ids.length || ids.some((value) => typeof value !== "string" || !this.state.characters.some((item) => item.id === value))) throw new BadRequestException("角色列表已变化，请刷新后重新排序");
+    this.state.characters = ids.map((value) => this.character(value));
+    return { ok: true };
+  }
+
   /** Delete a draft character; published clients retain it until the next publish. */
   deleteCharacter(characterId: string) {
     this.character(characterId);

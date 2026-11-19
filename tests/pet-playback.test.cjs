@@ -34,6 +34,19 @@ function fixture() {
   return { state, downloads, events, unmount: () => unmounts.forEach(callback => callback()) };
 }
 
+test("unfinished onboarding allows the default animation and blocks interactions until completion", async () => {
+  const f = fixture();
+  f.state.onboardingComplete.value = false;
+  await f.state.playAction("wave", true);
+  assert.equal(f.downloads.size, 0);
+  await f.state.playAction("idle");
+  assert.equal(f.state.action.value, "idle");
+  f.state.onboardingComplete.value = true;
+  const playing = f.state.playAction("wave", true);
+  f.downloads.get("wave").resolve(); await playing;
+  assert.equal(f.state.action.value, "wave");
+});
+
 test("finishing the previous animation cannot supersede a newer pending interaction", async () => {
   const f = fixture();
   const playing = f.state.playAction("wave", true);

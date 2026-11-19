@@ -2,13 +2,14 @@
 import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   getAction,
+  getActions,
   getDefaultAction,
   contentRevision,
   resolveDisplaySize,
   type ActionId,
   type CharacterId,
 } from "./animations";
-import { releaseActionFrames } from "./content";
+import { invalidateActionFrames, releaseActionFrames } from "./content";
 
 const props = defineProps<{
   action: ActionId;
@@ -48,7 +49,7 @@ let drawScale = 274;
 /** Retain display-sized pixels rather than full-resolution decoded source images. */
 function loadImage(src: string, request: number): Promise<HTMLCanvasElement> {
   const cached = imageCache.get(src);
-  if (cached) return Promise.resolve(cached);
+  if (cached) { imageCache.delete(src); imageCache.set(src, cached); return Promise.resolve(cached); }
 
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -168,6 +169,7 @@ async function play(actionId: ActionId) {
     }
   } catch (error) {
     if (request !== playRequest) return;
+    invalidateActionFrames(props.character, actionId);
     throw error;
   }
   const size = displayCache.get(config.frames[0]) ?? resolveDisplaySize(images);
@@ -185,9 +187,15 @@ async function play(actionId: ActionId) {
 
   drawFrame(playingFrames[0]);
   releaseActionFrames(props.character, actionId);
-  const retained = new Set([...getAction(getDefaultAction(props.character), props.character).frames, ...playingFrames]);
+  const protectedFrames = new Set([...getAction(getDefaultAction(props.character), props.character).frames, ...playingFrames]);
+  const retained = new Set(getActions(props.character).flatMap(item => item.frames));
+  let cachedBytes = [...imageCache.values()].reduce((total, image) => total + image.width * image.height * 4, 0);
   for (const src of imageCache.keys()) {
-    if (!retained.has(src)) imageCache.delete(src);
+    if (!retained.has(src) || (cachedBytes > 64 * 1024 * 1024 && !protectedFrames.has(src))) {
+      const image = imageCache.get(src)!;
+      cachedBytes -= image.width * image.height * 4;
+      imageCache.delete(src);
+    }
   }
   for (const src of displayCache.keys()) {
     if (!retained.has(src)) displayCache.delete(src);

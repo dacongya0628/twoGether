@@ -2,6 +2,7 @@ import { unzip } from "fflate";
 import { shallowRef } from "vue";
 import { apiBaseUrl, IS_TEST_BUILD } from "../api/client";
 import { connectDesktopUser, desktopHeaders } from "../desktop/user";
+import { loadPetState } from "../desktop/storage";
 import { applyCharacterCatalog, getActions, type AnimationConfig } from "./animations";
 import { loadLocalCharacters, readLocalPack } from "./local-characters";
 
@@ -45,6 +46,8 @@ export async function dismissContentNotice(): Promise<void> {
 const ID = /^[a-z][a-z0-9_-]{0,39}$/;
 const activeUrls: string[] = [];
 const actionLoads = new Map<string, Promise<void>>();
+const frameBytes = new Map<string, number>();
+const recentActions: string[] = [];
 let pending: Promise<void> | undefined;
 let pendingCharacterId: string | undefined;
 let database: Promise<IDBDatabase> | undefined;
@@ -137,6 +140,64 @@ export function getContentCacheUsage(characterId: string): Promise<ContentCacheU
 export async function clearUnusedContent(characterId: string): Promise<number> {
   previewGeneration++;
   return (await withContentLock(() => inspectCache(characterId, true))).unusedBytes;
+}
+
+/** Read readiness from keys without reading animation archives into memory. */
+export async function getCharacterDownloads(): Promise<Record<string, { cached: number; total: number; ready: boolean }>> {
+  const catalog = await read<Catalog>("settings", "catalog");
+  const database = await db();
+  const keys = await new Promise<IDBValidKey[]>((resolve, reject) => {
+    const request = database.transaction("packs").objectStore("packs").getAllKeys();
+    request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
+  });
+  const downloaded = new Set(keys);
+  return Object.fromEntries((catalog?.characters ?? []).map(character => [character.id, {
+    cached: character.actions.filter(action => downloaded.has(action.sha256)).length,
+    total: character.actions.length,
+    ready: character.actions.some(action => action.id === (character.defaultActionId ?? "idle") && downloaded.has(action.sha256)),
+  }]));
+}
+
+/** Download all published actions without switching the active pet. */
+export async function downloadCharacter(characterId: string): Promise<void> {
+  return withContentLock(async () => {
+    const catalog = await read<Catalog>("settings", "catalog");
+    const character = catalog?.characters.find(item => item.id === characterId);
+    if (!character) throw new Error("角色已下架或尚未同步，请刷新角色列表");
+    try {
+      for (const [index, action] of character.actions.entries()) {
+        contentProgress.value = { characterId, completed: index, total: character.actions.length, percent: Math.floor(index / character.actions.length * 100), detail: `正在下载：${action.name}` };
+        await fetchPack(action, (loaded, total) => {
+          contentProgress.value = { characterId, completed: index, total: character.actions.length, percent: Math.min(99, Math.floor((index + (total ? loaded / total : 0)) / character.actions.length * 100)), detail: `正在下载：${action.name} · ${(loaded / 1024 / 1024).toFixed(1)} MB` };
+        });
+      }
+      await write("settings", `character:${characterId}`, character);
+    } finally { contentProgress.value = null; }
+  });
+}
+
+/** Reclaim inactive artwork, preserving shared archives and the selected character. */
+export async function removeCharacterDownload(characterId: string): Promise<void> {
+  return withContentLock(async () => {
+    if ((await loadPetState()).characterId === characterId) throw new Error("请先切换伙伴，再移除下载");
+    const catalog = await read<Catalog>("settings", "catalog");
+    const cached = await read<Catalog["characters"][number]>("settings", `character:${characterId}`);
+    const selected = catalog?.characters.find(item => item.id === characterId);
+    const others = (catalog?.characters ?? []).filter(item => item.id !== characterId);
+    const snapshots = await Promise.all(others.map(item => read<Catalog["characters"][number]>("settings", `character:${item.id}`)));
+    const keep = new Set([...others, ...snapshots].flatMap(item => item?.actions.map(action => action.sha256) ?? []));
+    const hashes = new Set([...(selected?.actions ?? []), ...(cached?.actions ?? [])].map(action => action.sha256));
+    const database = await db();
+    await new Promise<void>((resolve, reject) => {
+      const tx = database.transaction(["packs", "settings"], "readwrite");
+      tx.objectStore("settings").delete(`character:${characterId}`);
+      for (const hash of hashes) if (!keep.has(hash)) {
+        tx.objectStore("packs").delete(hash);
+        tx.objectStore("packs").delete(`preview:${hash}`);
+      }
+      tx.oncomplete = () => resolve(); tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+  });
 }
 
 /** Constrain remotely supplied identifiers, archive URLs and resource counts. */
@@ -245,7 +306,10 @@ async function loadFrames(action: RemoteAction, online: boolean, report: (fracti
   if (names.length !== action.frameCount) throw new Error("资源帧数不一致");
   const frames: string[] = [];
   try {
-    for (const name of names) frames.push(URL.createObjectURL(new Blob([files[name] as BlobPart], { type: "image/png" })));
+    for (const name of names) {
+      const url = URL.createObjectURL(new Blob([files[name] as BlobPart], { type: "image/png" }));
+      frameBytes.set(url, files[name].byteLength); frames.push(url);
+    }
     for (let index = 0; index < frames.length; index += 8) {
       await Promise.all(frames.slice(index, index + 8).map(async (frame) => {
         const image = new Image();
@@ -259,7 +323,7 @@ async function loadFrames(action: RemoteAction, online: boolean, report: (fracti
     }
     return frames;
   } catch (error) {
-    frames.forEach((url) => URL.revokeObjectURL(url));
+    frames.forEach(discardFrame);
     throw error;
   }
 }
@@ -288,17 +352,40 @@ export function ensureAction(characterId: string, actionId: string): Promise<voi
   return task;
 }
 
-/** Release optional frame blobs after a successful playback switch; archives remain on disk. */
+/** Release frame bookkeeping together with its object URL. */
+function discardFrame(url: string): void {
+  frameBytes.delete(url); URL.revokeObjectURL(url);
+}
+
+/** Discard a failed optional action so retrying reads and verifies its disk archive again. */
+export function invalidateActionFrames(characterId: string, actionId: string): void {
+  if (activeCharacter?.id !== characterId || actionId === (activeCharacter.defaultActionId ?? "idle")) return;
+  const action = getActions(characterId).find(item => item.actionId === actionId);
+  if (!action) return;
+  const discarded = new Set(action.frames); action.frames = [];
+  for (let index = activeUrls.length - 1; index >= 0; index--) {
+    if (discarded.has(activeUrls[index])) discardFrame(activeUrls.splice(index, 1)[0]);
+  }
+}
+
+/** Retain two recent optional actions within 64 MiB, protecting default and current playback. */
 export function releaseActionFrames(characterId: string, actionId: string): void {
   if (activeCharacter?.id !== characterId) return;
-  const keep = new Set([activeCharacter.defaultActionId ?? "idle", actionId]);
+  const defaultId = activeCharacter.defaultActionId ?? "idle";
+  const previous = recentActions.indexOf(actionId);
+  if (previous >= 0) recentActions.splice(previous, 1);
+  if (actionId !== defaultId) recentActions.push(actionId);
+  if (recentActions.length > 2) recentActions.shift();
+  const actions = getActions(characterId);
+  let bytes = 0;
+  const keep = new Set([defaultId, actionId]);
+  for (const id of [...recentActions].reverse().slice(0, 2)) {
+    const size = actions.find(item => item.actionId === id)?.frames.reduce((total, url) => total + (frameBytes.get(url) ?? 0), 0) ?? 0;
+    if (bytes + size <= 64 * 1024 * 1024 || id === actionId) { keep.add(id); bytes += size; }
+  }
   for (const action of getActions(characterId)) {
     if (keep.has(action.actionId)) continue;
-    const discarded = new Set(action.frames);
-    action.frames = [];
-    for (let index = activeUrls.length - 1; index >= 0; index--) {
-      if (discarded.has(activeUrls[index])) URL.revokeObjectURL(activeUrls.splice(index, 1)[0]);
-    }
+    invalidateActionFrames(characterId, action.actionId);
   }
 }
 
@@ -362,13 +449,14 @@ async function activate(catalog: Catalog, online: boolean, characterId: string, 
     if (selected && !selected.local) await write("settings", `character:${selected.id}`, selected);
     if (online) await write("settings", "catalog", remoteCatalog);
     const previous = activeUrls.splice(0, activeUrls.length, ...urls);
+    if (activeCharacter?.id !== selected?.id || forceDownload) recentActions.length = 0;
     activeCharacter = selected;
     loadedRevision = revision;
     // Re-decoded frames must restart rendering even when the published hashes are unchanged.
     const playbackRevision = JSON.stringify([selected?.id ?? "", selected, characters.find((item) => item.id === selected?.id)?.actions.map((item) => item.frames[0])]);
     applyCharacterCatalog(playbackRevision, characters, catalog.shareQuotes);
     const retained = new Set(urls);
-    previous.filter((url) => !retained.has(url)).forEach((url) => URL.revokeObjectURL(url));
+    previous.filter((url) => !retained.has(url)).forEach(discardFrame);
     const generation = ++previewGeneration;
     // Picker thumbnails must never delay the selected default or action download queue.
     if (online) void (async () => {
@@ -387,7 +475,7 @@ async function activate(catalog: Catalog, online: boolean, characterId: string, 
     })().catch(() => {});
   } catch (error) {
     const retained = new Set(activeUrls);
-    urls.filter((url) => !retained.has(url)).forEach((url) => URL.revokeObjectURL(url));
+    urls.filter((url) => !retained.has(url)).forEach(discardFrame);
     throw error;
   }
 }
@@ -441,7 +529,7 @@ export function syncContent(characterId: string, forceDownload = false): Promise
     await pruneRevoked(catalog, characterId);
     await activate(catalog, true, characterId, forceDownload);
     if (previous && JSON.stringify(previous.characters) !== JSON.stringify(catalog.characters)) {
-      const notice = { id: catalog.revision, text: "伙伴资源已更新，可在「我的伙伴」查看角色和动作" };
+      const notice = { id: catalog.revision, text: "伙伴资源已更新，可在「角色管理」查看和下载" };
       await write("settings", "contentNotice", notice);
       contentNotice.value = notice;
     }

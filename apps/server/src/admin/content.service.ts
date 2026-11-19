@@ -140,6 +140,8 @@ export class ContentService implements OnModuleInit {
   }
   /** Save one draft character. */
   putCharacter(id: string, body: Record<string, unknown>) { return this.run(true, (content) => content.putCharacter(id, body)); }
+  /** Persist draft order using the existing sortOrder columns. */
+  reorderCharacters(body: Record<string, unknown>) { return this.run(true, (content) => content.reorderCharacters(body)); }
   /** Save common share quotes for the next content publication. */
   putShareQuotes(body: Record<string, unknown>) { return this.run(true, (content) => content.putShareQuotes(body)); }
   /** Remove one draft character. */

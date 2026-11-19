@@ -15,6 +15,80 @@ let applicationStream, applicationReconnectTimer, applicationRetryDelay = 1000, 
 const accessNames = { public: "公开", request: "可申请", invite: "仅邀请" };
 const applicationNames = { pending: "待审核", approved: "已通过", rejected: "已拒绝" };
 const resourcePreviews = new Map();
+let libraryOpen = true, characterPage = 0, characterOrder = null, draggedCharacter = "";
+
+/** Keep browsing separate from action editing, retaining filters when returning. */
+function openCharacterWorkspace(characterId) {
+  closeAction(); selectedId = characterId; libraryOpen = false; render();
+}
+
+/** Move within the entire draft order, never a filtered subset. */
+function moveCharacter(from, to) {
+  if (!characterOrder || from === to) return;
+  const ids = [...characterOrder], index = ids.indexOf(from), target = ids.indexOf(to);
+  if (index < 0 || target < 0) return;
+  ids.splice(index, 1); ids.splice(target, 0, from); characterOrder = ids; renderCharacterLibrary();
+}
+
+/** Render paginated metadata and thumbnails; sorting always exposes the complete list. */
+function renderCharacterLibrary() {
+  const sorting = !!characterOrder, query = $("#character-search").value.trim().toLocaleLowerCase();
+  const all = sorting ? characterOrder.map((id) => state.characters.find((item) => item.id === id)).filter(Boolean) : state.characters;
+  const filtered = sorting ? all : all.filter((item) => (!query || `${item.name} ${item.id}`.toLocaleLowerCase().includes(query))
+    && (!$("#character-gender").value || item.gender === $("#character-gender").value)
+    && (!$("#character-access").value || (item.accessMode || (item.restricted ? "invite" : "public")) === $("#character-access").value)
+    && (!$("#character-enabled").value || String(item.enabled) === $("#character-enabled").value));
+  const pages = Math.max(1, Math.ceil(filtered.length / 12));
+  characterPage = Math.min(characterPage, pages - 1);
+  $("#character-count").textContent = `${state.characters.length} 个`;
+  $("#character-page-info").textContent = sorting ? `${all.length} 个角色 · 排序中` : `共 ${filtered.length} 个 · ${characterPage + 1} / ${pages} 页`;
+  $("#character-page-prev").disabled = sorting || characterPage === 0;
+  $("#character-page-next").disabled = sorting || characterPage + 1 >= pages;
+  $("#sort-characters").hidden = sorting; $("#sort-characters").disabled = state.characters.length < 2;
+  $("#cancel-character-order").hidden = !sorting; $("#save-character-order").hidden = !sorting;
+  $("#new-character").disabled = sorting;
+  $("#character-filters").querySelectorAll("input, select").forEach((input) => { input.disabled = sorting; });
+  $("#library-draft-status").textContent = hasDraft() ? "有未发布修改" : "已与发布内容同步";
+  $("#library-draft-status").className = `badge${hasDraft() ? " draft" : ""}`;
+  document.querySelectorAll("[data-publish-content]").forEach((button) => { button.disabled = sorting || !hasDraft(); });
+  const list = $("#character-list"); list.replaceChildren();
+  if (!filtered.length) {
+    const empty = node("div", undefined, "empty library-empty");
+    empty.append(node("strong", all.length ? "没有匹配的角色" : "还没有角色"));
+    empty.append(command(all.length ? "清空筛选" : "新增角色", () => {
+      if (!all.length) return openCharacter();
+      $("#character-filters").querySelectorAll("input, select").forEach((input) => { input.value = ""; }); characterPage = 0; renderCharacterLibrary();
+    })); list.append(empty);
+  }
+  for (const character of sorting ? filtered : filtered.slice(characterPage * 12, (characterPage + 1) * 12)) {
+    const row = node("article", undefined, "library-character"); row.dataset.characterId = character.id;
+    const button = command("", () => { if (!sorting) openCharacterWorkspace(character.id); }, "character-row");
+    button.disabled = sorting; button.setAttribute("aria-label", `管理${character.name}`);
+    const art = node("span", undefined, `library-art ${character.gender}`);
+    const preview = character.actions.find((item) => item.id === (character.defaultActionId ?? "idle"))?.preview;
+    if (preview) { const image = node("img"); image.alt = ""; image.loading = "lazy"; adminPreview(image, preview); art.append(image); }
+    else art.append(icon("users"));
+    art.append(node("span", character.enabled ? "已启用" : "已停用", `badge${character.enabled ? "" : " neutral"}`));
+    const copy = node("span", undefined, "library-copy");
+    copy.append(node("strong", character.name), node("small", `${character.id} · ${character.gender === "female" ? "女生" : "男生"}`), node("small", `${accessNames[character.accessMode] || (character.restricted ? "仅邀请" : "公开")} · ${character.actions.length} 个动作`));
+    button.append(art, copy); row.append(button);
+    if (sorting) {
+      row.draggable = true;
+      row.addEventListener("dragstart", (event) => { draggedCharacter = character.id; event.dataTransfer.setData("text/plain", character.id); });
+      row.addEventListener("dragover", (event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; });
+      row.addEventListener("drop", (event) => { event.preventDefault(); moveCharacter(draggedCharacter, character.id); draggedCharacter = ""; });
+      const index = all.indexOf(character), controls = node("div", undefined, "library-order");
+      controls.append(node("span", `${index + 1}`));
+      for (const [label, offset, symbol] of [["上移", -1, "arrow-up"], ["下移", 1, "arrow-down"]]) {
+        const control = command("", () => moveCharacter(character.id, all[index + offset]?.id), "icon");
+        control.append(icon(symbol));
+        control.title = label; control.setAttribute("aria-label", `${label}${character.name}`); control.disabled = !all[index + offset]; controls.append(control);
+      }
+      row.append(controls);
+    }
+    list.append(row);
+  }
+}
 
 /** Load draft artwork with the administrator credential while keeping immutable previews reusable. */
 function adminPreview(image, path) {
@@ -250,7 +324,8 @@ async function run(callback) {
     working = false; buttons.forEach((button) => { button.disabled = false; });
     $("#new-action").disabled = !state?.characters.some((item) => item.id === selectedId);
     $("#preview-toggle").disabled = previewLoading || (!previewUrls.length && !editingAction && !$("#action-form").elements.file.files[0]);
-    document.querySelectorAll("[data-publish-content]").forEach((button) => { button.disabled = !state || !hasDraft(); });
+    document.querySelectorAll("[data-publish-content]").forEach((button) => { button.disabled = !!characterOrder || !state || !hasDraft(); });
+    if (state && libraryOpen) renderCharacterLibrary();
     for (const field of ["wechatQr", "qqQr"]) $(`[data-contact="${field}"] .contact-remove`).disabled = $(`#developer-${field}`).hidden && !$("#developer-form").elements[field].files[0];
     if (!$("#action-form").hidden) {
       const form = $("#action-form");
@@ -349,18 +424,9 @@ function render() {
   $("#draft-status").className = `badge${hasDraft() ? " draft" : ""}`;
   document.querySelectorAll("[data-publish-content]").forEach((button) => { button.disabled = !hasDraft(); });
   renderQuotes();
-  const list = $("#character-list");
-  list.replaceChildren();
-  for (const character of state.characters) {
-    const button = command("", () => { if (selectedId === character.id) return; closeAction(); selectedId = character.id; render(); }, `character-row${selectedId === character.id ? " active" : ""}`);
-    button.setAttribute("aria-pressed", String(selectedId === character.id));
-    const preview = character.actions.find((item) => item.id === (character.defaultActionId ?? "idle"))?.preview;
-    if (preview) { const img = node("img"); adminPreview(img, preview); img.alt = ""; button.append(img); }
-    const label = node("span", character.name);
-    label.append(node("small", `${character.gender === "female" ? "女生" : "男生"} · ${character.restricted ? "受限" : "公开"} · ${character.enabled ? "已启用" : "已停用"}`));
-    button.append(label);
-    list.append(button);
-  }
+  if (!selectedCharacter()) libraryOpen = true;
+  $("#characters").classList.toggle("library-open", libraryOpen);
+  renderCharacterLibrary();
   const character = selectedCharacter();
   $("#characters").classList.toggle("no-characters", !character);
   $("#character-empty").hidden = !!character;
@@ -393,7 +459,7 @@ function render() {
       card.append(art, copy); actions.append(card);
     }
     const action = character.actions.find((item) => item.id === editingAction) || character.actions.find((item) => item.id === (character.defaultActionId ?? "idle")) || character.actions[0];
-    if (action) openAction(action); else closeAction();
+    if (action && !libraryOpen) openAction(action); else closeAction();
   } else closeAction();
   $("#latest-version").textContent = state.latest ? "各平台独立发布" : "尚未发布安装包";
   const platforms = $("#platform-list"); platforms.replaceChildren();
@@ -763,6 +829,15 @@ $("#cancel-action").addEventListener("click", () => {
   const action = selectedCharacter()?.actions.find((item) => item.id === editingAction);
   if (action) openAction(action); else closeAction();
 });
+$("#back-to-library").addEventListener("click", () => { closeAction(); libraryOpen = true; render(); });
+$("#character-filters").addEventListener("input", () => { characterPage = 0; renderCharacterLibrary(); });
+$("#character-page-prev").addEventListener("click", () => { characterPage--; renderCharacterLibrary(); });
+$("#character-page-next").addEventListener("click", () => { characterPage++; renderCharacterLibrary(); });
+$("#sort-characters").addEventListener("click", () => { characterOrder = state.characters.map((item) => item.id); renderCharacterLibrary(); });
+$("#cancel-character-order").addEventListener("click", () => { characterOrder = null; renderCharacterLibrary(); });
+$("#save-character-order").addEventListener("click", () => run(async () => {
+  await request("/character-order", "PUT", { characterIds: characterOrder }); characterOrder = null; await refresh(); notify("角色顺序已保存，发布后同步到各端");
+}));
 $("#new-character").addEventListener("click", () => openCharacter());
 $("#empty-new-character").addEventListener("click", () => openCharacter());
 $("#edit-character").addEventListener("click", () => openCharacter(selectedCharacter()));

@@ -297,12 +297,56 @@ test("real renderer keeps default moving during optional downloads and reuses bo
     assert(await page.evaluate(() => sourceDraws.every(size => size.width <= 560 && size.height <= 548)));
     assert.deepEqual(await page.locator("canvas").evaluate(canvas => [canvas.width, canvas.height]), [280, 274]);
     await page.evaluate(() => { viewProps.action = "idle"; viewProps.playback++; viewProps.playOnce = false; });
-    await page.waitForFunction(() => app.getActions("first").find(item => item.actionId === "wave").frames.length === 0);
+    await page.waitForFunction(() => document.querySelector("canvas").getContext("2d").getImageData(140, 150, 1, 1).data[2] < 10);
+    assert.equal(await page.evaluate(() => app.getActions("first").find(item => item.actionId === "wave").frames.length), 2);
     assert.equal(await page.evaluate(() => sourceDraws.length), 4, "default playback reuses existing scaled pixels");
     f.setPause(undefined);
     await page.evaluate(async () => { await app.ensureAction("first", "wave"); viewProps.action = "wave"; viewProps.playback++; });
-    await page.waitForFunction(() => sourceDraws.length === 6);
+    await page.waitForFunction(() => viewFinished > 1);
+    assert.equal(await page.evaluate(() => sourceDraws.length), 4, "recent playback keeps its scaled pixels without decoding again");
     assert.equal(f.downloads.length, 2, "returning to the optional action reuses its disk archive");
+  } finally { await f.instance.close(); }
+});
+
+test("downloads enumerate, complete offline actions and remove inactive artwork without changing the current pet", browserTest, async () => {
+  const f = await fixture();
+  try {
+    const page = await f.context.newPage(); await page.goto("http://localhost/downloads");
+    await artwork(page, f, "wave", ["#0000f0"]);
+    await page.evaluate(async () => { await app.syncContent("second"); await app.savePetState({ characterId: "second" }); });
+    const before = f.downloads.length;
+    assert.equal((await page.evaluate(() => app.getCharacterDownloads())).first.ready, false);
+    await page.evaluate(() => app.downloadCharacter("first"));
+    assert.equal(f.downloads.length, before + 2);
+    assert.deepEqual((await page.evaluate(() => app.getCharacterDownloads())).first, { cached: 2, total: 2, ready: true });
+    assert.equal(await page.evaluate(() => app.getActions("second")[0].frames.length), 1);
+    await page.route("**/api/**", route => route.abort("internetdisconnected"));
+    assert.equal(await page.evaluate(() => app.restoreContent("first")), true);
+    await page.evaluate(() => app.ensureAction("first", "wave"));
+    assert.equal(f.downloads.length, before + 2);
+    assert.match(await page.evaluate(async () => { try { await app.removeCharacterDownload("second"); return ""; } catch (error) { return error.message; } }), /先切换/);
+    await page.evaluate(async () => { await app.restoreContent("second"); await app.removeCharacterDownload("first"); });
+    assert.equal((await page.evaluate(() => app.getCharacterDownloads())).first.ready, false);
+    assert.equal((await page.evaluate(() => app.getCharacterDownloads())).second.ready, true);
+    assert.equal(await page.evaluate(async () => (await app.loadPetState()).characterId), "second");
+  } finally { await f.instance.close(); }
+});
+
+test("removing a download preserves another character's last complete shared archive during an update", browserTest, async () => {
+  const f = await fixture();
+  try {
+    const page = await f.context.newPage(); await page.goto("http://localhost/downloads");
+    await page.evaluate(async () => { await app.syncContent("first"); await app.savePetState({ characterId: "first" }); });
+    const original = structuredClone(f.catalog.characters[0].actions[0]);
+    f.catalog.characters[0].actions[0] = structuredClone(f.catalog.characters[1].actions[0]);
+    f.catalog.characters[1].actions[0] = original;
+    f.catalog.revision = "new-default-not-yet-downloaded";
+    await page.evaluate(() => app.syncContent(""));
+    await page.evaluate(() => app.removeCharacterDownload("second"));
+    await page.route("**/api/**", route => route.abort("internetdisconnected"));
+    await page.reload();
+    assert.equal(await page.evaluate(() => app.restoreContent("first")), true);
+    assert.equal(await page.evaluate(() => app.getActions("first")[0].frames.length), 1);
   } finally { await f.instance.close(); }
 });
 

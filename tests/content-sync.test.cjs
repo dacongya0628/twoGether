@@ -334,8 +334,9 @@ test("default priority leaves optional packs untouched, deduplicates demand and 
   await f.syncContent("male");
   assert.equal(f.getActions("male").find(item => item.actionId === "wave").frames, waveFrames);
   assert.equal(f.revoked.length, 0);
+  f.releaseActionFrames("male", "wave");
   f.releaseActionFrames("male", "idle");
-  assert(waveFrames.every(url => f.revoked.includes(url)));
+  assert(!waveFrames.some(url => f.revoked.includes(url)));
   f.setOffline(true);
   await f.ensureAction("male", "wave");
   assert.equal(f.getActions("male").find(item => item.actionId === "wave").frames.length, 1);
@@ -345,18 +346,26 @@ test("default priority leaves optional packs untouched, deduplicates demand and 
   assert(!defaultFrames.some(url => f.revoked.includes(url)));
 });
 
-test("optional frames release after switching while archives remain reusable; removed actions cannot reload", async () => {
+test("two recent optional actions reuse verified frames, oldest is evicted and removed actions cannot reload", async () => {
   const f = selectionFixture();
   addAction(f, "wave");
   addAction(f, "jump", 4);
+  addAction(f, "dance", 5);
   await f.syncContent("male");
   await f.ensureAction("male", "wave");
   const wave = f.getActions("male").find(item => item.actionId === "wave");
+  f.releaseActionFrames("male", "wave");
   await f.ensureAction("male", "jump");
   f.releaseActionFrames("male", "jump");
+  assert.equal(wave.frames.length, 1);
+  const decodes = f.decodes();
+  await f.ensureAction("male", "wave");
+  assert.equal(f.decodes(), decodes);
+  await f.ensureAction("male", "dance");
+  f.releaseActionFrames("male", "dance");
   assert.equal(wave.frames.length, 0);
   assert(f.getActions("male").find(item => item.actionId === "jump").frames.length > 0);
-  assert.equal(f.cache.packs.size, 3);
+  assert.equal(f.cache.packs.size, 4);
   const downloads = f.requests.length;
   await f.ensureAction("male", "wave");
   assert.equal(f.requests.length, downloads);

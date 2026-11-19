@@ -8,7 +8,7 @@ import { emit, emitTo, listen } from "@tauri-apps/api/event";
 import QRCode from "qrcode";
 import { Bell, Check, Clock, Copy, Download, Eye, EyeOff, Hand, Heart, Inbox, Info, LockKeyhole, MessageCircle, Plus, RefreshCw, Send, Settings, Smile, Trash2, Users, X } from "lucide-vue-next";
 import { CHARACTER_FPS, getAction, getActions, getCharacters, getDefaultAction, type ActionId, type CharacterId } from "../character/animations";
-import { clearUnusedContent, contentNotice, contentProgress, dismissContentNotice, getContentCacheUsage, restoreContent, syncContent, type ContentCacheUsage, type ContentProgress } from "../character/content";
+import { clearUnusedContent, contentNotice, contentProgress, dismissContentNotice, downloadCharacter, getCharacterDownloads, getContentCacheUsage, removeCharacterDownload, restoreContent, syncContent, type ContentCacheUsage, type ContentProgress } from "../character/content";
 import WeekdayPicker from "../components/WeekdayPicker.vue";
 import LocalCharacters from "../components/LocalCharacters.vue";
 import { localCharacters } from "../character/local-characters";
@@ -66,6 +66,8 @@ const reportUsage = ref(false);
 const reportingBusy = ref(false);
 const reportingStatus = ref("");
 const onboardingComplete = ref(true);
+const panelReady = ref(false);
+const onboardingStep = ref(1);
 const selfTestStage = ref<"idle" | "sending" | "waiting" | "received" | "error">("idle");
 const selfTestStatus = ref("");
 const selfTestBusy = computed(() => selfTestStage.value === "sending" || selfTestStage.value === "waiting");
@@ -126,6 +128,7 @@ let unlistenMail: (() => void) | undefined;
 const activeTab = ref("pet");
 const tabs = [
   { id: "pet", label: "我的伙伴", icon: Users },
+  { id: "characters", label: "角色管理", icon: Smile },
   { id: "activity", label: "陪伴统计", icon: Clock },
   { id: "reminders", label: "贴心提醒", icon: Bell },
   { id: "inbox", label: "留言信箱", icon: Inbox },
@@ -160,6 +163,19 @@ let iconLoading = false;
 const availableActions = computed(() => getActions(characterId.value));
 const unreadCount = computed(() => mails.value.filter((item) => !item.read).length);
 const characterChoices = computed(getCharacters);
+const characterScope = ref("all"), characterSearch = ref(""), characterPage = ref(0);
+const characterDownloads = ref<Awaited<ReturnType<typeof getCharacterDownloads>>>({});
+const characterTask = ref("");
+const filteredCharacters = computed(() => characterChoices.value.filter(choice => {
+  const local = localCharacters.value.some(item => item.id === choice.id);
+  return (characterScope.value === "local" ? local : characterScope.value === "downloaded" ? !local && characterDownloads.value[choice.id]?.ready : !local)
+    && choice.label.toLocaleLowerCase().includes(characterSearch.value.trim().toLocaleLowerCase());
+}));
+const characterPages = computed(() => Math.max(1, Math.ceil(filteredCharacters.value.length / 12)));
+const visibleCharacters = computed(() => filteredCharacters.value.slice(characterPage.value * 12, (characterPage.value + 1) * 12));
+const selectedPartner = computed(() => characterChoices.value.find(choice => choice.id === characterId.value));
+watch([characterScope, characterSearch], () => { characterPage.value = 0; });
+watch(characterPages, pages => { characterPage.value = Math.min(characterPage.value, pages - 1); });
 const failedPreviews = ref<Record<string, boolean>>({});
 interface DiscoverableCharacter {
   id: string;
@@ -189,7 +205,7 @@ let unlistenResults: (() => void) | undefined;
 
 /** Take the user to their partners while acknowledging only the displayed review. */
 async function viewApplicationResult(item: ApplicationResult) {
-  activeTab.value = "pet";
+  activeTab.value = "characters";
   await readApplicationResult(item);
   void refreshContent();
 }
@@ -254,12 +270,41 @@ async function submitApplication() {
   finally { accessBusy.value = false; }
 }
 
-watch(activeTab, (tab) => { if (tab === "pet") void refreshDiscovery(); });
+watch(activeTab, (tab) => { if (tab === "characters") { void refreshDiscovery(); void refreshCacheUsage(); } });
 
 /** Refresh managed resource sizes after selection changes or either window finishes syncing. */
 async function refreshCacheUsage() {
   try { cacheUsage.value = await getContentCacheUsage(characterId.value); }
   catch { cacheUsage.value = null; }
+  try { characterDownloads.value = await getCharacterDownloads(); }
+  catch { characterDownloads.value = {}; }
+}
+
+/** Download or remove inactive managed artwork while leaving the current pet unchanged. */
+async function manageCharacterDownload(id: string, remove = false) {
+  if (characterTask.value || contentBusy.value || cacheBusy.value || syncProgress.value) return;
+  characterTask.value = id; contentStatus.value = "";
+  try {
+    if (remove) await removeCharacterDownload(id); else await downloadCharacter(id);
+    contentStatus.value = remove ? "已清理该角色的独占缓存，共用资源继续保留" : "角色全部动作已下载，可离线使用";
+  } catch (error) { contentStatus.value = error instanceof Error ? error.message : "资源操作失败，请重试"; }
+  finally { characterTask.value = ""; await refreshCacheUsage(); }
+}
+
+/** Select only after offline restoration or online download has completed successfully. */
+async function selectCharacter(id: string) {
+  if (contentBusy.value || cacheBusy.value || characterTask.value || syncProgress.value || characterId.value === id) return;
+  characterId.value = id;
+  await onCharacterChange();
+}
+
+/** Persist the name before moving to the optional message test. */
+async function advanceOnboarding() {
+  if (onboardingStep.value === 1 && characterId.value && !contentBusy.value && !syncProgress.value) onboardingStep.value = 2;
+  else if (onboardingStep.value === 2 && ownerName.value.trim()) {
+    try { await onOwnerNameChange(); onboardingStep.value = 3; }
+    catch { selfTestStatus.value = "名字保存失败，请重试"; }
+  }
 }
 
 watch([characterId, syncProgress], () => {
@@ -399,12 +444,14 @@ async function sendSelfTest() {
   }
 }
 
-/** Finish only after the selected character receives this session's real test message. */
-async function finishOnboarding() {
-  if (selfTestStage.value !== "received" || !characterId.value || !ownerName.value.trim()) return;
+/** Finish after required setup, allowing message testing to be deferred offline. */
+async function finishOnboarding(skipTest = false) {
+  if ((!skipTest && selfTestStage.value !== "received") || !characterId.value || !ownerName.value.trim() || contentBusy.value || syncProgress.value) return;
   try {
     await savePetState({ onboardingComplete: true });
+    await emitTo("pet", "twogether://onboarding/complete", null).catch(() => {});
     onboardingComplete.value = true;
+    resetSelfTest(); activeTab.value = "pet";
   } catch {
     selfTestStatus.value = "完成状态保存失败，请重试";
   }
@@ -1107,6 +1154,8 @@ onMounted(async () => {
   ownerName.value = state.ownerName ?? "";
   nicknameDraft.value = ownerName.value || desktopUser.value?.nickname || "";
   onboardingComplete.value = state.onboardingComplete;
+  if (!state.onboardingComplete) activeTab.value = "characters";
+  panelReady.value = true;
   reminders.value = normalizeReminders(state.reminders);
   updateMode.value = state.updateMode;
   appVersion.value = await getVersion().catch(() => "");
@@ -1145,7 +1194,7 @@ onMounted(async () => {
     if (characterId.value && !getCharacters().some((item) => item.id === characterId.value)) characterId.value = "";
     contentStatus.value = characterId.value ? payload.updated ? "伙伴资源已更新" : "所选角色已同步" : "请选择一个角色";
   });
-  discoveryTimer = window.setInterval(() => { if (activeTab.value === "pet" && document.visibilityState === "visible") void refreshDiscovery(); }, 30_000);
+  discoveryTimer = window.setInterval(() => { if (activeTab.value === "characters" && document.visibilityState === "visible") void refreshDiscovery(); }, 30_000);
 });
 
 /** Update the automatic user's nickname and the desktop's existing greeting name together. */
@@ -1215,13 +1264,25 @@ async function triggerAction(actionId: ActionId) {
 /** Load the selected character before saving it; retain the previous selection on failure. */
 async function onCharacterChange() {
   resetSelfTest();
-  const previous = (await loadPetState()).characterId;
-  if (!await refreshContent(false)) {
+  contentBusy.value = true;
+  let previous = "";
+  try {
+    previous = (await loadPetState()).characterId;
+    if (!await restoreContent(characterId.value)) {
+      contentBusy.value = false;
+      if (!await refreshContent(false)) { characterId.value = previous; return; }
+      contentBusy.value = true;
+    }
+    await savePetState({ characterId: characterId.value });
+    await emitCharacter(characterId.value);
+    contentStatus.value = "已切换伙伴";
+  } catch (error) {
     characterId.value = previous;
-    return;
+    contentStatus.value = error instanceof Error ? error.message : "切换失败，请重试";
+  } finally {
+    contentBusy.value = false;
+    await refreshCacheUsage();
   }
-  await savePetState({ characterId: characterId.value });
-  await emitCharacter(characterId.value);
 }
 
 async function onScaleChange() {
@@ -1425,8 +1486,8 @@ async function openSharePage() {
 </script>
 
 <template>
-  <main class="panel">
-    <aside class="sidebar">
+  <main v-if="panelReady" class="panel" :class="{ 'setup-panel': !onboardingComplete }">
+    <aside v-if="onboardingComplete" class="sidebar">
       <a class="brand" href="#" @click.prevent="activeTab = 'pet'">
         <img :src="logoUrl" alt="" />
         <span><strong>TwoGether</strong><small>你的小小陪伴</small></span>
@@ -1448,18 +1509,18 @@ async function openSharePage() {
 
     <div class="workspace">
       <header class="page-header">
-        <div><p>{{ IS_TEST_BUILD ? 'TwoGether Dev' : 'TwoGether' }} / 控制面板</p><h1>{{ tabs.find((tab) => tab.id === activeTab)?.label }}</h1></div>
-        <button type="button" class="icon-button visibility" :title="petVisible ? '隐藏伙伴' : '显示伙伴'" :aria-label="petVisible ? '隐藏伙伴' : '显示伙伴'" @click="togglePetVisible">
+        <div><p>{{ IS_TEST_BUILD ? 'TwoGether Dev' : 'TwoGether' }} / {{ onboardingComplete ? '控制面板' : '初次见面' }}</p><h1>{{ onboardingComplete ? tabs.find((tab) => tab.id === activeTab)?.label : '一起开始陪伴' }}</h1></div>
+        <button v-if="onboardingComplete" type="button" class="icon-button visibility" :title="petVisible ? '隐藏伙伴' : '显示伙伴'" :aria-label="petVisible ? '隐藏伙伴' : '显示伙伴'" @click="togglePetVisible">
           <Eye v-if="petVisible" :size="19" /><EyeOff v-else :size="19" />
         </button>
       </header>
 
-      <div v-if="contentNotice" class="resource-notice" role="status">
+      <div v-if="onboardingComplete && contentNotice" class="resource-notice" role="status">
         <Bell :size="16" />
-        <button type="button" class="resource-notice-link" @click="activeTab = 'pet'">{{ contentNotice.text }}</button>
+        <button type="button" class="resource-notice-link" @click="activeTab = 'characters'">{{ contentNotice.text }}</button>
         <button type="button" class="icon-button" title="关闭资源更新提示" aria-label="关闭资源更新提示" @click="dismissContentNotice().catch(() => { contentStatus = '提示关闭失败，请重试'; })"><X :size="16" /></button>
       </div>
-      <div v-if="applicationResults.length" class="application-results" aria-label="授权审核结果" aria-live="polite">
+      <div v-if="onboardingComplete && applicationResults.length" class="application-results" aria-label="授权审核结果" aria-live="polite">
         <article v-for="item in applicationResults" :key="`${item.id}:${item.reviewedAt}`" class="application-result">
           <div><strong>{{ item.characterName }} · {{ item.status === 'approved' ? '申请已通过' : '申请未通过' }}</strong><p v-if="item.reviewNote">{{ item.reviewNote }}</p></div>
           <button type="button" class="button" @click="viewApplicationResult(item)">查看伙伴</button>
@@ -1467,26 +1528,34 @@ async function openSharePage() {
         </article>
       </div>
 
-      <div v-show="activeTab === 'pet'" class="page-content">
+      <div v-show="activeTab === 'characters'" class="page-content">
         <section v-if="!onboardingComplete" class="section onboarding">
           <div class="section-heading"><h2>初次见面</h2><span class="tag mint">{{ selfTestStage === 'received' ? '已收到心意' : '一起开始陪伴' }}</span></div>
           <ol class="onboarding-steps" aria-label="首次使用进度">
-            <li :class="{ done: !!characterId && !contentBusy }"><Check v-if="characterId && !contentBusy" :size="14" /><span v-else>1</span> 选择伙伴</li>
-            <li :class="{ done: !!ownerName.trim() }"><Check v-if="ownerName.trim()" :size="14" /><span v-else>2</span> 填写名字</li>
+            <li :class="{ done: onboardingStep > 1 }"><Check v-if="onboardingStep > 1" :size="14" /><span v-else>1</span> 选择伙伴</li>
+            <li :class="{ done: onboardingStep > 2 }"><Check v-if="onboardingStep > 2" :size="14" /><span v-else>2</span> 填写名字</li>
             <li :class="{ done: selfTestStage === 'received' }"><Check v-if="selfTestStage === 'received'" :size="14" /><span v-else>3</span> 测试留言</li>
           </ol>
-          <p v-if="!characterId" class="status">先选一位想陪伴你的伙伴</p>
-          <template v-else>
-            <label class="field">你的名字<input v-model="ownerName" type="text" maxlength="20" placeholder="希望伙伴怎么称呼你" :disabled="selfTestBusy" @change="onOwnerNameChange" /></label>
+          <p v-if="onboardingStep === 1" class="status">{{ selectedPartner ? `已选择 ${selectedPartner.label}` : '先选一位想陪伴你的伙伴' }}</p>
+          <label v-if="onboardingStep === 2" class="field">你的名字<input v-model="ownerName" type="text" maxlength="20" placeholder="希望伙伴怎么称呼你" @change="onOwnerNameChange" /></label>
+          <div v-if="onboardingStep < 3" class="onboarding-actions">
+            <button v-if="onboardingStep > 1" type="button" class="button" @click="onboardingStep--">上一步</button>
+            <button type="button" class="button primary" :disabled="contentBusy || !!syncProgress || !characterId || (onboardingStep === 2 && !ownerName.trim())" @click="advanceOnboarding">下一步</button>
+          </div>
+          <template v-if="onboardingStep === 3">
+            <p class="status">{{ ownerName }}，给自己发一条留言吧</p>
             <div class="onboarding-actions">
+              <button type="button" class="button" :disabled="selfTestBusy" @click="resetSelfTest(); onboardingStep = 2">上一步</button>
               <button type="button" class="button" :disabled="selfTestBusy || contentBusy || !!syncProgress || !ownerName.trim() || !inboxCode" @click="sendSelfTest"><Send :size="16" />{{ selfTestBusy ? '等待留言…' : selfTestStage === 'error' ? '重试测试留言' : '给自己发测试留言' }}</button>
-              <button v-if="selfTestStage === 'received'" type="button" class="button primary" @click="finishOnboarding"><Check :size="16" /> 开始陪伴</button>
+              <button v-if="selfTestStage === 'received'" type="button" class="button primary" @click="finishOnboarding()"><Check :size="16" /> 开始陪伴</button>
+              <button v-else type="button" class="button" :disabled="selfTestBusy" @click="finishOnboarding(true)">稍后测试，开始陪伴</button>
             </div>
             <p v-if="selfTestStatus" class="status" :class="{ error: selfTestStage === 'error' }" role="status">{{ selfTestStatus }}</p>
           </template>
         </section>
-        <section class="section">
+        <section v-show="onboardingComplete || onboardingStep === 1" class="section">
           <div class="section-heading"><h2>选择你的伙伴</h2><button type="button" class="icon-button" :title="characterId ? '同步所选角色' : '刷新角色列表'" :aria-label="characterId ? '同步所选角色' : '刷新角色列表'" :disabled="contentBusy || cacheBusy || !!syncProgress" @click="refreshContent()"><RefreshCw :size="16" :class="{ spinning: contentBusy || !!syncProgress }" /></button></div>
+          <div class="character-filters"><div class="scope-tabs" role="group" aria-label="角色分类"><button v-for="scope in [{ id: 'all', label: '全部角色' }, { id: 'downloaded', label: '已下载' }, { id: 'local', label: '本地导入' }]" :key="scope.id" type="button" :aria-pressed="characterScope === scope.id" @click="characterScope = scope.id">{{ scope.label }}</button></div><input v-model="characterSearch" type="search" placeholder="搜索角色" aria-label="搜索角色" maxlength="80" /></div>
           <div v-if="syncProgress" class="content-progress" role="status" aria-live="polite">
             <div><span>{{ syncProgress.total ? `已就绪 ${syncProgress.completed} / ${syncProgress.total} 个动作` : '正在加载角色列表' }}</span><strong v-if="syncProgress.total">{{ syncProgress.percent }}%</strong></div>
             <progress :value="syncProgress.total ? syncProgress.percent : undefined" max="100" aria-label="角色同步进度"></progress>
@@ -1494,25 +1563,32 @@ async function openSharePage() {
           </div>
           <p v-else-if="contentStatus" class="status character-status" role="status">{{ contentStatus }}</p>
           <p v-if="!characterChoices.length" class="status character-status" role="status">{{ lockedCharacters.length ? '暂无已解锁角色' : '暂无可用角色' }}</p>
+          <p v-if="characterChoices.length && !filteredCharacters.length" class="status">{{ characterScope === 'downloaded' ? '暂无已下载角色' : characterScope === 'local' ? '暂无本地角色' : '没有匹配的角色' }}</p>
           <div class="character-options" role="group" aria-label="角色选择">
-            <label v-for="choice in characterChoices" :key="choice.id" class="character-option" :class="[choice.id, { selected: characterId === choice.id }]">
-              <input v-model="characterId" type="radio" name="character" :value="choice.id" :disabled="contentBusy || cacheBusy || !!syncProgress" @change="onCharacterChange" />
+            <article v-for="choice in visibleCharacters" :key="choice.id" class="character-option" :class="{ selected: characterId === choice.id }">
+              <button type="button" class="character-select" :aria-label="`使用${choice.label}`" :aria-pressed="characterId === choice.id" :disabled="contentBusy || cacheBusy || !!syncProgress || !!characterTask" @click="selectCharacter(choice.id)">
               <div class="portrait"><img v-if="choice.preview && !failedPreviews[choice.preview]" :src="choice.preview" :alt="`${choice.label}默认动作第一帧`" loading="lazy" @error="failedPreviews[choice.preview] = true" /><span v-else class="preview-unavailable">预览暂不可用</span></div>
               <div class="character-caption"><span>{{ choice.label }}</span><Check v-if="characterId === choice.id" :size="16" /></div>
-            </label>
+              </button>
+              <div v-if="characterScope !== 'local'" class="character-download"><span>{{ characterId === choice.id ? '使用中' : characterDownloads[choice.id]?.ready ? '可离线使用' : '未下载' }} · {{ characterDownloads[choice.id]?.cached ?? 0 }}/{{ characterDownloads[choice.id]?.total ?? 0 }}</span><div class="character-tools"><button type="button" class="icon-button" :title="characterDownloads[choice.id]?.cached === characterDownloads[choice.id]?.total ? '动作已全部下载' : '下载全部动作'" :aria-label="`下载${choice.label}的全部动作`" :disabled="contentBusy || cacheBusy || !!syncProgress || !!characterTask || (!!characterDownloads[choice.id] && characterDownloads[choice.id].cached === characterDownloads[choice.id].total)" @click="manageCharacterDownload(choice.id)"><Download :size="15" /></button><button v-if="characterDownloads[choice.id]?.cached" type="button" class="icon-button danger" title="移除下载（当前伙伴请先切换）" :aria-label="`移除${choice.label}的下载`" :disabled="characterId === choice.id || contentBusy || cacheBusy || !!syncProgress || !!characterTask" @click="manageCharacterDownload(choice.id, true)"><Trash2 :size="15" /></button></div></div>
+            </article>
           </div>
-          <div v-if="lockedCharacters.length" class="access-list" aria-label="角色授权申请">
+          <div v-if="characterPages > 1" class="character-pagination"><span>共 {{ filteredCharacters.length }} 个 · {{ characterPage + 1 }} / {{ characterPages }} 页</span><button type="button" class="button" :disabled="characterPage === 0" @click="characterPage--">上一页</button><button type="button" class="button" :disabled="characterPage + 1 >= characterPages" @click="characterPage++">下一页</button></div>
+          <div v-if="characterScope === 'all' && lockedCharacters.length" class="access-list" aria-label="角色授权申请">
             <article v-for="choice in lockedCharacters" :key="choice.id" class="access-row">
               <LockKeyhole :size="18" class="access-lock" />
               <div class="access-copy"><strong>{{ choice.name }}</strong><span class="status">{{ accessStatusNames[choice.status] || '可申请' }}</span><p v-if="choice.reviewNote" class="status review-copy">{{ choice.reviewNote }}</p></div>
               <button v-if="choice.accessMode === 'request' && choice.status !== 'disabled'" type="button" class="button" :disabled="choice.status === 'pending' || accessBusy || !discoveryReady" @click="openApplication(choice)"><Send :size="14" />{{ choice.status === 'pending' ? '待审核' : choice.status === 'rejected' || choice.status === 'revoked' ? '重新申请' : '申请使用' }}</button>
             </article>
           </div>
-          <form class="invitation-form" @submit.prevent="resolveInvitation"><label class="field">角色邀请码<input v-model="inviteDraft" maxlength="35" autocomplete="off" spellcheck="false" placeholder="TG-…" :disabled="accessBusy" /></label><button type="submit" class="button" :disabled="accessBusy || !inviteDraft.trim()"><Plus :size="16" />{{ accessBusy ? '处理中…' : '添加邀请角色' }}</button></form>
+          <form v-if="characterScope === 'all'" class="invitation-form" @submit.prevent="resolveInvitation"><label class="field">角色邀请码<input v-model="inviteDraft" maxlength="35" autocomplete="off" spellcheck="false" placeholder="TG-…" :disabled="accessBusy" /></label><button type="submit" class="button" :disabled="accessBusy || !inviteDraft.trim()"><Plus :size="16" />{{ accessBusy ? '处理中…' : '添加邀请角色' }}</button></form>
           <p v-if="accessStatus" class="status" role="status">{{ accessStatus }}</p>
           <p v-if="discoveryStatus" class="status" role="status">{{ discoveryStatus }}</p>
         </section>
-        <LocalCharacters @changed="onLocalCharactersChange" />
+        <LocalCharacters v-if="characterScope === 'local' && (onboardingComplete || onboardingStep === 1)" @changed="onLocalCharactersChange" />
+      </div>
+      <div v-show="onboardingComplete && activeTab === 'pet'" class="page-content">
+        <section class="section current-partner"><div class="section-heading"><h2>{{ selectedPartner?.label || '尚未选择伙伴' }}</h2><button type="button" class="button" @click="activeTab = 'characters'"><Users :size="16" />管理角色</button></div><img v-if="selectedPartner?.preview" :src="selectedPartner.preview" alt="当前伙伴" /><p v-else class="status">在角色管理中选择你的伙伴</p></section>
         <section class="section">
           <div class="section-heading"><h2>小小互动</h2></div>
           <p v-if="actionError" class="status" role="alert">{{ actionError }}</p>
@@ -1820,6 +1896,9 @@ nav em { margin-left: auto; font-size: 10px; font-style: normal; }
 .online { display: flex; gap: 6px; align-items: center; color: #7b8e85; font-size: 11px; }
 .online i { width: 6px; height: 6px; border-radius: 50%; background: #6ba58b; }
 .workspace { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.panel.setup-panel { grid-template-columns: minmax(0, 1fr); }
+.setup-panel .workspace { width: 100%; max-width: 760px; margin: 0 auto; }
+.setup-panel .onboarding { padding-bottom: 20px; }
 .page-header { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; min-height: 99px; padding: 20px 30px 18px; border-bottom: 1px solid var(--line); }
 .page-header p { font-size: 10px; color: #a09aa4; margin: 0 0 7px; }
 .resource-notice { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; margin: 12px 16px 0; padding: 8px 10px; border: 1px solid #edc4d4; border-radius: 6px; background: #fff5f7; color: #a44465; }
@@ -1834,7 +1913,20 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
 .tag { display: inline-block; padding: 3px 7px; border-radius: 4px; background: #fff0f4; color: #ad5a75; font-size: 10px; font-weight: 500; }
 .tag.mint { background: #edf7f1; color: #59856b; }
 .count { color: #a29ba6; font-size: 11px; font-weight: 400; }
-.character-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 110px), 1fr)); gap: 10px; }
+.character-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 148px), 1fr)); gap: 14px; }
+.character-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 18px; }
+.character-filters > input { flex: 1 1 140px; min-width: 0; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.scope-tabs { display: flex; gap: 2px; padding: 3px; border-radius: 6px; background: #f4f2f5; }
+.scope-tabs button { min-height: 32px; padding: 6px 10px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-size: 12px; }
+.scope-tabs button[aria-pressed="true"] { background: #fff; color: var(--accent); box-shadow: 0 1px 3px #36233314; }
+.character-select { display: block; width: 100%; min-width: 0; border: 0; padding: 0; background: transparent; text-align: left; }
+.character-download { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; padding: 6px 8px; border-top: 1px solid var(--line); background: #fff; }
+.character-download > span { color: var(--muted); font-size: 10px; }
+.character-tools { display: flex; gap: 4px; margin-left: auto; }
+.character-tools .icon-button { width: 28px; height: 28px; }
+.character-pagination { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.character-pagination > span { margin-right: auto; color: var(--muted); font-size: 12px; }
+.current-partner > img { display: block; width: 100%; height: 150px; object-fit: contain; }
 .character-option { position: relative; display: grid; border: 1px solid #e9e7ed; border-radius: 8px; overflow: hidden; cursor: pointer; background: #f6f8fb; }
 .character-option.female { background: #fff5f7; }
 .character-option.selected { border-color: #cc7893; box-shadow: 0 0 0 1px #cc7893; }
@@ -1851,7 +1943,7 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
 .onboarding-steps li { display: inline-flex; gap: 6px; align-items: center; }
 .onboarding-steps li.done { color: #59856b; }
 .onboarding-steps li > span { display: inline-grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--line); border-radius: 50%; font-size: 10px; }
-.onboarding-actions { display: flex; flex-wrap: wrap; gap: 0 10px; }
+.onboarding-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 .onboarding-actions a { text-decoration: none; }
 .action-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 128px), 1fr)); gap: 10px; }
 .action-button { display: flex; align-items: center; justify-content: center; gap: 9px; min-width: 0; min-height: 46px; padding: 10px 9px; border: 1px solid #e9e5e9; border-radius: 7px; background: #fff; }

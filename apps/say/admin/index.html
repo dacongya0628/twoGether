@@ -6,9 +6,9 @@
   <meta name="robots" content="noindex, nofollow" />
   <title>TwoGether 管理端</title>
   <link rel="icon" type="image/png" href="/logo.png?v=20261116" />
-  <link rel="stylesheet" href="./admin.css?v=021user-note-fix" />
+  <link rel="stylesheet" href="./admin.css?v=023character-library" />
   <script src="./fflate.js?v=014" defer></script>
-  <script src="./admin.js?v=022user-note-only" defer></script>
+  <script src="./admin.js?v=023character-library" defer></script>
 </head>
 <body>
   <div id="notice" role="status" aria-live="polite"></div>
@@ -37,14 +37,17 @@
       <div class="app-commands"><span id="admin-username">管理员</span><a class="icon" href="/" target="_blank" rel="noopener" title="查看网站" aria-label="查看网站"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#external" /></svg></a><button id="logout" class="icon" type="button" title="退出登录" aria-label="退出登录" hidden><svg class="glyph" aria-hidden="true"><use href="./icons.svg#logout" /></svg></button></div>
     </header>
     <div class="page-content">
-      <section id="characters" class="view asset-layout">
+      <section id="characters" class="view asset-layout library-open">
         <aside class="character-library">
-          <div class="library-heading"><h2>角色库</h2><button id="new-character" class="icon" type="button" title="新增角色" aria-label="新增角色"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#plus" /></svg></button></div>
+          <div class="library-heading"><h2>角色库 <span id="character-count" class="count"></span></h2><div class="commands"><button id="sort-characters" type="button">调整顺序</button><button id="cancel-character-order" type="button" hidden>取消排序</button><button id="save-character-order" class="primary" type="button" hidden>保存顺序</button><button id="new-character" type="button"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#plus" /></svg>新增角色</button></div></div>
+          <div id="character-filters" class="library-filters"><input id="character-search" type="search" maxlength="80" placeholder="搜索角色名称或标识" aria-label="搜索角色" /><select id="character-gender" aria-label="筛选角色性别"><option value="">全部性别</option><option value="male">男生</option><option value="female">女生</option></select><select id="character-access" aria-label="筛选开放范围"><option value="">全部开放范围</option><option value="public">公开</option><option value="request">可申请</option><option value="invite">仅邀请</option></select><select id="character-enabled" aria-label="筛选启用状态"><option value="">全部状态</option><option value="true">已启用</option><option value="false">已停用</option></select></div>
           <div id="character-list" role="group" aria-label="选择要管理的角色"></div>
-          <p id="character-count" class="library-count"></p>
+          <div class="library-pagination"><span id="character-page-info"></span><div class="commands"><button id="character-page-prev" class="icon" type="button" title="上一页" aria-label="上一页"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#chevron-left" /></svg></button><button id="character-page-next" class="icon" type="button" title="下一页" aria-label="下一页"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#chevron-right" /></svg></button></div></div>
+          <footer class="publish-bar"><span id="library-draft-status" class="badge"></span><button id="publish-library" data-publish-content class="primary" type="button"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#upload" /></svg>发布资源</button></footer>
         </aside>
         <section class="asset-browser">
           <header class="asset-toolbar">
+            <button id="back-to-library" class="icon" type="button" title="返回角色库" aria-label="返回角色库"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#chevron-left" /></svg></button>
             <div id="selected-character-summary" class="selected-character" hidden><img id="character-preview" alt="" hidden /><div class="selected-copy"><div class="title-copy"><h2 id="selected-character-name"></h2><span id="character-kind" class="badge"></span></div><p id="selected-character-info" class="muted"></p></div><button id="edit-character" class="icon" type="button" title="编辑角色资料" aria-label="编辑角色资料"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#edit" /></svg></button><button id="remove-character" class="icon danger" type="button" title="删除角色" aria-label="删除角色"><svg class="glyph" aria-hidden="true"><use href="./icons.svg#trash" /></svg></button></div>
             <button id="new-action" type="button" disabled><svg class="glyph" aria-hidden="true"><use href="./icons.svg#upload" /></svg>上传动作</button>
           </header>

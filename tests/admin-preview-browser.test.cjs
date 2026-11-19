@@ -17,7 +17,8 @@ async function fixture(options = {}) {
   const archive = server("fflate").zipSync({ "frame_0000.png": png, "frame_0001.png": png });
   const actions = ["idle", "wave"].map((id, index) => ({ id, name: id, fps: 4, loop: true, enabled: true, frameCount: 2, sha256: String(index + 1).repeat(64), url: `/downloads/content/${String(index + 1).repeat(64)}.zip`, preview: `/downloads/content/${String(index + 1).repeat(64)}.png` }));
   const character = { id: "test", name: "Test", gender: "male", enabled: true, restricted: false, accessMode: "public", defaultActionId: "idle", actions };
-  const state = { characters: [character], catalog: { revision: "fixture", characters: [character] }, releases: [], latest: null, defaultInstructions: {}, developer: { name: "Test", email: "", wechatQr: "", qqQr: "" } };
+  const characters = options.manyCharacters ? Array.from({ length: 25 }, (_, index) => ({ ...structuredClone(character), id: `role${index}`, name: `Role ${index}`, gender: index % 2 ? "female" : "male" })) : [character];
+  const state = { characters, catalog: { revision: "fixture", characters: structuredClone(characters) }, releases: [], latest: null, defaultInstructions: {}, developer: { name: "Test", email: "", wechatQr: "", qqQr: "" } };
   await context.addInitScript(() => {
     if (window.name !== "fixture-logged-out") sessionStorage.setItem("twogether-admin", "fixture-admin");
     window.previewDownloads = [];
@@ -61,6 +62,7 @@ async function fixture(options = {}) {
       else if (p.endsWith("/account")) { accountRequested = true; releaseState?.(); data = { username: "admin" }; }
       else if (p.endsWith("/users")) data = options.users || [];
       else if (p.endsWith("/applications")) data = [];
+      else if (p.endsWith("/character-order")) state.characters = request.postDataJSON().characterIds.map(id => state.characters.find(item => item.id === id));
       else if (request.method() === "DELETE" && p.endsWith("/note")) options.users.find(user => p.endsWith(`/${user.id}/note`)).adminNote = "";
       else if (request.method() === "PUT" && p.includes("/actions/")) Object.assign(actions.find(action => p.endsWith(action.id)), request.postDataJSON());
       else if (request.method() === "DELETE" && p.includes("/releases/")) state.releases = state.releases.filter(item => !p.endsWith(item.id));
@@ -74,8 +76,57 @@ async function fixture(options = {}) {
   await page.goto("http://localhost:5926/admin/");
   await page.locator("#workspace:not([hidden])").waitFor();
   await page.waitForFunction(() => !working);
+  if (!options.library) await page.locator(".library-character .character-row").first().click();
   return { page, state, requests, errors, options, archive, pending, zipCount: () => requests.filter(item => item.path.endsWith(".zip")).length, close: async () => { pending.splice(0).forEach(resolve => resolve()); await browser.close(); } };
 }
+
+test("character library filters, paginates, cancels and saves draft order before publishing", browserTest, async () => {
+  const f = await fixture({ library: true, manyCharacters: true });
+  try {
+    assert.equal(await f.page.locator(".library-character").count(), 12);
+    assert.equal(await f.page.locator(".asset-browser").isVisible(), false);
+    await f.page.locator("#character-page-next").click();
+    assert.equal(await f.page.locator(".library-character").first().getAttribute("data-character-id"), "role12");
+    await f.page.locator("#character-search").fill("Role 24");
+    assert.equal(await f.page.locator(".library-character").count(), 1);
+    await f.page.locator("#sort-characters").click();
+    assert.equal(await f.page.locator(".library-character").count(), 25);
+    assert.equal(await f.page.locator("#character-search").isDisabled(), true);
+    await f.page.getByRole("button", { name: "下移Role 0", exact: true }).click();
+    await f.page.locator("#cancel-character-order").click();
+    assert.equal(f.requests.filter(item => item.path.endsWith("/character-order")).length, 0);
+    await f.page.locator("#character-search").fill("");
+    await f.page.locator("#sort-characters").click();
+    await f.page.getByRole("button", { name: "下移Role 0", exact: true }).click();
+    await f.page.locator("#save-character-order").click();
+    await f.page.waitForFunction(() => !working);
+    assert.equal(f.state.characters[0].id, "role1");
+    assert.equal(f.state.catalog.characters[0].id, "role0");
+    assert.equal(await f.page.locator("#publish-library").isEnabled(), true);
+    f.page.on("dialog", dialog => dialog.accept());
+    await f.page.locator("#publish-library").click();
+    await f.page.waitForFunction(() => !working);
+    assert.equal(f.state.catalog.characters[0].id, "role1");
+    for (const width of [1440, 960, 640, 390, 320]) {
+      await f.page.setViewportSize({ width, height: 900 });
+      assert.equal(await f.page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
+      const row = f.page.locator(".library-character").first();
+      assert.equal(await row.evaluate(item => item.scrollWidth > item.clientWidth + 1), false);
+      if (process.env.TEST_ARTIFACT_DIR) await f.page.screenshot({ path: path.join(process.env.TEST_ARTIFACT_DIR, `character-library-${width}.png`) });
+    }
+    await f.page.locator(".library-character .character-row").first().click();
+    assert.equal(await f.page.locator(".asset-browser").isVisible(), true);
+    for (const width of [1440, 960, 640, 320]) {
+      await f.page.setViewportSize({ width, height: 900 });
+      assert.equal(await f.page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
+      if (process.env.TEST_ARTIFACT_DIR) await f.page.screenshot({ path: path.join(process.env.TEST_ARTIFACT_DIR, `character-workspace-${width}.png`) });
+    }
+    await f.page.locator("#back-to-library").click();
+    assert.equal(await f.page.locator(".character-library").isVisible(), true);
+    assert.equal(f.zipCount(), 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
 
 test("clearing an administrator note preserves unsaved grants and account state", browserTest, async () => {
   const user = { id: "note-user", code: "ABCDEF123456", nickname: "测试伙伴", createdAt: new Date().toISOString(), lastSeenAt: new Date().toISOString(), enabled: true, grants: [], adminNote: "待删除备注" };

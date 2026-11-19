@@ -31,6 +31,9 @@ export class AdminController {
     res.sendFile(await this.content.resource(filename, null, true));
   }
 
+  /** Save draft order without reserving an otherwise valid character identifier. */
+  @Put("character-order") async reorderCharacters(@Body() body: Record<string, unknown>) { return { data: await this.content.reorderCharacters(body) }; }
+
   /** Save one character's metadata. */
   @Put("characters/:id") async character(@Param("id") id: string, @Body() body: Record<string, unknown>) { return { data: await this.content.putCharacter(id, body) }; }
 
