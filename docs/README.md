@@ -1,6 +1,6 @@
 # TwoGether 文档中心
 
-从 **2026-11-15** 开始，项目说明、部署入口、当前交接状态和每日变更统一从这里查阅。本文档随源码提交到 Git，供更换电脑、开发人员或 AI 时接手使用。当前源码版本统一为1.0.0；主 / 次 / 补丁版本打包入口见 [桌面发布](../deploy/DESKTOP_RELEASE.md#本机打包)，实际验证 / 提交状态见 [最新交接](HANDOFF.md)，下一步见 [版本计划](PRODUCT_EVOLUTION.md#下一步优先级2026-11-18)。
+从 **2026-11-15** 开始，项目说明、部署入口、当前交接状态和每日变更统一从这里查阅。本文档随源码提交到 Git，供更换电脑、开发人员或 AI 时接手使用。当前桌面源码为1.0.1，根项目 / server / say / shared仍为1.0.0；主 / 次 / 补丁版本打包入口见 [桌面发布](../deploy/DESKTOP_RELEASE.md#本机打包)，实际验证 / 提交状态见 [最新交接](HANDOFF.md)，下一步见 [版本计划](PRODUCT_EVOLUTION.md#下一步优先级)。
 
 ## 接手顺序
 
@@ -19,9 +19,14 @@
 | [HANDOFF.md](HANDOFF.md) | 最新工作状态、待验收事项、换电脑迁移清单 |
 | [changelog/](changelog/) | 每日记录；按日期倒序阅读，`2026-11-15.md` 为起始记录 |
 | [changelog/TEMPLATE.md](changelog/TEMPLATE.md) | 每日记录模板 |
-| [产品规划](PRODUCT_EVOLUTION.md) | 功能建议、素材要求和已实施批次；未完成内容仅作规划 |
+| [产品规划](PRODUCT_EVOLUTION.md) | 当前下一步优先级、候选功能、素材规格与性能验收建议 |
 | [本地角色导入教程](LOCAL_CHARACTERS.md) | 图片与ZIP准备、导入 / 预览、编辑删除、离线保存和常见问题；桌面内也有离线教程 |
-| [0.0.4验收记录](ACCEPTANCE_0.0.4.md) | 2026-11-17基线的历史构建、数据库 / 浏览器回归与验签；不覆盖后续统计、分享图及presence改动 |
+
+## 专项与历史资料
+
+- [可选Apple正式签名教程](../deploy/MACOS_SIGNING.md)：当前未启用，不属于日常发布步骤。
+- [0.0.4历史验收](ACCEPTANCE_0.0.4.md)：仅覆盖2026-11-17记录基线。
+- [历史交接快照](archive/HANDOFF_2026-11-19.md)、[早期产品评估](archive/PRODUCT_EVALUATION_2026-11-15.md)：归档资料，旧版本与待办不代表当前状态。
 
 ## 维护约定
 
