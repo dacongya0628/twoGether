@@ -317,6 +317,8 @@ model DesktopUser {
   appVersion        String           @default("") @db.VarChar(32)
   /// Last reported OS: windows | macos | unknown.
   platform          String           @default("") @db.VarChar(16)
+  /// Administrator-only note for the user list; empty means cleared.
+  adminNote         String           @default("") @db.VarChar(500)
   grants            CharacterGrant[]
   applications      CharacterApplication[]
 }

@@ -88,7 +88,7 @@ export class DesktopUsersService {
       orderBy: [{ lastSeenAt: "desc" }, { id: "asc" }], take: 100,
       select: {
         id: true, code: true, nickname: true, enabled: true, createdAt: true, lastSeenAt: true,
-        totalCompanionMs: true, usageDays: true, appVersion: true, platform: true,
+        totalCompanionMs: true, usageDays: true, appVersion: true, platform: true, adminNote: true,
         grants: { select: { characterId: true } },
       },
     });
@@ -99,19 +99,39 @@ export class DesktopUsersService {
     }));
   }
 
+  /** Validate the single administrator note; empty string clears it. */
+  private adminNote(value: unknown) {
+    if (typeof value !== "string" || value.length > 500 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value)) {
+      throw new BadRequestException("备注须为不超过500个字符的文本");
+    }
+    return value.trim().slice(0, 500);
+  }
+
   /** Replace one user's explicit grants atomically, checking every referenced character. */
   async update(userId: string, body: Record<string, unknown>) {
     if (typeof body.enabled !== "boolean" || !Array.isArray(body.characterIds) || body.characterIds.length > 40 || body.characterIds.some((id) => typeof id !== "string" || !/^[a-z][a-z0-9_-]{0,39}$/.test(id))) throw new BadRequestException("用户状态或角色授权不正确");
     const ids = [...new Set(body.characterIds as string[])];
+    const adminNote = "adminNote" in body ? this.adminNote(body.adminNote) : undefined;
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM SiteSettings WHERE id = 1 FOR UPDATE`;
       await tx.$queryRaw`SELECT id FROM DesktopUser WHERE id = ${userId} FOR UPDATE`;
       if (!await tx.desktopUser.findUnique({ where: { id: userId } })) throw new NotFoundException("用户不存在");
       const characters = await tx.contentCharacter.findMany({ where: { id: { in: ids } }, select: { id: true } });
       if (ids.some((id) => !characters.some((item) => item.id === id))) throw new BadRequestException("授权中包含不存在的角色");
-      await tx.desktopUser.update({ where: { id: userId }, data: { enabled: body.enabled as boolean } });
+      await tx.desktopUser.update({ where: { id: userId }, data: { enabled: body.enabled as boolean, ...(adminNote === undefined ? {} : { adminNote }) } });
       await tx.characterGrant.deleteMany({ where: { userId } });
       if (ids.length) await tx.characterGrant.createMany({ data: ids.map((characterId) => ({ userId, characterId })) });
+      return { ok: true };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+  }
+
+  /** Permanently remove one desktop identity; grants and applications cascade. */
+  async remove(userId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM SiteSettings WHERE id = 1 FOR UPDATE`;
+      const user = await tx.desktopUser.findUnique({ where: { id: userId }, select: { id: true } });
+      if (!user) throw new NotFoundException("用户不存在");
+      await tx.desktopUser.delete({ where: { id: userId } });
       return { ok: true };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }

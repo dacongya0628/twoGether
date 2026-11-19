@@ -90,4 +90,11 @@ export class AdminDesktopUsersController {
     this.content.updates.next({ revision: randomUUID(), characterIds: [] });
     return { data: result };
   }
+
+  /** Remove an automatic desktop identity; the device can register again on next connect. */
+  @Delete(":id") async remove(@Param("id") id: string) {
+    const result = await this.users.remove(id);
+    this.content.updates.next({ revision: randomUUID(), characterIds: [] });
+    return { data: result };
+  }
 }

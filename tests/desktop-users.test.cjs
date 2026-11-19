@@ -109,8 +109,22 @@ test("automatic desktop identities, grants and protected archives enforce server
     const listed = (await call(`admin/users?search=${profile.code}`, "GET", undefined, admin)).data;
     assert.equal(listed.length, 1);
     assert.equal(listed[0].nickname, "测试伙伴");
+    assert.equal(listed[0].adminNote, "");
+    assert(listed[0].createdAt);
     assert(!JSON.stringify(listed).includes("secretHash"));
     const userId = listed[0].id;
+    assert.equal((await call(`admin/users/${userId}`, "PUT", { enabled: true, characterIds: [], adminNote: "x".repeat(501) }, admin)).status, 400);
+    assert.equal((await call(`admin/users/${userId}`, "PUT", { enabled: true, characterIds: [], adminNote: "VIP 用户" }, admin)).status, 200);
+    assert.equal((await call(`admin/users?search=${profile.code}`, "GET", undefined, admin)).data[0].adminNote, "VIP 用户");
+    assert.equal((await call(`admin/users/${userId}`, "PUT", { enabled: true, characterIds: [], adminNote: "" }, admin)).status, 200);
+    assert.equal((await call(`admin/users?search=${profile.code}`, "GET", undefined, admin)).data[0].adminNote, "");
+    const disposable = "tg_" + crypto.randomBytes(32).toString("hex");
+    const disposableProfile = (await call("desktop-user/session", "POST", undefined, disposable)).data;
+    const disposableId = (await call(`admin/users?search=${disposableProfile.code}`, "GET", undefined, admin)).data[0].id;
+    assert.equal((await call(`admin/users/${disposableId}`, "DELETE", undefined, admin)).status, 200);
+    assert.equal((await call(`admin/users?search=${disposableProfile.code}`, "GET", undefined, admin)).data.length, 0);
+    assert.equal((await call(`admin/users/${disposableId}`, "DELETE", undefined, admin)).status, 404);
+    assert.equal((await call(`admin/users/${disposableId}`, "DELETE")).status, 401);
     const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6s1sAAAAASUVORK5CYII=", "base64");
     for (const id of ["public", "private"]) {
       assert.equal((await call(`admin/characters/${id}`, "PUT", { name: id, gender: "male", enabled: true, restricted: id === "private" }, admin)).status, 200);

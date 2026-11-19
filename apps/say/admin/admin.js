@@ -56,7 +56,7 @@ async function refreshUsers() {
   $("#user-count").textContent = result.length === 100 ? "显示最近连接的100位用户，可输入用户码精确查找" : `${result.length} 位用户`;
   const list = $("#user-list"); list.replaceChildren();
   if (!users.length) {
-    const row = node("tr"), cell = node("td", "暂无匹配用户"); cell.colSpan = 11; row.append(cell); list.append(row);
+    const row = node("tr"), cell = node("td", "暂无匹配用户"); cell.colSpan = 13; row.append(cell); list.append(row);
   }
   for (const user of users) {
     const row = node("tr");
@@ -64,17 +64,20 @@ async function refreshUsers() {
     const online = node("td"); online.append(node("span", user.online ? "在线" : "离线", `badge${user.online ? "" : " neutral"}`)); row.append(online);
     row.append(node("td", platformLabel(user.platform)), node("td", user.appVersion || "—"), node("td", `${user.usageDays ?? 0} 天`), node("td", formatCompanionMs(user.totalCompanionMs)));
     const status = node("td"); status.append(node("span", user.enabled ? "允许" : "停用", `badge${user.enabled ? "" : " neutral"}`)); row.append(status);
-    row.append(node("td", String(user.grants.length)), node("td", new Date(user.lastSeenAt).toLocaleString()));
-    const actions = node("td"); actions.append(command("角色授权", () => openUser(user), "", "edit")); row.append(actions); list.append(row);
+    const note = node("td", user.adminNote || "—", "user-note"); if (user.adminNote) note.title = user.adminNote;
+    row.append(node("td", String(user.grants.length)), node("td", new Date(user.createdAt).toLocaleString()), node("td", new Date(user.lastSeenAt).toLocaleString()), note);
+    const actions = node("td"); actions.append(command("编辑", () => openUser(user), "", "edit")); row.append(actions); list.append(row);
   }
 }
 
-/** Edit a user's grants independently from publishing character content. */
+/** Edit a user's grants and single administrator note independently from publishing character content. */
 function openUser(user) {
   editingUser = user.id;
   $("#user-dialog-title").textContent = user.nickname;
   $("#user-dialog-code").textContent = user.code;
+  $("#user-dialog-installed").textContent = `安装时间：${new Date(user.createdAt).toLocaleString()}`;
   $("#user-form").elements.enabled.checked = user.enabled;
+  $("#user-form").elements.adminNote.value = user.adminNote || "";
   const grants = $("#user-grants"); grants.replaceChildren();
   const characters = [...new Map([...state.catalog.characters, ...state.characters].map((character) => [character.id, character])).values()];
   for (const character of characters) {
@@ -729,9 +732,32 @@ $("#application-form").addEventListener("submit", (event) => { event.preventDefa
   $("#application-dialog").close(); await Promise.all([refreshApplications(), refreshUsers()]); notify("审核已保存，桌面端联网后同步");
 }); });
 $("#user-form").addEventListener("submit", (event) => { event.preventDefault(); const form = event.currentTarget; run(async () => {
-  await request(`/users/${encodeURIComponent(editingUser)}`, "PUT", { enabled: form.elements.enabled.checked, characterIds: new FormData(form).getAll("characterIds") });
-  $("#user-dialog").close(); await refreshUsers(); notify("用户授权已保存");
+  await request(`/users/${encodeURIComponent(editingUser)}`, "PUT", { enabled: form.elements.enabled.checked, characterIds: new FormData(form).getAll("characterIds"), adminNote: form.elements.adminNote.value });
+  $("#user-dialog").close(); await refreshUsers(); notify("用户信息已保存");
 }); });
+/** Clear only the administrator note without changing grants. */
+$("#clear-user-note").addEventListener("click", () => run(async () => {
+  if (!editingUser) return;
+  const form = $("#user-form");
+  if (!form.elements.adminNote.value.trim()) { notify("当前没有备注"); return; }
+  if (!confirm("删除该用户的管理员备注？")) return;
+  await request(`/users/${encodeURIComponent(editingUser)}`, "PUT", { enabled: form.elements.enabled.checked, characterIds: new FormData(form).getAll("characterIds"), adminNote: "" });
+  form.elements.adminNote.value = "";
+  await refreshUsers();
+  notify("备注已删除");
+}));
+/** Permanently remove the selected desktop identity after confirmation. */
+$("#delete-user").addEventListener("click", () => run(async () => {
+  if (!editingUser) return;
+  const code = $("#user-dialog-code").textContent || "";
+  const name = $("#user-dialog-title").textContent || "该用户";
+  if (!confirm(`删除用户「${name}」（${code}）？授权与申请记录一并删除且不可恢复；该设备下次联网会重新登记。`)) return;
+  await request(`/users/${encodeURIComponent(editingUser)}`, "DELETE");
+  $("#user-dialog").close();
+  editingUser = "";
+  await refreshUsers();
+  notify("用户已删除");
+}));
 document.querySelectorAll(".close-dialog").forEach((button) => button.addEventListener("click", () => button.closest("dialog").close()));
 $("#cancel-action").addEventListener("click", () => {
   const action = selectedCharacter()?.actions.find((item) => item.id === editingAction);
