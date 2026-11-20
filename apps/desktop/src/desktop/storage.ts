@@ -1,6 +1,12 @@
 import { LazyStore } from "@tauri-apps/plugin-store";
 import { IS_TEST_BUILD } from "../api/client";
-import { CHARACTER_FPS, type CharacterId } from "../character/animations";
+import {
+  CHARACTER_FPS,
+  PLAYBACK_SPEED_DEFAULT,
+  PLAYBACK_SPEED_MAX,
+  PLAYBACK_SPEED_MIN,
+  type CharacterId,
+} from "../character/animations";
 import {
   DEFAULT_REMINDERS,
   normalizeReminders,
@@ -14,8 +20,8 @@ export interface PetWindowState {
   x: number;
   y: number;
   scale: number;
-  /** Playback frames per second for character animations. */
-  fps: number;
+  /** Global playback speed percent (100 = each action's authored fps). */
+  playbackSpeed: number;
   clickThrough: boolean;
   /** Keep pet window above other windows. */
   alwaysOnTop: boolean;
@@ -37,7 +43,7 @@ const DEFAULT_STATE: PetWindowState = {
   x: 80,
   y: 80,
   scale: 1,
-  fps: CHARACTER_FPS,
+  playbackSpeed: PLAYBACK_SPEED_DEFAULT,
   clickThrough: false,
   alwaysOnTop: true,
   ownerName: "",
@@ -50,29 +56,37 @@ const DEFAULT_STATE: PetWindowState = {
 
 const store = new LazyStore(IS_TEST_BUILD ? "pet-settings.dev.json" : "pet-settings.json");
 
-/** Normalize FPS to a usable number (avoids false/NaN from bad cache). */
-function normalizeFps(value: unknown): number {
-  const n = Number(value);
-  if (!Number.isFinite(n) || n < 4) return DEFAULT_STATE.fps;
-  return Math.min(30, Math.round(n));
+/** Clamp playback speed percent to the legacy 4–30 slider range. */
+function clampPlaybackSpeed(value: number): number {
+  return Math.min(PLAYBACK_SPEED_MAX, Math.max(PLAYBACK_SPEED_MIN, Math.round(value)));
+}
+
+/** Prefer playbackSpeed; migrate legacy fps (4–30, 24 = 100%). */
+function normalizePlaybackSpeed(saved: { playbackSpeed?: unknown; fps?: unknown }): number {
+  const direct = Number(saved.playbackSpeed);
+  if (Number.isFinite(direct)) return clampPlaybackSpeed(direct);
+  const legacy = Number(saved.fps);
+  if (Number.isFinite(legacy) && legacy >= 4) return clampPlaybackSpeed((legacy / CHARACTER_FPS) * 100);
+  return DEFAULT_STATE.playbackSpeed;
 }
 
 /** Load persisted pet window state. */
 export async function loadPetState(): Promise<PetWindowState> {
   const entries = Object.fromEntries(await store.entries());
-  const saved = { ...(entries.pet as Partial<PetWindowState> ?? {}) };
-  for (const key of [...Object.keys(DEFAULT_STATE), "inboxCode"] as (keyof PetWindowState)[]) {
+  const saved = { ...(entries.pet as Partial<PetWindowState> & { fps?: number } ?? {}) };
+  for (const key of [...Object.keys(DEFAULT_STATE), "inboxCode", "fps"] as string[]) {
     if (`pet.${key}` in entries) Object.assign(saved, { [key]: entries[`pet.${key}`] });
   }
   const merged = { ...DEFAULT_STATE, ...(saved ?? {}) };
   merged.characterId = typeof saved?.characterId === "string" && /^[a-z][a-z0-9_-]{0,39}$/.test(saved.characterId) ? saved.characterId : "";
-  merged.fps = normalizeFps(merged.fps);
+  merged.playbackSpeed = normalizePlaybackSpeed(saved);
   merged.alwaysOnTop = saved?.alwaysOnTop ?? DEFAULT_STATE.alwaysOnTop;
   merged.reminders = normalizeReminders(saved?.reminders ?? merged.reminders);
   merged.updateMode = saved?.updateMode === "auto" ? "auto" : "confirm";
   merged.quietHours = normalizeQuietHours(saved?.quietHours);
   merged.onboardingComplete = saved?.onboardingComplete === true;
   merged.reportUsage = saved?.reportUsage === true;
+  delete (merged as { fps?: number }).fps;
   return merged;
 }
 
@@ -80,6 +94,7 @@ export async function loadPetState(): Promise<PetWindowState> {
 export async function savePetState(state: Partial<PetWindowState>): Promise<void> {
   const next = { ...state };
   if (state.reminders) next.reminders = normalizeReminders(state.reminders);
+  if (state.playbackSpeed !== undefined) next.playbackSpeed = clampPlaybackSpeed(Number(state.playbackSpeed) || PLAYBACK_SPEED_DEFAULT);
   for (const [key, value] of Object.entries(next)) await store.set(`pet.${key}`, value);
   await store.save();
 }

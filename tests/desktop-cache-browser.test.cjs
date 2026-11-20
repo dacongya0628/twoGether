@@ -82,7 +82,7 @@ async function fixture() {
     window.app = Object.assign({}, ...["api/client", "character/content", "character/animations", "character/local-characters", "desktop/application-results", "desktop/user", "desktop/storage", "desktop/inbox-mail"].map(load));
     window.mountCharacter = () => {
       const host = document.createElement("div"); document.body.append(host);
-      window.viewProps = Vue.reactive({ action: "idle", character: "first", fps: 24, playback: 0, playOnce: false });
+      window.viewProps = Vue.reactive({ action: "idle", character: "first", playbackSpeed: 100, playback: 0, playOnce: false });
       window.viewFailures = 0; window.viewFinished = 0;
       window.view = Vue.createApp({ render: () => Vue.h(load("character/CharacterView").default, {
         ...viewProps, onFailed: () => { viewFailures++; }, onFinished: () => { viewFinished++; },

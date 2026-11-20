@@ -1,7 +1,11 @@
 import { shallowRef } from "vue";
 
-/** Default playback rate; saved user settings take precedence. */
+/** Default action frame rate when authoring / importing. */
 export const CHARACTER_FPS = 24;
+/** Desktop global playback speed percent; 100 keeps each action's own fps. */
+export const PLAYBACK_SPEED_DEFAULT = 100;
+export const PLAYBACK_SPEED_MIN = Math.round((4 / CHARACTER_FPS) * 100);
+export const PLAYBACK_SPEED_MAX = Math.round((30 / CHARACTER_FPS) * 100);
 
 /** Match the original male character's display height. */
 export const DISPLAY_HEIGHT = 274;

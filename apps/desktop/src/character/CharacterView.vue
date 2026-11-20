@@ -14,7 +14,7 @@ import { invalidateActionFrames, releaseActionFrames } from "./content";
 const props = defineProps<{
   action: ActionId;
   character: CharacterId;
-  fps: number;
+  playbackSpeed: number;
   playback: number;
   playOnce?: boolean;
 }>();
@@ -40,7 +40,7 @@ let lastTs = 0;
 let playRequest = 0;
 let playingLoop = true;
 let playingFrames: string[] = getAction(props.action, props.character).frames;
-let frameDurationMs = 1000 / Math.max(1, props.fps);
+let frameDurationMs = 1000 / Math.max(1, props.playbackSpeed / 100 * 24);
 let drawW = 200;
 let drawH = 274;
 let sourceRect = { x: -200 / 548, y: 0, width: 400 / 548, height: 1 };
@@ -177,7 +177,7 @@ async function play(actionId: ActionId) {
   stopLoop();
   playingLoop = config.loop && !props.playOnce;
   playingFrames = config.frames;
-  frameDurationMs = 1000 / Math.max(1, config.fps * props.fps / 24);
+  frameDurationMs = 1000 / Math.max(1, config.fps * props.playbackSpeed / 100);
   frameIndex = 0;
   lastTs = 0;
 
@@ -213,9 +213,9 @@ watch(
 );
 
 watch(
-  () => props.fps,
-  (fps) => {
-    frameDurationMs = 1000 / Math.max(1, getAction(props.action, props.character).fps * fps / 24);
+  () => props.playbackSpeed,
+  (playbackSpeed) => {
+    frameDurationMs = 1000 / Math.max(1, getAction(props.action, props.character).fps * playbackSpeed / 100);
   },
 );
 

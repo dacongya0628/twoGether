@@ -85,12 +85,18 @@ test('wide and fully transparent artwork produces finite sizes inside the deskto
   assert.equal(blank.height, 274);
 });
 
-test('new and invalid FPS settings use 24 while saved preferences survive upgrades', async () => {
+test('playback speed defaults to 100%, migrates legacy fps, and keeps saved percent', async () => {
   assert.equal(fixture().CHARACTER_FPS, 24);
-  assert.equal((await fixture().loadPetState()).fps, 24);
-  assert.equal((await fixture({ fps: 12 }).loadPetState()).fps, 12);
-  assert.equal((await fixture({ fps: 18 }).loadPetState()).fps, 18);
-  assert.equal((await fixture({ fps: 'bad' }).loadPetState()).fps, 24);
+  assert.equal(fixture().PLAYBACK_SPEED_DEFAULT, 100);
+  assert.equal(fixture().PLAYBACK_SPEED_MIN, 17);
+  assert.equal(fixture().PLAYBACK_SPEED_MAX, 125);
+  assert.equal((await fixture().loadPetState()).playbackSpeed, 100);
+  assert.equal((await fixture({ fps: 12 }).loadPetState()).playbackSpeed, 50);
+  assert.equal((await fixture({ fps: 18 }).loadPetState()).playbackSpeed, 75);
+  assert.equal((await fixture({ fps: 24 }).loadPetState()).playbackSpeed, 100);
+  assert.equal((await fixture({ fps: 'bad' }).loadPetState()).playbackSpeed, 100);
+  assert.equal((await fixture({ playbackSpeed: 69 }).loadPetState()).playbackSpeed, 69);
+  assert.equal((await fixture({ playbackSpeed: 69, fps: 12 }).loadPetState()).playbackSpeed, 69);
 });
 
 test('concurrent partial settings retain both changes and migrate legacy fields on read', async () => {
@@ -99,6 +105,6 @@ test('concurrent partial settings retain both changes and migrate legacy fields 
   const state = await f.loadPetState();
   assert.equal(state.ownerName, 'after');
   assert.equal(state.scale, 0.5);
-  assert.equal(state.fps, 12);
+  assert.equal(state.playbackSpeed, 50);
   assert.equal(state.inboxCode, 'ABCDEF');
 });

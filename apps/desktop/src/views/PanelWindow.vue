@@ -7,7 +7,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { emit, emitTo, listen } from "@tauri-apps/api/event";
 import QRCode from "qrcode";
 import { Bell, Check, Clock, Copy, Download, Eye, EyeOff, Hand, Heart, Inbox, Info, LockKeyhole, MessageCircle, Plus, RefreshCw, Send, Settings, Smile, Trash2, Users, X } from "lucide-vue-next";
-import { CHARACTER_FPS, getAction, getActions, getCharacters, getDefaultAction, type ActionId, type CharacterId } from "../character/animations";
+import { PLAYBACK_SPEED_DEFAULT, PLAYBACK_SPEED_MAX, PLAYBACK_SPEED_MIN, getAction, getActions, getCharacters, getDefaultAction, type ActionId, type CharacterId } from "../character/animations";
 import { clearUnusedContent, contentNotice, contentProgress, dismissContentNotice, downloadCharacter, getCharacterDownloads, getContentCacheUsage, removeCharacterDownload, restoreContent, syncContent, type ContentCacheUsage, type ContentProgress } from "../character/content";
 import WeekdayPicker from "../components/WeekdayPicker.vue";
 import LocalCharacters from "../components/LocalCharacters.vue";
@@ -20,8 +20,8 @@ import {
   emitAlwaysOnTop,
   emitCharacter,
   emitClickThrough,
-  emitFps,
   emitInboxMail,
+  emitPlaybackSpeed,
   emitReminders,
   emitScale,
   EVENT_OWNER_NAME,
@@ -51,7 +51,7 @@ import donateAlipayUrl from "../assets/donate/zfb.jpg";
 
 const scale = ref(1);
 const characterId = ref<CharacterId>("");
-const fps = ref(CHARACTER_FPS);
+const playbackSpeed = ref(PLAYBACK_SPEED_DEFAULT);
 const clickThrough = ref(false);
 const alwaysOnTop = ref(true);
 const autoStart = ref(false);
@@ -1148,7 +1148,7 @@ onMounted(async () => {
   quietTimer = window.setInterval(() => { quietActive.value = isQuietTime(quietHours.value); }, 1000);
   characterId.value = state.characterId;
   scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
-  fps.value = state.fps ?? CHARACTER_FPS;
+  playbackSpeed.value = state.playbackSpeed ?? PLAYBACK_SPEED_DEFAULT;
   clickThrough.value = state.clickThrough;
   alwaysOnTop.value = state.alwaysOnTop ?? true;
   ownerName.value = state.ownerName ?? "";
@@ -1292,11 +1292,11 @@ async function onScaleChange() {
   await savePetState({ scale: next });
 }
 
-async function onFpsChange() {
-  const next = Math.min(30, Math.max(4, Math.round(Number(fps.value) || CHARACTER_FPS)));
-  fps.value = next;
-  await emitFps(next);
-  await savePetState({ fps: next });
+async function onPlaybackSpeedChange() {
+  const next = Math.min(PLAYBACK_SPEED_MAX, Math.max(PLAYBACK_SPEED_MIN, Math.round(Number(playbackSpeed.value) || PLAYBACK_SPEED_DEFAULT)));
+  playbackSpeed.value = next;
+  await emitPlaybackSpeed(next);
+  await savePetState({ playbackSpeed: next });
 }
 
 async function onClickThroughChange() {
@@ -1604,7 +1604,7 @@ async function openSharePage() {
         <section class="section">
           <div class="section-heading"><h2>桌面上的模样</h2></div>
           <label class="slider-row"><span>角色大小</span><input v-model.number="scale" type="range" min="0.1" max="1" step="0.05" @change="onScaleChange" /><output>{{ Math.round(scale * 100) }}%</output></label>
-          <label class="slider-row"><span>动画帧频</span><input v-model.number="fps" type="range" min="4" max="30" step="1" @change="onFpsChange" /><output>{{ fps }} fps</output></label>
+          <label class="slider-row"><span>播放速度</span><input v-model.number="playbackSpeed" type="range" :min="PLAYBACK_SPEED_MIN" :max="PLAYBACK_SPEED_MAX" step="1" @change="onPlaybackSpeedChange" /><output>{{ playbackSpeed }}%</output></label>
           <label class="setting-row"><span>窗口置顶</span><input v-model="alwaysOnTop" class="toggle" type="checkbox" @change="onAlwaysOnTopChange" /></label>
           <label class="setting-row"><span>鼠标穿透</span><input v-model="clickThrough" class="toggle" type="checkbox" @change="onClickThroughChange" /></label>
         </section>

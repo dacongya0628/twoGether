@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import CharacterView from "../character/CharacterView.vue";
-import { CHARACTER_FPS, DISPLAY_HEIGHT, getAction, getActions, getCharacters, getDefaultAction, contentRevision, type ActionId, type CharacterId } from "../character/animations";
+import { DISPLAY_HEIGHT, PLAYBACK_SPEED_DEFAULT, getAction, getActions, getCharacters, getDefaultAction, contentRevision, type ActionId, type CharacterId } from "../character/animations";
 import { contentNotice, contentProgress, ensureAction, restoreContent, subscribeContent, syncContent } from "../character/content";
 import {
   getWindowPosition,
@@ -26,8 +26,8 @@ import {
   onAlwaysOnTop,
   onCharacter,
   onClickThrough,
-  onFps,
   onInboxMail,
+  onPlaybackSpeed,
   onReminders,
   onScale,
 } from "../desktop/events";
@@ -55,7 +55,7 @@ const PET_TOP_UI = 170;
 let petHeight = DISPLAY_HEIGHT + PET_TOP_UI;
 let hitRegionTimer: number | undefined;
 const scale = ref(1);
-const fps = ref(CHARACTER_FPS);
+const playbackSpeed = ref(PLAYBACK_SPEED_DEFAULT);
 const bubbleText = ref("");
 const todayMailCount = ref(0);
 const activityVisible = ref(false);
@@ -355,7 +355,7 @@ onMounted(async () => {
   if (!characterId.value || !state.onboardingComplete) await openPanelWindow();
   playAction(getDefaultAction(characterId.value));
   scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
-  fps.value = state.fps ?? CHARACTER_FPS;
+  playbackSpeed.value = state.playbackSpeed ?? PLAYBACK_SPEED_DEFAULT;
   await setWindowPosition(state.x, state.y);
   await setPetWindowScale(scale.value, petHeight);
   await setClickThrough(state.clickThrough);
@@ -413,9 +413,9 @@ onMounted(async () => {
     }),
   );
   unsubscribers.push(
-    await onFps(async (nextFps) => {
-      fps.value = nextFps;
-      await savePetState({ fps: nextFps });
+    await onPlaybackSpeed(async (nextSpeed) => {
+      playbackSpeed.value = nextSpeed;
+      await savePetState({ playbackSpeed: nextSpeed });
     }),
   );
   unsubscribers.push(
@@ -518,7 +518,7 @@ onUnmounted(() => {
       <CharacterView
         :action="action"
         :character="characterId"
-        :fps="fps"
+        :playback-speed="playbackSpeed"
         :playback="playback"
         :play-once="playOnce"
         @resize="onCharacterResize"

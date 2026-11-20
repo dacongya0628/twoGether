@@ -5,7 +5,7 @@ import type { ReminderSettings } from "./reminders";
 export const EVENT_ACTION = "twogether://character/action";
 export const EVENT_CHARACTER = "twogether://character/select";
 export const EVENT_SCALE = "twogether://character/scale";
-export const EVENT_FPS = "twogether://character/fps";
+export const EVENT_PLAYBACK_SPEED = "twogether://character/playback-speed";
 export const EVENT_CLICK_THROUGH = "twogether://pet/click-through";
 export const EVENT_ALWAYS_ON_TOP = "twogether://pet/always-on-top";
 export const EVENT_REMINDERS = "twogether://pet/reminders";
@@ -27,9 +27,9 @@ export async function emitScale(scale: number): Promise<void> {
   await emit(EVENT_SCALE, { scale });
 }
 
-/** Broadcast animation FPS. */
-export async function emitFps(fps: number): Promise<void> {
-  await emit(EVENT_FPS, { fps });
+/** Broadcast global playback speed percent. */
+export async function emitPlaybackSpeed(playbackSpeed: number): Promise<void> {
+  await emit(EVENT_PLAYBACK_SPEED, { playbackSpeed });
 }
 
 /** Broadcast click-through toggle for the pet window. */
@@ -73,9 +73,9 @@ export async function onScale(handler: (scale: number) => void): Promise<Unliste
   });
 }
 
-export async function onFps(handler: (fps: number) => void): Promise<UnlistenFn> {
-  return listen<{ fps: number }>(EVENT_FPS, (event) => {
-    handler(event.payload.fps);
+export async function onPlaybackSpeed(handler: (playbackSpeed: number) => void): Promise<UnlistenFn> {
+  return listen<{ playbackSpeed: number }>(EVENT_PLAYBACK_SPEED, (event) => {
+    handler(event.payload.playbackSpeed);
   });
 }
 
