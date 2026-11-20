@@ -80,6 +80,8 @@ async function fixture() {
       return exports;
     }
     window.app = Object.assign({}, ...["api/client", "character/content", "character/animations", "character/local-characters", "desktop/application-results", "desktop/user", "desktop/storage", "desktop/inbox-mail"].map(load));
+    window.syncUpdates = [];
+    Vue.watch(window.app.contentProgress, value => window.syncUpdates.push(value), { flush: "sync" });
     window.mountCharacter = () => {
       const host = document.createElement("div"); document.body.append(host);
       window.viewProps = Vue.reactive({ action: "idle", character: "first", playbackSpeed: 100, playback: 0, playOnce: false });
@@ -273,6 +275,7 @@ test("real renderer keeps default moving during optional downloads and reuses bo
     });
     await page.evaluate(async () => { await app.syncContent("first"); mountCharacter(); });
     await page.waitForFunction(() => document.querySelector("canvas")?.width === 280 && sourceDraws.length === 2);
+    await page.evaluate(() => { syncUpdates.length = 0; });
     releasePreview();
     assert.equal(f.downloads.length, 1);
     let release, started;
@@ -305,6 +308,7 @@ test("real renderer keeps default moving during optional downloads and reuses bo
     await page.waitForFunction(() => viewFinished > 1);
     assert.equal(await page.evaluate(() => sourceDraws.length), 4, "recent playback keeps its scaled pixels without decoding again");
     assert.equal(f.downloads.length, 2, "returning to the optional action reuses its disk archive");
+    assert.deepEqual(await page.evaluate(() => syncUpdates), [], "playing optional actions must not broadcast character synchronization progress");
   } finally { await f.instance.close(); }
 });
 

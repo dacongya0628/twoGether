@@ -346,6 +346,35 @@ test("default priority leaves optional packs untouched, deduplicates demand and 
   assert(!defaultFrames.some(url => f.revoked.includes(url)));
 });
 
+test("optional actions never report or clear character synchronization progress", async () => {
+  const f = selectionFixture();
+  addAction(f, "wave");
+  addAction(f, "jump", 4);
+  await f.syncContent("male");
+  assert(f.progress.some(value => value?.detail.includes("正在解压")), "character synchronization keeps its progress");
+  f.progress.length = 0;
+  await f.ensureAction("male", "wave");
+  const decodes = f.decodes();
+  const requests = f.requests.length;
+  f.releaseActionFrames("male", "wave");
+  f.releaseActionFrames("male", "idle");
+  await f.ensureAction("male", "wave");
+  assert.equal(f.decodes(), decodes, "recent interactions reuse verified frames");
+  f.invalidateActionFrames("male", "wave");
+  await f.ensureAction("male", "wave");
+  assert.equal(f.decodes(), decodes + 1, "evicted frames are prepared again from disk");
+  assert.equal(f.requests.length, requests, "cached artwork is not downloaded again");
+  f.setOffline(true);
+  await assert.rejects(f.ensureAction("male", "jump"), /offline/);
+  assert.equal(f.contentProgress.value, null);
+  assert.deepEqual(f.progress, [], "first load, cache reuse, eviction and failure stay out of sync progress");
+  const progress = { characterId: "male", completed: 0, total: 0, percent: 0, detail: "Pending synchronization" };
+  f.contentProgress.value = progress;
+  f.invalidateActionFrames("male", "wave");
+  await f.ensureAction("male", "wave");
+  assert.equal(f.contentProgress.value, progress, "interaction must not clear another operation's progress");
+});
+
 test("two recent optional actions reuse verified frames, oldest is evicted and removed actions cannot reload", async () => {
   const f = selectionFixture();
   addAction(f, "wave");

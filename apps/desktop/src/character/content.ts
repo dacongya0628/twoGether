@@ -328,7 +328,7 @@ async function loadFrames(action: RemoteAction, online: boolean, report: (fracti
   }
 }
 
-/** Load an optional action once, retaining the current animation until the caller switches. */
+/** Prepare interactions silently, retaining playback without changing character synchronization progress. */
 export function ensureAction(characterId: string, actionId: string): Promise<void> {
   if (activeCharacter?.id === characterId && getActions(characterId).some((item) => item.actionId === actionId && item.frames.length)) return Promise.resolve();
   const key = `${characterId}:${actionId}`;
@@ -340,13 +340,9 @@ export function ensureAction(characterId: string, actionId: string): Promise<voi
     const target = getActions(characterId).find((item) => item.actionId === actionId);
     if (!action || !target) throw new Error("此动作已下架");
     if (target.frames.length) return;
-    try {
-      const frames = await loadFrames(action, true, (fraction, detail) => {
-        contentProgress.value = { characterId, completed: 0, total: 1, percent: Math.min(99, Math.floor(fraction * 100)), detail };
-      });
-      target.frames = frames;
-      activeUrls.push(...frames);
-    } finally { contentProgress.value = null; }
+    const frames = await loadFrames(action, true, () => {});
+    target.frames = frames;
+    activeUrls.push(...frames);
   }).finally(() => { actionLoads.delete(key); });
   actionLoads.set(key, task);
   return task;
