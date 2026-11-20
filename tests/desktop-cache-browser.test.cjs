@@ -237,12 +237,12 @@ test("invalid personal artwork never overwrites a saved character", browserTest,
 });
 
 /** Install synthetic full-resolution actions without using private artwork or production services. */
-async function artwork(page, f, id, colors, loop = false) {
-  const frames = await page.evaluate(colors => colors.map(color => {
+async function artwork(page, f, id, colors, loop = false, rectangles) {
+  const frames = await page.evaluate(([colors, rectangles]) => colors.map((color, index) => {
     const canvas = document.createElement("canvas"); canvas.width = 1024; canvas.height = 1536;
-    const ctx = canvas.getContext("2d"); ctx.fillStyle = color; ctx.fillRect(128, 128, 768, 1408);
+    const ctx = canvas.getContext("2d"); ctx.fillStyle = color; ctx.fillRect(...(rectangles?.[index] ?? [128, 128, 768, 1408]));
     return canvas.toDataURL("image/png").split(",")[1];
-  }), colors);
+  }), [colors, rectangles]);
   const bytes = desktop("fflate").zipSync(Object.fromEntries(frames.map((frame, index) => [`frame_${String(index).padStart(4, "0")}.png`, Buffer.from(frame, "base64")])));
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   f.archives.set(sha256, bytes);
@@ -305,6 +305,33 @@ test("real renderer keeps default moving during optional downloads and reuses bo
     await page.waitForFunction(() => viewFinished > 1);
     assert.equal(await page.evaluate(() => sourceDraws.length), 4, "recent playback keeps its scaled pixels without decoding again");
     assert.equal(f.downloads.length, 2, "returning to the optional action reuses its disk archive");
+  } finally { await f.instance.close(); }
+});
+
+test("real renderer preserves aligned first-frame pixels across actions with different later poses", browserTest, async () => {
+  const f = await fixture();
+  try {
+    const page = await f.context.newPage(); await page.goto("http://localhost/aligned-actions");
+    await artwork(page, f, "idle", ["#f00000"], true);
+    await artwork(page, f, "wave", ["#f00000", "#0000f0"], false, [[128, 128, 768, 1408], [128, 0, 896, 1536]]);
+    await page.evaluate(() => {
+      window.renderedFrames = [];
+      const original = CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage = function(source, ...args) {
+        const result = original.call(this, source, ...args);
+        if (this.canvas.classList.contains("sprite")) renderedFrames.push({ args, pixels: this.canvas.toDataURL() });
+        return result;
+      };
+    });
+    await page.evaluate(async () => { await app.syncContent("first"); mountCharacter(); });
+    await page.waitForFunction(() => renderedFrames.length === 1);
+    await page.evaluate(async () => { await app.ensureAction("first", "wave"); viewProps.action = "wave"; viewProps.playback++; });
+    await page.waitForFunction(() => viewFinished > 0);
+    const frames = await page.evaluate(() => renderedFrames);
+    assert.equal(frames.length, 3);
+    assert.deepEqual(frames[1], frames[0], "identical first frames must render at identical size and position");
+    assert.deepEqual(frames[2].args, frames[0].args, "extended poses must retain the same canvas transform");
+    assert.equal(await page.evaluate(() => viewFailures), 0);
   } finally { await f.instance.close(); }
 });
 

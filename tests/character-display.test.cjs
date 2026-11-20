@@ -53,7 +53,7 @@ function image(width, height, x, y, visibleWidth, visibleHeight) {
   return { naturalWidth: width, naturalHeight: height, pixels };
 }
 
-test('different resolutions and transparent margins automatically share a visible height and baseline', () => {
+test('complete canvases preserve transparent margins and share a layout across resolutions', () => {
   const f = fixture();
   for (const img of [image(20, 40, 5, 0, 10, 40), image(72, 128, 6, 21, 60, 93), image(144, 256, 12, 42, 120, 186)]) {
     const size = f.resolveDisplaySize([img]);
@@ -66,13 +66,25 @@ test('different resolutions and transparent margins automatically share a visibl
   assert.equal(JSON.stringify(a), JSON.stringify(b));
 });
 
-test('all action frames share a stable envelope including raised hands', () => {
+test('all action frames keep the complete canvas including raised hands', () => {
   const f = fixture();
   const size = f.resolveDisplaySize([image(40, 60, 10, 10, 20, 50), image(40, 60, 2, 0, 36, 60)]);
   assert.equal(size.source.y, 0);
   assert.equal(size.source.height, 1);
-  assert.equal(size.width, 165);
+  assert.equal(size.width, 183);
   assert.equal(size.scale, 274);
+});
+
+test('aligned actions keep the same origin and scale when later frames extend the artwork', () => {
+  const f = fixture();
+  const firstFrame = image(40, 60, 10, 10, 20, 50);
+  const idle = f.resolveDisplaySize([firstFrame]);
+  const wave = f.resolveDisplaySize([firstFrame, image(40, 60, 10, 0, 30, 60)]);
+  assert.equal(JSON.stringify(idle), JSON.stringify(wave));
+  assert.equal(idle.source.x, -1 / 3);
+  assert.equal(idle.source.y, 0);
+  assert.equal(idle.source.width, 2 / 3);
+  assert.equal(idle.source.height, 1);
 });
 
 test('wide and fully transparent artwork produces finite sizes inside the desktop window', () => {

@@ -10,26 +10,41 @@ Mac首次安装按[免费版安装指引](#mac-免费版首次安装与验收)�
 
 ## 版本与签名
 
-2026-11-19核对：桌面package、Tauri、Cargo及Cargo.lock为**1.0.1**；根项目、server、say、shared仍为1.0.0。版本以`apps/desktop/package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`及Cargo.lock为准；打包工具只更新桌面版本。源码版本不能证明安装包已生成或线上已发布，交付状态见[交接记录](../docs/HANDOFF.md)。
+2026-11-20核对：桌面package、Tauri、Cargo及Cargo.lock为**1.0.1**；根项目、server、say、shared仍为1.0.0。版本以`apps/desktop/package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`及Cargo.lock为准；打包工具只更新桌面版本。源码版本不能证明安装包已生成或线上已发布，交付状态见[交接记录](../docs/HANDOFF.md)。
 
 原更新私钥放在`apps/desktop/.tauri-updater.key`，或安全配置`TAURI_SIGNING_PRIVATE_KEY`；有密码时设置`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。私钥和密码不提交Git、不上传服务器、不进入ZIP；换电脑或另一平台沿用同一密钥。它是更新签名密钥，与管理员密码、Apple签名证书不同。
 
 ## 当前版本发布
 
+本次播放速度与动作坐标修复只需新版桌面包，无需部署服务器或重新上传角色素材。当前源码仍为1.0.1；面向已有用户发布本次修复时，执行下方递增流程生成1.0.2。修复保留完整PNG画布和透明留白，不再按不同动作的姿态重新缩放 / 定位；发布前用实际角色检查衔接和人物显示大小。
+
 1. 新电脑先按[本地准备](../docs/PROJECT.md#本地启动)安装工具和锁定依赖，放回原签名私钥。已有环境可直接使用；不要为重试重建密钥。
 2. 服务器和桌面同时变化时，先按[服务器日常更新](SERVER_UPDATE.md)部署配套接口与管理网页，自动应用全部待执行迁移。当前最新迁移为`20261119093000_desktop_user_admin_note`；本次角色排序复用原字段，无新增迁移。仅首次安装或明确清空数据时使用完全重新部署。
-3. 确定本次发布版本。源码已设为1.0.1；要构建该版本，在项目根目录PowerShell执行：
+3. 确定本次发布版本。面向已安装1.0.1的用户发布修复，在项目根目录PowerShell执行：
 
    ```powershell
-   .\build-desktop.cmd --current-version
+   .\build-desktop.cmd
    ```
 
-   输出在项目同级`twoGether-releases/desktop/1.0.1/windows-x64/`，包含`TwoGether_1.0.1_x64-setup.exe`与对应`.exe.sig`。工具成功且文件齐全才使用；失败后使用相同命令重试。
-4. 如果1.0.1已经发给用户，并且要让这些用户自动升级到新代码，按[本机打包](#本机打包)选择递增入口；普通`build-desktop.cmd`从1.0.1递增至1.0.2。同版本替换不会触发自动升级，完全重部署服务器也不会重置用户已安装版本。
-5. 需要Mac时，将确定版本的源码提交并分别确认Gitee / GitHub推送，再按[GitHub Actions](#github-actions-构建-mac)构建。Windows包与Mac包使用同一桌面版本，Mac不再递增。
+   从当前1.0.1自动递增为1.0.2，输出在项目同级`twoGether-releases/desktop/1.0.2/windows-x64/`，包含`TwoGether_1.0.2_x64-setup.exe`与对应`.exe.sig`。实际以工具输出版本为准，只使用工具成功且文件齐全的产物。
+4. 同版本重打、失败后重试或为另一平台构建相同版本，执行`.\build-desktop.cmd --current-version`，避免再次递增。只有明确要构建当前1.0.1而不让已安装1.0.1的用户自动升级时，才从一开始使用此参数。同版本替换不会触发自动升级，完全重部署服务器也不会重置用户已安装版本。
+5. 按[打包后同步版本](#打包后同步版本)提交工具生成的版本改动并推送Gitee / GitHub。需要Mac时，再按[GitHub Actions](#github-actions-构建-mac)构建，正式包不要勾选`test-build`。Windows包与Mac包使用同一桌面版本，Mac不再递增。
 6. 完成目标系统[实机验收](../docs/HANDOFF.md#验证结果与待验收)，再按[管理端发布](#管理端发布)分别发布Windows和Mac文件，版本填写工具实际输出。
 
-最新角色管理、近期互动缓存与独立引导需要新桌面包；仅服务器 / 管理网页变更无需单独重打桌面。后续只调整角色、动作、顺序或分享语录时，在管理端保存并发布资源即可，不需要重新编译。公开角色需有可用默认动作，受限角色仍需授权。
+最新播放速度、动作对齐、角色管理、近期互动缓存与独立引导需要新桌面包；仅服务器 / 管理网页变更无需单独重打桌面。后续只调整角色、动作、顺序或分享语录时，在管理端保存并发布资源即可，不需要重新编译。公开角色需有可用默认动作，受限角色仍需授权。
+
+## 打包后同步版本
+
+打包工具会更新桌面版本文件，但不会自动提交或推送。Windows成功打包后，在项目根目录核对并提交这些文件，确保Mac工作流读到与EXE一致的版本：
+
+```powershell
+git diff -- apps/desktop/package.json apps/desktop/src-tauri/tauri.conf.json apps/desktop/src-tauri/Cargo.toml apps/desktop/src-tauri/Cargo.lock
+git add apps/desktop/package.json apps/desktop/src-tauri/tauri.conf.json apps/desktop/src-tauri/Cargo.toml apps/desktop/src-tauri/Cargo.lock
+git commit -m "chore: prepare desktop release"
+git push origin HEAD:master
+```
+
+当前`origin`配置为同时推送Gitee与GitHub，须确认两个地址均成功；失败的一端处理后单独重试。更换电脑后先核对实际远程配置。Mac工作流不会读取本机未提交的版本改动；若已提交且无新版本改动，不重复创建空提交。构建产物和更新私钥不加入Git。
 
 ## 独立本地测试包
 

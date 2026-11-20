@@ -58,42 +58,20 @@ export function getAction(actionId: ActionId, characterId: CharacterId = ""): An
   };
 }
 
-/** Measure all actions once in coordinates relative to image height, independent of PNG resolution. */
+/** Fit the complete canvas so aligned actions retain their authored positions. */
 export function resolveDisplaySize(images: (HTMLImageElement | HTMLCanvasElement)[]): {
   scale: number;
   width: number;
   height: number;
   source: { x: number; y: number; width: number; height: number };
 } {
-  const canvas = document.createElement("canvas");
-  const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
-  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  let aspect = 0;
   for (const img of images) {
     const w = "naturalWidth" in img ? img.naturalWidth : img.width;
     const h = "naturalHeight" in img ? img.naturalHeight : img.height;
-    canvas.width = w;
-    canvas.height = h;
-    ctx.drawImage(img, 0, 0);
-    const pixels = ctx.getImageData(0, 0, w, h).data;
-    let minX = w, minY = h, maxX = -1, maxY = -1;
-    for (let i = 3; i < pixels.length; i += 4) {
-      if (pixels[i] === 0) continue;
-      const pixel = (i - 3) / 4;
-      const x = pixel % w, y = Math.floor(pixel / w);
-      minX = Math.min(minX, x);
-      minY = Math.min(minY, y);
-      maxX = Math.max(maxX, x);
-      maxY = Math.max(maxY, y);
-    }
-    if (maxX < 0) continue;
-    left = Math.min(left, (minX - w / 2) / h);
-    top = Math.min(top, minY / h);
-    right = Math.max(right, (maxX + 1 - w / 2) / h);
-    bottom = Math.max(bottom, (maxY + 1) / h);
+    if (w > 0 && h > 0) aspect = Math.max(aspect, w / h);
   }
-  const source = right > left && bottom > top
-    ? { x: left, y: top, width: right - left, height: bottom - top }
-    : { x: -0.5, y: 0, width: 1, height: 1 };
+  const source = { x: -(aspect || 1) / 2, y: 0, width: aspect || 1, height: 1 };
   const scale = Math.min(DISPLAY_HEIGHT / source.height, 280 / source.width);
   return {
     scale,

@@ -74,7 +74,7 @@ function loadImage(src: string, request: number): Promise<HTMLCanvasElement> {
   });
 }
 
-/** Normalize the character's visible bounds while keeping one crop for the entire animation. */
+/** Apply the full-canvas layout without moving artwork inside its transparent margins. */
 function applySourceSize(size: ReturnType<typeof resolveDisplaySize>) {
   drawW = size.width;
   drawH = size.height;
