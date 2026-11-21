@@ -1,6 +1,7 @@
 import { shallowRef } from "vue";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
+import { LazyStore } from "@tauri-apps/plugin-store";
 import { apiBaseUrl, apiRequest, IS_TEST_BUILD } from "../api/client";
 import { loadPetState } from "./storage";
 
@@ -17,13 +18,32 @@ interface ActivityPresence {
 }
 
 export const desktopUser = shallowRef<DesktopUser | null>(null);
+const store = new LazyStore(IS_TEST_BUILD ? "pet-settings.dev.json" : "pet-settings.json");
 let database: Promise<IDBDatabase> | undefined;
 let connecting: Promise<void> | undefined;
 let presenceTimer: number | undefined;
 let presenceBusy = false;
 
-/** Share one durable per-environment installation credential between both desktop windows. */
-function db(): Promise<IDBDatabase> {
+/** Store key for the durable per-environment installation credential. */
+function identityKey(): string {
+  return `identity.${apiBaseUrl()}`;
+}
+
+/** Accept only a previously persisted automatic identity. */
+function asUser(value: unknown): DesktopUser | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const item = value as Partial<DesktopUser>;
+  if (typeof item.token !== "string" || !/^tg_[a-f0-9]{64}$/.test(item.token)) return undefined;
+  return {
+    token: item.token,
+    code: typeof item.code === "string" ? item.code : "",
+    nickname: typeof item.nickname === "string" ? item.nickname : "",
+    enabled: item.enabled !== false,
+  };
+}
+
+/** Legacy IndexedDB used before identity moved into the durable app store. */
+function legacyDb(): Promise<IDBDatabase> {
   return database ??= new Promise((resolve, reject) => {
     const request = indexedDB.open(IS_TEST_BUILD ? "twogether-user-dev" : "twogether-user", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("identity");
@@ -32,38 +52,64 @@ function db(): Promise<IDBDatabase> {
   });
 }
 
-/** Create identities in a write transaction so simultaneous windows cannot create two users. */
+/** Read a leftover IndexedDB identity so upgrades keep the same authorization. */
+async function readLegacyIdentity(): Promise<DesktopUser | undefined> {
+  try {
+    const database = await legacyDb();
+    return await new Promise((resolve, reject) => {
+      const request = database.transaction("identity").objectStore("identity").get(apiBaseUrl());
+      request.onsuccess = () => resolve(asUser(request.result));
+      request.onerror = () => reject(request.error);
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+/** Persist the credential in the same store that survives normal updates. */
+async function writeIdentity(user: DesktopUser): Promise<void> {
+  await store.set(identityKey(), user);
+  await store.save();
+}
+
+/** Create or migrate identity once so both windows do not register two users. */
+async function resolveIdentity(): Promise<DesktopUser> {
+  const existing = asUser(await store.get(identityKey()));
+  if (existing) return existing;
+  const legacy = await readLegacyIdentity();
+  if (legacy) {
+    await writeIdentity(legacy);
+    return asUser(await store.get(identityKey())) ?? legacy;
+  }
+  const user: DesktopUser = {
+    token: "tg_" + Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join(""),
+    code: "",
+    nickname: "",
+    enabled: true,
+  };
+  await writeIdentity(user);
+  return asUser(await store.get(identityKey())) ?? user;
+}
+
+/** Share one durable per-environment installation credential between both desktop windows. */
 export async function loadDesktopUser(): Promise<DesktopUser> {
-  const database = await db();
-  const user = await new Promise<DesktopUser>((resolve, reject) => {
-    const tx = database.transaction("identity", "readwrite"), store = tx.objectStore("identity");
-    const request = store.get(apiBaseUrl());
-    let value: DesktopUser;
-    request.onsuccess = () => {
-      value = request.result;
-      if (!value) {
-        const token = "tg_" + Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join("");
-        value = { token, code: "", nickname: "", enabled: true };
-        store.put(value, apiBaseUrl());
-      }
-    };
-    tx.oncomplete = () => resolve(value);
-    tx.onerror = tx.onabort = () => reject(tx.error);
-  });
+  const existing = asUser(await store.get(identityKey()));
+  if (existing) {
+    desktopUser.value = existing;
+    return existing;
+  }
+  const user = typeof navigator !== "undefined" && navigator.locks
+    ? await navigator.locks.request(`twogether-identity:${apiBaseUrl()}`, resolveIdentity)
+    : await resolveIdentity();
   desktopUser.value = user;
   return user;
 }
 
 /** Commit the server's profile while keeping the secret out of UI and public URLs. */
 async function saveProfile(profile: Omit<DesktopUser, "token">): Promise<void> {
-  const user = await loadDesktopUser(), database = await db();
+  const user = await loadDesktopUser();
   const next = { ...user, ...profile };
-  await new Promise<void>((resolve, reject) => {
-    const tx = database.transaction("identity", "readwrite");
-    tx.objectStore("identity").put(next, apiBaseUrl());
-    tx.oncomplete = () => resolve();
-    tx.onerror = tx.onabort = () => reject(tx.error);
-  });
+  await writeIdentity(next);
   desktopUser.value = next;
 }
 

@@ -50,6 +50,8 @@ const availableActions = computed(() => getActions(characterId.value));
 const playback = ref(0);
 const playOnce = ref(false);
 let actionRequest = 0;
+/** Last playAction that actually started rendering; finish must not override a newer pending request. */
+let appliedRequest = 0;
 /** Extra space above the character for bubbles, dot trails, and activity statistics. */
 const PET_TOP_UI = 170;
 let petHeight = DISPLAY_HEIGHT + PET_TOP_UI;
@@ -160,8 +162,21 @@ function formatBubbleText(text: string): string {
   return lines.join("\n");
 }
 
-/** Replay supported actions; the renderer returns to the default after its last frame. */
-async function playAction(next: ActionId, once = false) {
+/** Play each action once when several exist so finished can advance the random cycle. */
+function shouldPlayOnce(): boolean {
+  return onboardingComplete.value && availableActions.value.length > 1;
+}
+
+/** Pick the next action from every available one, avoiding an immediate repeat when possible. */
+function pickRandomAction(exclude?: ActionId): ActionId | undefined {
+  let choices = availableActions.value.map((item) => item.actionId);
+  if (choices.length > 1 && exclude) choices = choices.filter((id) => id !== exclude);
+  if (!choices.length) return undefined;
+  return choices[Math.floor(Math.random() * choices.length)];
+}
+
+/** Replay supported actions; when several exist each run ends and continues the random cycle. */
+async function playAction(next: ActionId, once = shouldPlayOnce()) {
   if (!onboardingComplete.value && next !== getDefaultAction(characterId.value)) return;
   if (!availableActions.value.some((item) => item.actionId === next)) return;
   const request = ++actionRequest;
@@ -181,20 +196,59 @@ async function playAction(next: ActionId, once = false) {
   action.value = next;
   playOnce.value = once;
   playback.value += 1;
+  appliedRequest = request;
 }
 
-/** Return to idle without superseding a newer interaction that is still downloading. */
-function finishAction() {
-  action.value = getDefaultAction(characterId.value);
+/** Continue the random cycle without cancelling a newer click or panel request still downloading. */
+async function continueRandom(exclude: ActionId): Promise<void> {
+  const request = actionRequest;
+  const applied = appliedRequest;
+  const character = characterId.value;
+  if (request !== applied) return;
+  let choices = availableActions.value.map((item) => item.actionId);
+  if (choices.length > 1) choices = choices.filter((id) => id !== exclude);
+  while (choices.length) {
+    const index = Math.floor(Math.random() * choices.length);
+    const next = choices[index];
+    try {
+      await ensureAction(character, next);
+    } catch {
+      if (request !== actionRequest || applied !== appliedRequest || character !== characterId.value) return;
+      choices.splice(index, 1);
+      continue;
+    }
+    if (request !== actionRequest || applied !== appliedRequest || character !== characterId.value) return;
+    action.value = next;
+    playOnce.value = shouldPlayOnce();
+    playback.value += 1;
+    appliedRequest = request;
+    return;
+  }
+  if (request !== actionRequest || applied !== appliedRequest || character !== characterId.value) return;
+  action.value = getDefaultAction(character);
   playOnce.value = false;
   playback.value += 1;
+  appliedRequest = request;
 }
 
-/** Recover optional rendering failures through the verified default and allow another attempt. */
+/** After one action ends, pick another without immediately repeating the same one. */
+function finishAction() {
+  if (actionRequest !== appliedRequest) return Promise.resolve();
+  if (!onboardingComplete.value) {
+    action.value = getDefaultAction(characterId.value);
+    playOnce.value = false;
+    playback.value += 1;
+    return Promise.resolve();
+  }
+  return continueRandom(action.value);
+}
+
+/** Recover optional rendering failures by advancing the random cycle when possible. */
 function onActionFailure() {
   showBubble("动作显示失败，请重试");
   void emitTo("panel", "twogether://action/error", "动作显示失败，请重试").catch(() => {});
-  if (action.value !== getDefaultAction(characterId.value)) finishAction();
+  if (availableActions.value.length > 1) void finishAction();
+  else if (action.value !== getDefaultAction(characterId.value)) void finishAction();
 }
 
 /** Keep the character, bubble, and hover controls inside the native window. */
@@ -223,23 +277,16 @@ async function persistPosition() {
   await savePetState({ x: pos.x, y: pos.y, scale: scale.value });
 }
 
-/** Avoid immediately repeating the last click action when more than one exists. */
-let lastClickAction: ActionId | "" = "";
-
-/** Play one random non-default action on click; dragging only moves the window. */
+/** Play one random action on click without immediately repeating the current one; dragging only moves. */
 async function onPetPointerDown(event: PointerEvent) {
   if (await startWindowDrag(event)) {
     await persistPosition();
     return;
   }
   if (!onboardingComplete.value) return;
-  const defaultAction = getDefaultAction(characterId.value);
-  let choices = availableActions.value.filter((item) => item.actionId !== defaultAction);
-  if (choices.length > 1) choices = choices.filter((item) => item.actionId !== lastClickAction);
-  if (!choices.length) return;
-  const next = choices[Math.floor(Math.random() * choices.length)].actionId;
-  lastClickAction = next;
-  playAction(next, true);
+  const next = pickRandomAction(action.value);
+  if (!next || next === action.value) return;
+  void playAction(next, true);
 }
 
 /** Incoming web message: save mail, update badge, show latest content. */
@@ -400,7 +447,6 @@ onMounted(async () => {
       }
       if (nextCharacter && !getAction(getDefaultAction(nextCharacter), nextCharacter).frames.length) return;
       characterId.value = nextCharacter;
-      lastClickAction = "";
       playAction(getDefaultAction(characterId.value));
       connectInbox(inboxCode);
     }),

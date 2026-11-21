@@ -546,3 +546,47 @@ test("test and production profiles isolate cached characters, identity, mail, se
     assert.equal(await production.evaluate(() => app.restoreContent("first")), true);
   } finally { await f.instance.close(); }
 });
+
+test("desktop identity migrates from IndexedDB and survives WebView database loss", browserTest, async () => {
+  const f = await fixture();
+  try {
+    const page = await f.context.newPage();
+    await page.goto("http://localhost/cache");
+    const legacyToken = "tg_" + "ab".repeat(32);
+    await page.evaluate(async (token) => {
+      localStorage.removeItem("pet-settings.json");
+      await new Promise((resolve, reject) => {
+        const wipe = indexedDB.deleteDatabase("twogether-user");
+        wipe.onsuccess = () => resolve();
+        wipe.onerror = () => reject(wipe.error);
+        wipe.onblocked = () => resolve();
+      });
+      await new Promise((resolve, reject) => {
+        const request = indexedDB.open("twogether-user", 1);
+        request.onupgradeneeded = () => request.result.createObjectStore("identity");
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction("identity", "readwrite");
+          tx.objectStore("identity").put({ token, code: "LEGACY01", nickname: "旧身份", enabled: true }, location.origin + "/api/v1");
+          tx.oncomplete = () => { db.close(); resolve(); };
+          tx.onerror = () => reject(tx.error);
+        };
+        request.onerror = () => reject(request.error);
+      });
+    }, legacyToken);
+    await page.reload();
+    const migrated = await page.evaluate(() => app.loadDesktopUser());
+    assert.equal(migrated.token, legacyToken);
+    assert.equal(migrated.code, "LEGACY01");
+    await page.evaluate(async () => {
+      await new Promise((resolve, reject) => {
+        const wipe = indexedDB.deleteDatabase("twogether-user");
+        wipe.onsuccess = () => resolve();
+        wipe.onerror = () => reject(wipe.error);
+        wipe.onblocked = () => resolve();
+      });
+    });
+    await page.reload();
+    assert.deepEqual(await page.evaluate(() => app.loadDesktopUser()), migrated);
+  } finally { await f.instance.close(); }
+});
