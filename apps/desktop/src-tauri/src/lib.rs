@@ -1,7 +1,7 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use tauri::{
     menu::{Menu, MenuItem},
-    tray::TrayIconBuilder,
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager, WindowEvent,
 };
 use tauri_plugin_dialog::DialogExt;
@@ -26,6 +26,15 @@ fn set_pet_hit_regions(window: tauri::WebviewWindow, regions: Vec<HitRegion>) ->
         };
 
         let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+        // Empty region would clip the whole window (including bubbles); clear instead.
+        if regions.is_empty() {
+            unsafe {
+                if SetWindowRgn(hwnd, None, true) == 0 {
+                    return Err("Could not clear pet hit region".into());
+                }
+            }
+            return Ok(());
+        }
         unsafe {
             let region = CreateRectRgn(0, 0, 0, 0);
             if region.is_invalid() {
@@ -53,6 +62,80 @@ fn set_pet_hit_regions(window: tauri::WebviewWindow, regions: Vec<HitRegion>) ->
     #[cfg(not(windows))]
     let _ = (window, regions);
     Ok(())
+}
+
+/// Close earlier copies of this exe so boot / update / shortcut cannot leave two pets running.
+fn close_other_instances() {
+    #[cfg(windows)]
+    {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, thread, time::Duration};
+        use windows::core::PWSTR;
+        use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+        };
+        use windows::Win32::System::Threading::{
+            OpenProcess, QueryFullProcessImageNameW, TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+            PROCESS_TERMINATE,
+        };
+
+        let Ok(current_exe) = std::env::current_exe() else { return };
+        let Ok(current_exe) = current_exe.canonicalize() else { return };
+        let current_pid = std::process::id();
+        let mut closed = false;
+        unsafe {
+            let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return };
+            if snapshot == INVALID_HANDLE_VALUE {
+                return;
+            }
+            let mut entry = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            let mut has = Process32FirstW(snapshot, &mut entry).is_ok();
+            while has {
+                let pid = entry.th32ProcessID;
+                if pid != 0 && pid != current_pid {
+                    if let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, false, pid) {
+                        let mut buffer = [0u16; 512];
+                        let mut size = buffer.len() as u32;
+                        if QueryFullProcessImageNameW(process, Default::default(), PWSTR(buffer.as_mut_ptr()), &mut size).is_ok() && size > 0 {
+                            let path = PathBuf::from(OsString::from_wide(&buffer[..size as usize]));
+                            if path.canonicalize().ok().as_ref() == Some(&current_exe) {
+                                let _ = TerminateProcess(process, 1);
+                                closed = true;
+                            }
+                        }
+                        let _ = CloseHandle(process);
+                    }
+                }
+                has = Process32NextW(snapshot, &mut entry).is_ok();
+            }
+            let _ = CloseHandle(snapshot);
+        }
+        if closed {
+            thread::sleep(Duration::from_millis(400));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::{process::Command, thread, time::Duration};
+        let Ok(current_exe) = std::env::current_exe() else { return };
+        let Some(name) = current_exe.file_name().and_then(|value| value.to_str()) else { return };
+        let current_pid = std::process::id().to_string();
+        let Ok(output) = Command::new("pgrep").args(["-x", name]).output() else { return };
+        if !output.status.success() { return; }
+        let mut closed = false;
+        for pid in String::from_utf8_lossy(&output.stdout).split_whitespace() {
+            if pid != current_pid {
+                let _ = Command::new("kill").args(["-TERM", pid]).status();
+                closed = true;
+            }
+        }
+        if closed {
+            thread::sleep(Duration::from_millis(400));
+        }
+    }
 }
 
 fn show_panel(app: &AppHandle) {
@@ -107,6 +190,7 @@ fn save_share_image(app: AppHandle, data_url: String) -> Result<String, String> 
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    close_other_instances();
     tauri::Builder::default()
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_autostart::Builder::new().build())
@@ -142,9 +226,11 @@ pub fn run() {
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_pet, &hide_pet, &open_panel_item, &quit])?;
 
+            // Left click opens the panel; right click keeps the tray menu.
             let _tray = TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .menu(&menu)
+                .show_menu_on_left_click(false)
                 .tooltip(app.package_info().name.clone())
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show_pet" => set_pet_shown(app, true),
@@ -152,6 +238,16 @@ pub fn run() {
                     "open_panel" => show_panel(app),
                     "quit" => app.exit(0),
                     _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_panel(tray.app_handle());
+                    }
                 })
                 .build(app)?;
 

@@ -5,6 +5,7 @@ import { emitTo, listen } from "@tauri-apps/api/event";
 import CharacterView from "../character/CharacterView.vue";
 import { DISPLAY_HEIGHT, PLAYBACK_SPEED_DEFAULT, getAction, getActions, getCharacters, getDefaultAction, contentRevision, type ActionId, type CharacterId } from "../character/animations";
 import { contentNotice, contentProgress, ensureAction, restoreContent, subscribeContent, syncContent } from "../character/content";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   getWindowPosition,
   openPanelWindow,
@@ -383,6 +384,10 @@ onMounted(async () => {
   });
   updateHitRegions();
   window.addEventListener("resize", updateHitRegions);
+  // System display scale changes invalidate SetWindowRgn and clip bubbles until refreshed.
+  unsubscribers.push(await getCurrentWindow().onScaleChanged(() => {
+    void setPetWindowScale(scale.value, petHeight).finally(() => scheduleHitRegionRefresh());
+  }));
   startDesktopPresence();
 
   const state = await loadPetState();
