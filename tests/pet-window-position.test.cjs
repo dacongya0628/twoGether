@@ -226,6 +226,11 @@ function petFixture(options = {}) {
     if (name === "../character/animations") return { PLAYBACK_SPEED_DEFAULT: 100, DISPLAY_HEIGHT: 274, getActions: () => [{ actionId: "idle" }] };
     if (name === "../character/content") return { contentProgress: vue.ref(null) };
     if (name === "../desktop/quiet-hours") return { normalizeQuietHours: () => ({ enabled: false }) };
+    if (name === "../desktop/owned-inbox") return {
+      useInboxCredential: () => vue.ref(),
+      useOwnedInbox: () => ({ code: vue.ref(""), retryIssue() {} }),
+      useOwnedInboxStream() {},
+    };
     if (name === "../desktop/notice-queue") return { NoticeQueue: class {} };
     if (name === "../desktop/storage") return { savePetState: async patch => writes.push(patch) };
     if (name === "../desktop/user") return { startDesktopPresence() { throw stop; } };

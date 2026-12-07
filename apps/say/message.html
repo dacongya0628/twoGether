@@ -14,7 +14,7 @@
       href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;800&family=ZCOOL+KuaiLe&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./say.css?v=017spacing" />
+    <link rel="stylesheet" href="./say.css?v=018images" />
     <script src="./developer.js?v=1" defer></script>
   </head>
   <body>
@@ -51,10 +51,19 @@
               maxlength="100"
               placeholder="今天也要加油呀"
               autocomplete="off"
-              required
             ></textarea>
-            <button id="submit" class="btn btn-primary" type="submit">发送留言</button>
+            <div class="compose-tools">
+              <input id="image-file" type="file" accept="image/png,image/jpeg" hidden />
+              <button id="choose-image" class="btn btn-secondary" type="button" disabled>添加图片</button>
+              <button id="submit" class="btn btn-primary" type="submit">发送留言</button>
+            </div>
+            <p id="image-hint" class="hint image-hint">图片接收状态检测中…</p>
+            <figure id="image-preview" class="attachment" hidden>
+              <img id="preview-image" alt="待发送的图片" />
+              <figcaption><span id="image-info"></span><button id="remove-image" type="button" aria-label="移除待发送图片" title="移除图片">×</button></figcaption>
+            </figure>
           </form>
+          <p id="receipt-status" class="hint" role="status" hidden></p>
         </section>
 
         <section class="section">
@@ -94,6 +103,14 @@
       const input = document.getElementById("text");
       const button = document.getElementById("submit");
       const status = document.getElementById("status");
+      const receiptStatus = document.getElementById("receipt-status");
+      const imageFile = document.getElementById("image-file");
+      const chooseImage = document.getElementById("choose-image");
+      const removeImage = document.getElementById("remove-image");
+      const imagePreview = document.getElementById("image-preview");
+      const previewImage = document.getElementById("preview-image");
+      const imageInfo = document.getElementById("image-info");
+      const imageHint = document.getElementById("image-hint");
       const title = document.getElementById("title");
       const subtitle = document.getElementById("subtitle");
       const presence = document.getElementById("presence");
@@ -102,11 +119,89 @@
       let actionButtons = Array.from(
         document.querySelectorAll("#action-row [data-action]"),
       );
-      const codeOk = /^[A-Z0-9]{6}$/.test(code);
+      const codeOk = /^(?:[A-Z0-9]{6}|V2-[A-F0-9]{32})$/.test(code);
       let busy = false;
       let petOnline = false;
       let actionIds = [];
       let presenceRequest = null;
+      let receiptPoll = null;
+      let currentReceipt = null;
+      let receiptImage = false;
+      let acceptsImages = false;
+      let preparing = false;
+      let selectedImage = null;
+      let imageSequence = 0;
+
+      /** Track only the latest successful send in this page; never persist its receipt. */
+      function trackReceipt(receipt, image = receiptImage) {
+        receiptPoll?.abort();
+        receiptPoll = null;
+        currentReceipt = receipt;
+        receiptImage = image;
+        receiptStatus.hidden = true;
+        receiptStatus.textContent = "";
+        if (typeof receipt !== "string" || !/^[a-f0-9]{64}$/.test(receipt)) return;
+        const poll = new AbortController();
+        receiptPoll = poll;
+        const prefix = image ? "最近一张图片：" : "最近一条留言：";
+        receiptStatus.textContent = prefix + "正在连接回执…";
+        receiptStatus.hidden = false;
+        let retry = 1000;
+        async function refresh() {
+          if (poll.signal.aborted || document.visibilityState === "hidden") return;
+          try {
+            const response = await fetch(apiBase + "/inbox/receipts/stream", {
+              method: "POST", headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+              body: JSON.stringify({ receipt }), signal: poll.signal, cache: "no-store",
+            });
+            if (response.status === 404) {
+              receiptStatus.textContent = prefix + "回执已不可用";
+              return;
+            }
+            if (!response.ok || !response.headers.get("content-type")?.includes("text/event-stream") || !response.body) throw new Error("Receipt connection failed");
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "";
+            while (!poll.signal.aborted) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              let boundary;
+              while ((boundary = buffer.indexOf("\n\n")) !== -1) {
+                const frame = buffer.slice(0, boundary);
+                buffer = buffer.slice(boundary + 2);
+                if (!frame.startsWith("data: ")) continue;
+                const state = JSON.parse(frame.slice(6)).status;
+                if (poll.signal.aborted) return;
+                if (state === "read" || state === "unread" || state === "liked") {
+                  receiptStatus.textContent = prefix + (state === "liked" ? "对方已点赞" : state === "read" ? "已读" : "未读");
+                  retry = 1000;
+                  if (state === "liked" || (state === "read" && !image)) { poll.abort(); return; }
+                }
+              }
+            }
+          } catch {
+            // Retry transient failures while this receipt is current.
+          }
+          if (!poll.signal.aborted) {
+            receiptStatus.textContent = prefix + "回执连接中断，正在重连…";
+            const timer = setTimeout(refresh, retry);
+            poll.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+            retry = Math.min(15000, retry * 2);
+          }
+        }
+        refresh();
+      }
+
+      // Resume the latest receipt after returning to this tab or restoring its page.
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") receiptPoll?.abort();
+        else if (currentReceipt) trackReceipt(currentReceipt);
+      });
+      window.addEventListener("pagehide", () => receiptPoll?.abort());
+      window.addEventListener("pageshow", (event) => {
+        if (event.persisted && currentReceipt) trackReceipt(currentReceipt);
+      });
 
       function setStatus(message, kind) {
         status.textContent = message;
@@ -115,9 +210,17 @@
 
       /** Sync input/action disabled state from code / online / busy. */
       function applyControls() {
-        const disabled = busy || !codeOk || !petOnline;
-        button.disabled = disabled;
+        const disabled = busy || preparing || !codeOk || !petOnline;
+        button.disabled = disabled || (!!selectedImage && !acceptsImages);
+        button.textContent = preparing ? "正在处理图片…" : busy ? "发送中…" : selectedImage ? "发送图片" : "发送留言";
         input.disabled = disabled;
+        input.required = !selectedImage;
+        chooseImage.disabled = disabled || !acceptsImages;
+        imageFile.disabled = chooseImage.disabled;
+        removeImage.disabled = busy || preparing;
+        imageHint.textContent = preparing ? "正在压缩图片，请稍候…" : acceptsImages
+          ? "可选择或粘贴一张 PNG、JPEG，发送前自动压缩；对方在线时可接收。"
+          : "对方当前未开放图片接收，或桌面端版本暂不支持。";
         actionButtons.forEach((btn) => {
           const supported = actionIds.includes(btn.getAttribute("data-action"));
           btn.disabled = disabled || !supported;
@@ -146,6 +249,7 @@
 
       /** Show the recipient's current character, never the sender's choice. */
       function setCharacter(data) {
+        acceptsImages = !!data?.acceptsImages;
         const characterId = data && data.characterId;
         const known = typeof characterId === "string" && /^[a-z][a-z0-9_-]{0,39}$/.test(characterId);
         actionIds = data && data.online && known && Array.isArray(data.actionIds)
@@ -169,6 +273,67 @@
           actionButtons = Array.from(row.querySelectorAll("button"));
         }
       }
+
+      /** Release the pending preview without keeping picture bytes in browser storage. */
+      function clearImage() {
+        imageSequence++;
+        if (selectedImage) URL.revokeObjectURL(selectedImage.url);
+        selectedImage = null;
+        previewImage.removeAttribute("src");
+        imagePreview.hidden = true;
+        imageFile.value = "";
+        applyControls();
+      }
+
+      /** Decode and resize one explicitly selected/pasted picture before upload. */
+      async function prepareImage(file) {
+        if (busy || preparing || !acceptsImages || !petOnline) return;
+        if (!["image/png", "image/jpeg"].includes(file.type) || file.size > 20 * 1024 * 1024) {
+          setStatus("请选择 20 MB 以内的 PNG 或 JPEG 图片。", "err");
+          return;
+        }
+        clearImage();
+        const sequence = ++imageSequence;
+        const source = URL.createObjectURL(file);
+        preparing = true;
+        applyControls();
+        try {
+          const image = new Image();
+          image.src = source;
+          await image.decode();
+          if (image.naturalWidth * image.naturalHeight > 32_000_000) throw new Error("原图超过 3200 万像素，请先缩小后再选择。");
+          const ratio = Math.min(1, 2048 / Math.max(image.naturalWidth, image.naturalHeight));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(image.naturalWidth * ratio));
+          canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio));
+          canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+          const blob = await new Promise(resolve => canvas.toBlob(resolve, file.type, 0.86));
+          if (!blob || blob.size > 5 * 1024 * 1024) throw new Error("压缩后仍超过 5 MB，请换一张较小的图片。");
+          if (sequence !== imageSequence) return;
+          selectedImage = { blob, url: URL.createObjectURL(blob), name: file.type === "image/png" ? "picture.png" : "picture.jpg" };
+          previewImage.src = selectedImage.url;
+          imageInfo.textContent = `${canvas.width} × ${canvas.height} · ${Math.max(1, Math.round(blob.size / 1024))} KB`;
+          imagePreview.hidden = false;
+          setStatus("图片已准备好，可以附上一句话再发送。", "ok");
+        } catch (error) {
+          if (sequence === imageSequence) setStatus(error.message || "图片无法读取，请重新选择。", "err");
+        } finally {
+          URL.revokeObjectURL(source);
+          preparing = false;
+          imageFile.value = "";
+          applyControls();
+        }
+      }
+
+      chooseImage.addEventListener("click", () => imageFile.click());
+      imageFile.addEventListener("change", () => { if (imageFile.files[0]) prepareImage(imageFile.files[0]); });
+      removeImage.addEventListener("click", clearImage);
+      document.addEventListener("paste", (event) => {
+        const file = Array.from(event.clipboardData?.files || []).find(file => ["image/png", "image/jpeg"].includes(file.type));
+        if (!file || !acceptsImages || !petOnline || busy || preparing) return;
+        event.preventDefault();
+        prepareImage(file);
+      });
 
       /** Poll current character and actions using the unchanged share code. */
       async function refreshPresence() {
@@ -216,24 +381,25 @@
 
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
-        if (!petOnline) return;
+        if (!petOnline || busy || preparing) return;
         const text = input.value.trim();
-        if (!text) {
-          setStatus("请先输入一句话呀～", "err");
+        const image = selectedImage;
+        if (!text && !image) {
+          setStatus("请先输入一句话或选择一张图片呀～", "err");
           return;
         }
+        if (image && !acceptsImages) { setStatus("对方暂时无法接收图片，可移除图片后发送文字。", "err"); return; }
 
         setBusy(true);
         setStatus("发送中…");
         try {
-          const response = await fetch(
-            apiBase + "/inbox/" + encodeURIComponent(code) + "/messages",
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ text }),
-            },
-          );
+          const data = new FormData();
+          if (image) { data.append("file", image.blob, image.name); if (text) data.append("text", text); }
+          const response = await fetch(apiBase + "/inbox/" + encodeURIComponent(code) + (image ? "/images" : "/messages"), {
+            method: "POST",
+            ...(image ? { body: data } : { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) }),
+            signal: AbortSignal.timeout(60_000),
+          });
           const json = await response.json().catch(() => ({}));
           if (!response.ok) {
             throw new Error(
@@ -241,7 +407,9 @@
             );
           }
           input.value = "";
+          clearImage();
           setStatus("送到啦！对方伙伴会收到～", "ok");
+          trackReceipt(json.data?.receipt, !!image);
         } catch (error) {
           setStatus(error.message || "发送失败", "err");
           refreshPresence();

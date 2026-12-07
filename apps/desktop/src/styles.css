@@ -27,6 +27,13 @@ html.window-panel #app {
   background: #eef3f8;
 }
 
+/* The floating image scrolls inside its preview, keeping the toolbar visible. */
+html.window-image,
+html.window-image body,
+html.window-image #app {
+  overflow: hidden;
+}
+
 html.window-panel #app {
   overflow-x: hidden;
   overflow-y: auto;

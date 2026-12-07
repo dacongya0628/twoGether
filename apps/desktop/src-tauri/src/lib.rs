@@ -7,6 +7,7 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt;
 
 mod activity;
+mod inbox_image;
 
 #[derive(serde::Deserialize)]
 struct HitRegion {
@@ -246,6 +247,8 @@ pub fn run() {
             set_pet_visible,
             set_pet_hit_regions,
             save_share_image,
+            inbox_image::save_inbox_image,
+            inbox_image::set_inbox_wallpaper,
             activity::get_activity_stats,
             activity::set_keyboard_counting,
             activity::set_app_usage_counting,
@@ -300,7 +303,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 // Panel and pet close button hide instead of quitting.
-                if window.label() == "panel" || window.label() == "pet" {
+                if window.label() == "panel" || window.label() == "pet" || window.label() == "inbox-image" {
                     api.prevent_close();
                     let _ = window.hide();
                 }

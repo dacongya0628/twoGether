@@ -10,26 +10,26 @@ Mac首次安装按[免费版安装指引](#mac-免费版首次安装与验收)�
 
 ## 版本与签名
 
-2026-12-07发布版本：桌面package、Tauri、Cargo及Cargo.lock为**1.0.5**；根项目、server、say、shared仍为1.0.0。版本以`apps/desktop/package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`及Cargo.lock为准；打包工具只更新桌面版本。源码版本不能证明安装包已生成或线上已发布，交付状态见[交接记录](../docs/HANDOFF.md)。
+2026-12-07桌面package、Tauri、Cargo及Cargo.lock为**1.0.6**；根项目、server、say、shared仍为1.0.0。版本以`apps/desktop/package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`及Cargo.lock为准；打包工具只更新桌面版本。源码版本不能证明安装包已生成或线上已发布，交付状态见[交接记录](../docs/HANDOFF.md)。
 
 原更新私钥放在`apps/desktop/.tauri-updater.key`，或安全配置`TAURI_SIGNING_PRIVATE_KEY`；有密码时设置`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。私钥和密码不提交Git、不上传服务器、不进入ZIP；换电脑或另一平台沿用同一密钥。它是更新签名密钥，与管理员密码、Apple签名证书不同。
 
 ## 当前版本发布
 
-本次1.0.5修复关机再开机人物位置漂移，以及Windows运行中更改显示缩放 / 分辨率后的适配。只需新版桌面包，无新增接口或数据库迁移，无需重新上传角色素材。已有产物时从第4步发布，不必再打包；产物与实机待验收状态见[交接记录](../docs/HANDOFF.md)。
+1.0.6在1.0.5窗口修复上接入留言回执、图片发送 / 自动悬浮、保存 / 主动设为壁纸及独立点赞，并调整留言详情样式。需要先更新服务器并应用两份迁移，再发布1.0.6桌面；旧1.0.5安装包不含这些功能。本次产物与验证记录见[交接记录](../docs/HANDOFF.md)，不要把打包成功当作线上或原生功能验收通过。
 
 1. 新电脑先按[本地准备](../docs/PROJECT.md#本地启动)安装工具和锁定依赖，放回原签名私钥。已有环境可直接使用；不要为重试重建密钥。
-2. 服务器和桌面同时变化时，先按[服务器日常更新](SERVER_UPDATE.md)部署接口与网页。本次服务器ZIP用于源码 / 文档同步，可按需部署；仅首次安装或明确清空数据时使用完全重新部署。
-3. 本次已确定版本1.0.5。重打或失败重试在项目根目录PowerShell执行：
+2. 本地专用MySQL迁移已通过回归；按[服务器日常更新](SERVER_UPDATE.md)上传本次1.0.6 ZIP与SHA256并部署接口与留言网页，自动应用待执行迁移。保留已有数据；仅首次安装或明确清空数据时使用完全重新部署。
+3. 本次Windows产物位于项目同级`twoGether-releases/desktop/1.0.6/windows-x64/`，包含EXE与对应`.exe.sig`。重试或重打当前1.0.6，在项目根目录PowerShell执行：
 
    ```powershell
    .\build-desktop.cmd --current-version
    ```
 
-   输出在项目同级`twoGether-releases/desktop/1.0.5/windows-x64/`，包含`TwoGether_1.0.5_x64-setup.exe`与对应`.exe.sig`。工作区另有未完成草稿时，先使用只含发布内容的干净源码；本次产物从独立快照生成。下一次发布新修复使用不带参数的入口，从1.0.5递增为1.0.6。
-4. 在Windows检查本次EXE，重点验证开机位置、100% / 125% / 150%显示缩放、分辨率降低 / 恢复，以及点击 / 拖动区域。然后打开线上管理端“安装包与更新”，选择Windows x64，版本填写**1.0.5**，同时上传EXE和同次`.exe.sig`，填写更新说明，保存后“发布更新”。可用备注：`修复重启后伙伴位置漂移；改善Windows显示缩放与分辨率变化后的自动适配。`
+   下次修改代码需要发布新版本时，执行无参数的`.\build-desktop.cmd`，由1.0.6递增为1.0.7。先核对工作区，不把无关未完成草稿混入正式包；本次已生成的文件无需为部署重复打包。
+4. 在Windows检查EXE：新版链接可发文字 / 图片，收到图片自动悬浮且不打断其他软件输入；连续收图复用窗口并保留位置，勿扰时不弹出，自动展示不回执。主动打开单条详情才回执，图片可拖动 / 缩放 / 关闭、手动重开和单独点赞；详情与悬浮窗口均可保存图片、主动设为壁纸，测试保存取消及失败重试，保存 / 设置不触发回执。关闭图片接收后网页不可上传，已缓存图片当天可离线重开 / 保存 / 设为壁纸；清空留言同步清理图片缓存，但已设置的壁纸文件保留。旧链接兼容无回执，断网错误可重试，并保留窗口适配回归。管理端“安装包与更新”选择Windows x64，版本填写构建后的**1.0.6**，同时上传EXE和同次`.exe.sig`，填写更新说明，保存后发布。可用备注：`新增留言已读回执与图片留言，支持图片自动悬浮、保存、设为壁纸和点赞反馈，优化留言弹窗。`
 5. 按[打包后同步版本](#打包后同步版本)提交并推送Gitee / GitHub。需要Mac时，再按[GitHub Actions](#github-actions-构建-mac)从同一提交构建，正式包不要勾选`test-build`。Windows包与Mac包使用同一桌面版本，Mac不再递增；本机Windows不能生成Mac安装包。
-6. 完成目标系统[实机验收](../docs/HANDOFF.md#验证结果与待验收)，再按[管理端发布](#管理端发布)发布对应平台文件。旧版用户检查更新并确认升级至1.0.5，核对身份、角色和设置保留；同版本替换不会触发自动更新。
+6. 完成目标系统[实机验收](../docs/HANDOFF.md#验证结果与待验收)，再按[管理端发布](#管理端发布)发布对应平台文件。旧版用户检查更新并确认升级至新版本，核对身份、角色和设置保留；同版本替换不会触发自动更新。升级后重新分享新版链接，历史6位链接继续收件但没有回执。
 
 最新播放速度、动作对齐、角色管理、近期互动缓存与独立引导需要新桌面包；仅服务器 / 管理网页变更无需单独重打桌面。后续只调整角色、动作、顺序或分享语录时，在管理端保存并发布资源即可，不需要重新编译。公开角色需有可用默认动作，受限角色仍需授权。
 
@@ -70,15 +70,15 @@ Windows 需要 Node.js 22、pnpm 9.15.0、Rust、Visual Studio C++ Build Tools �
 pnpm release:desktop
 ```
 
-工具安装锁定依赖、同步桌面版本文件并编译签名。Windows入口可双击；下表以1.0.5为示例，实际读取运行时版本：
+工具安装锁定依赖、同步桌面版本文件并编译签名。Windows入口可双击；下表以1.0.6为示例，实际读取运行时版本：
 
 | 入口 | 版本变化 | 等价命令 |
 | --- | --- | --- |
-| `build-desktop.cmd` | C加一：1.0.5 → 1.0.6 | `pnpm release:desktop` |
-| `build-desktop-minor.cmd` | B加一、C清零：1.0.5 → 1.1.0 | `pnpm release:desktop --minor` |
-| `build-desktop-major.cmd` | A加一、B / C清零：1.0.5 → 2.0.0 | `pnpm release:desktop --major` |
+| `build-desktop.cmd` | C加一：1.0.6 → 1.0.7 | `pnpm release:desktop` |
+| `build-desktop-minor.cmd` | B加一、C清零：1.0.6 → 1.1.0 | `pnpm release:desktop --minor` |
+| `build-desktop-major.cmd` | A加一、B / C清零：1.0.6 → 2.0.0 | `pnpm release:desktop --major` |
 
-打包已确定的1.0.5、同版本重打、失败后重试或构建同版本另一平台时执行：
+打包已确定的1.0.6、同版本重打、失败后重试或构建同版本另一平台时执行：
 
 ```powershell
 pnpm release:desktop --current-version

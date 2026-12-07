@@ -278,9 +278,16 @@ model DesktopUpdateArtifact {
   @@id([updateId, kind, platform])
 }
 
+model InboxCode {
+  code    String      @id @db.VarChar(35)
+  ownerId String      @unique
+  imagesEnabled Boolean @default(true)
+  owner   DesktopUser @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+}
+
 model InboxEvent {
   id           String   @id @default(cuid())
-  code         String   @db.VarChar(6)
+  code         String   @db.VarChar(35)
   type         String   @db.VarChar(16)
   text         String?  @db.VarChar(500)
   actionId     String?  @db.VarChar(40)
@@ -288,8 +295,20 @@ model InboxEvent {
   delivered    Int      @default(0)
   createdAt    DateTime @default(now())
   dispatchedAt DateTime?
+  recipientId  String?
+  readAt       DateTime?
+  receiptHash  String?  @unique @db.VarChar(64)
+  likedAt      DateTime?
+  imageKey     String?  @unique @db.VarChar(80)
+  imageMime    String?  @db.VarChar(32)
+  imageBytes   Int?
+  imageWidth   Int?
+  imageHeight  Int?
+  imageExpiresAt DateTime?
 
   @@index([code, createdAt])
+  @@index([imageExpiresAt])
+  @@index([recipientId, type, createdAt])
 }
 
 model Feedback {
@@ -321,6 +340,7 @@ model DesktopUser {
   adminNote         String           @default("") @db.VarChar(500)
   grants            CharacterGrant[]
   applications      CharacterApplication[]
+  inboxCode         InboxCode?
 }
 
 model CharacterApplication {

@@ -6,6 +6,16 @@ export interface InboxMail {
   text: string;
   at: number;
   read: boolean;
+  eventId?: string;
+  image?: InboxImage;
+  liked?: boolean;
+}
+
+export interface InboxImage {
+  mime: "image/png" | "image/jpeg";
+  width: number;
+  height: number;
+  size: number;
 }
 
 const MAX_MAILS = 200;
@@ -15,8 +25,11 @@ let database: Promise<IDBDatabase> | undefined;
 /** Open shared transactional mail storage without changing the legacy settings file. */
 function db(): Promise<IDBDatabase> {
   return database ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open(IS_TEST_BUILD ? "twogether-inbox-dev" : "twogether-inbox", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("mail");
+    const request = indexedDB.open(IS_TEST_BUILD ? "twogether-inbox-dev" : "twogether-inbox", 2);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains("mail")) request.result.createObjectStore("mail");
+      if (!request.result.objectStoreNames.contains("images")) request.result.createObjectStore("images");
+    };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
@@ -45,6 +58,8 @@ function normalizeMails(saved: unknown): InboxMail[] {
       text: String(item.text).slice(0, 100),
       at: Number(item.at) || Date.now(),
       read: Boolean(item.read),
+      ...(typeof item.eventId === "string" && item.eventId ? { eventId: item.eventId } : {}),
+      ...(item.image && ["image/png", "image/jpeg"].includes(item.image.mime) ? { image: item.image as InboxImage, liked: Boolean(item.liked) } : {}),
     }));
 
   return keepTodayOnly(normalized).sort((a, b) => b.at - a.at).slice(0, MAX_MAILS);
@@ -55,12 +70,16 @@ async function updateMails(change: (mails: InboxMail[]) => InboxMail[]): Promise
   const legacy = await store.get<InboxMail[]>("mails");
   const database = await db();
   return new Promise((resolve, reject) => {
-    const tx = database.transaction("mail", "readwrite");
+    const tx = database.transaction(["mail", "images"], "readwrite");
     const mail = tx.objectStore("mail");
     const request = mail.get("mails");
     let next: InboxMail[];
     request.onsuccess = () => {
       next = change(normalizeMails(request.result ?? legacy)).slice(0, MAX_MAILS);
+      const retained = new Set(next.map((item) => item.eventId));
+      for (const item of request.result ?? legacy ?? []) {
+        if (item?.eventId && !retained.has(item.eventId)) tx.objectStore("images").delete(item.eventId);
+      }
       mail.put(next, "mails");
     };
     tx.oncomplete = () => resolve(next);
@@ -74,16 +93,23 @@ export async function loadMails(): Promise<InboxMail[]> {
 }
 
 /** Append an incoming mail; returns today's total count after insert. */
-export async function addMail(text: string): Promise<{ mail: InboxMail; totalToday: number }> {
+export async function addMail(text: string, eventId?: string, image?: InboxImage): Promise<{ mail: InboxMail; totalToday: number }> {
   const body = text.trim().slice(0, 100);
   const mail: InboxMail = {
     id: `m_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     text: body,
     at: Date.now(),
     read: false,
+    ...(eventId ? { eventId } : {}),
+    ...(image ? { image } : {}),
   };
   const list = await updateMails((mails) => [mail, ...mails]);
   return { mail, totalToday: list.length };
+}
+
+/** Mark only the selected local mail, leaving other items unchanged. */
+export function markMailRead(id: string): Promise<InboxMail[]> {
+  return updateMails((mails) => mails.map((item) => item.id === id ? { ...item, read: true } : item));
 }
 
 /** Count of today's mails. */
@@ -100,4 +126,55 @@ export async function markAllRead(): Promise<void> {
 /** Clear all local mail history. */
 export async function clearMails(): Promise<void> {
   await updateMails(() => []);
+}
+
+/** Mark a like locally only after its independent server acknowledgement succeeds. */
+export function markMailLiked(id: string): Promise<InboxMail[]> {
+  return updateMails((mails) => mails.map((item) => item.id === id ? { ...item, liked: true } : item));
+}
+
+/** Read an already downloaded image from the shared, private browser database. */
+export async function loadMailImage(eventId: string): Promise<Blob | undefined> {
+  const database = await db();
+  return new Promise((resolve, reject) => {
+    const request = database.transaction("images").objectStore("images").get(eventId);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+/** Cache bytes only while the corresponding mail still belongs to today's bounded history. */
+export async function cacheMailImage(eventId: string, blob: Blob): Promise<void> {
+  const database = await db();
+  return new Promise((resolve, reject) => {
+    const tx = database.transaction(["mail", "images"], "readwrite");
+    const request = tx.objectStore("mail").get("mails");
+    request.onsuccess = () => {
+      if (normalizeMails(request.result).some((item) => item.eventId === eventId)) tx.objectStore("images").put(blob, eventId);
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = tx.onabort = () => reject(tx.error);
+  });
+}
+
+/** Pass only a local mail identifier to the reusable floating window, never credentials or bytes. */
+export async function selectFloatingMail(id: string): Promise<void> {
+  const database = await db();
+  return new Promise((resolve, reject) => {
+    const tx = database.transaction("mail", "readwrite");
+    tx.objectStore("mail").put(id, "floating");
+    tx.oncomplete = () => resolve();
+    tx.onerror = tx.onabort = () => reject(tx.error);
+  });
+}
+
+/** Resolve the selected floating image through the same retention rules as the inbox. */
+export async function loadFloatingMail(): Promise<InboxMail | undefined> {
+  const database = await db();
+  const id = await new Promise<string>((resolve, reject) => {
+    const request = database.transaction("mail").objectStore("mail").get("floating");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  return (await loadMails()).find((item) => item.id === id && item.image);
 }

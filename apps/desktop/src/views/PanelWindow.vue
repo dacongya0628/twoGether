@@ -11,8 +11,10 @@ import { PLAYBACK_SPEED_DEFAULT, PLAYBACK_SPEED_MAX, PLAYBACK_SPEED_MIN, getActi
 import { clearUnusedContent, contentNotice, contentProgress, dismissContentNotice, downloadCharacter, getCharacterDownloads, getContentCacheUsage, removeCharacterDownload, restoreContent, syncContent, type ContentCacheUsage, type ContentProgress } from "../character/content";
 import WeekdayPicker from "../components/WeekdayPicker.vue";
 import LocalCharacters from "../components/LocalCharacters.vue";
+import InboxMailList from "../components/InboxMailList.vue";
+import InboxImageSettings from "../components/InboxImageSettings.vue";
 import { localCharacters } from "../character/local-characters";
-import { ensureInboxCode, loadPetState, savePetState } from "../desktop/storage";
+import { loadPetState, savePetState } from "../desktop/storage";
 import { connectDesktopUser, desktopUser, loadDesktopUser, saveNickname } from "../desktop/user";
 import { applicationResults, readApplicationResult, restoreApplicationResults, syncApplicationResults, type ApplicationResult } from "../desktop/application-results";
 import {
@@ -28,7 +30,7 @@ import {
   onInboxMail,
 } from "../desktop/events";
 import { setPetVisible } from "../desktop/window";
-import { createInboxCode } from "../desktop/inbox";
+import { EVENT_INBOX_LIST, EVENT_INBOX_RETRY, useInboxCredential, useOwnedInbox } from "../desktop/owned-inbox";
 import { apiRequest, IS_TEST_BUILD } from "../api/client";
 import { clearMails, loadMails, type InboxMail } from "../desktop/inbox-mail";
 import { EMPTY_UPDATE_PROGRESS, EVENT_UPDATE_PROGRESS, EVENT_UPDATE_QUERY, EVENT_UPDATE_REQUEST, type UpdateMode, type UpdateProgress } from "../desktop/updater";
@@ -56,7 +58,10 @@ const clickThrough = ref(false);
 const alwaysOnTop = ref(true);
 const autoStart = ref(false);
 const petVisible = ref(true);
-const inboxCode = ref("");
+const inboxCredential = useInboxCredential();
+const { code: inboxCode, issueFailed: inboxIssueFailed, retryIssue } = useOwnedInbox(inboxCredential);
+const inboxRetrying = ref(false);
+let unlistenInboxList: (() => void) | undefined;
 const ownerName = ref("");
 const nicknameDraft = ref("");
 const nicknameStatus = ref("");
@@ -374,6 +379,7 @@ async function refreshContent(notify = true) {
 
 const sayPageBase = import.meta.env.VITE_SAY_PAGE_URL ?? "https://twogether.dacongya.cn";
 const shareUrl = computed(() => {
+  if (!inboxCode.value) return "";
   const base = sayPageBase.replace(/\/$/, "");
   const params = new URLSearchParams({ code: inboxCode.value });
   const name = ownerName.value.trim();
@@ -381,6 +387,7 @@ const shareUrl = computed(() => {
   return `${base}/message.html?${params.toString()}`;
 });
 
+/** Refresh the list without treating arrivals or navigation as an explicit read. */
 async function refreshMails() {
   mails.value = await loadMails();
   if (selfTestBusy.value && mails.value.some((mail) => mail.text === selfTestText)) {
@@ -388,6 +395,19 @@ async function refreshMails() {
     selfTestStage.value = "received";
     selfTestStatus.value = "本机已收到测试留言";
   }
+}
+
+/** Reconnect both windows before retrying their stable inbox code requests. */
+async function retryInboxCode() {
+  if (inboxRetrying.value) return;
+  inboxRetrying.value = true;
+  try {
+    await connectDesktopUser();
+    retryIssue();
+    await emitTo("pet", EVENT_INBOX_RETRY, null);
+  } catch {
+    // Keep the unavailable-link hint visible while offline.
+  } finally { inboxRetrying.value = false; }
 }
 
 /** Cancel stale attempts when the recipient or name changes, or the panel closes. */
@@ -1133,6 +1153,7 @@ async function onClearMails() {
 
 onMounted(async () => {
   await loadDesktopUser();
+  void connectDesktopUser().catch(() => {});
   await restoreApplicationResults();
   unlistenResults = await listen("twogether://applications/updated", () => { void restoreApplicationResults(); void refreshDiscovery(); });
   void syncApplicationResults().catch(() => {});
@@ -1159,11 +1180,14 @@ onMounted(async () => {
   reminders.value = normalizeReminders(state.reminders);
   updateMode.value = state.updateMode;
   appVersion.value = await getVersion().catch(() => "");
-  inboxCode.value = await ensureInboxCode(createInboxCode);
-  await refreshMails();
   unlistenMail = await onInboxMail(() => {
     void refreshMails();
   });
+  unlistenInboxList = await listen(EVENT_INBOX_LIST, () => {
+    if (onboardingComplete.value) activeTab.value = "inbox";
+    void refreshMails();
+  });
+  await refreshMails();
   try {
     autoStart.value = await isAutostartEnabled();
   } catch {
@@ -1234,6 +1258,7 @@ onUnmounted(() => {
   unlistenProgress?.();
   unlistenActionError?.();
   unlistenMail?.();
+  unlistenInboxList?.();
 });
 
 /** Keep the greeting name and profile nickname in sync; retain local edits offline. */
@@ -1544,6 +1569,7 @@ async function openSharePage() {
           </div>
           <template v-if="onboardingStep === 3">
             <p class="status">{{ ownerName }}，给自己发一条留言吧</p>
+            <p v-if="!inboxCode" class="status" role="status">{{ inboxIssueFailed ? '留言链接获取失败，请联网后重试。' : '留言链接尚未就绪，请联网后重试。' }} <button type="button" class="button" :disabled="inboxRetrying" @click="retryInboxCode"><RefreshCw :size="14" /> 重试连接</button></p>
             <div class="onboarding-actions">
               <button type="button" class="button" :disabled="selfTestBusy" @click="resetSelfTest(); onboardingStep = 2">上一步</button>
               <button type="button" class="button" :disabled="selfTestBusy || contentBusy || !!syncProgress || !ownerName.trim() || !inboxCode" @click="sendSelfTest"><Send :size="16" />{{ selfTestBusy ? '等待留言…' : selfTestStage === 'error' ? '重试测试留言' : '给自己发测试留言' }}</button>
@@ -1702,9 +1728,10 @@ async function openSharePage() {
 
       <div v-show="activeTab === 'inbox'" class="page-content">
         <section class="section">
-          <div class="section-heading"><h2>我的留言入口</h2><span class="tag mint">{{ inboxCode || "加载中" }}</span></div>
+          <div class="section-heading"><h2>我的留言入口</h2><span class="tag mint">{{ inboxCode ? '已就绪' : '未就绪' }}</span></div>
           <label class="field">你的名字<input v-model="ownerName" type="text" maxlength="20" placeholder="希望伙伴怎么称呼你" @change="onOwnerNameChange" /></label>
-          <div class="share"><input :value="shareUrl" aria-label="留言链接" readonly /><button type="button" class="icon-button" :title="copied ? '已复制' : '复制链接'" :aria-label="copied ? '已复制' : '复制链接'" @click="copyShareUrl"><Check v-if="copied" :size="18" /><Copy v-else :size="18" /></button></div>
+          <div class="share"><input :value="shareUrl" aria-label="留言链接" placeholder="联网后生成留言链接" readonly /><button type="button" class="icon-button" :disabled="!shareUrl" :title="copied ? '已复制' : '复制链接'" :aria-label="copied ? '已复制' : '复制链接'" @click="copyShareUrl"><Check v-if="copied" :size="18" /><Copy v-else :size="18" /></button></div>
+          <p v-if="!inboxCode" class="status" role="status">{{ inboxIssueFailed ? '留言链接获取失败，请联网后重试。' : '留言链接尚未就绪，请联网后重试。' }} <button type="button" class="button" :disabled="inboxRetrying" @click="retryInboxCode"><RefreshCw :size="14" /> 重试连接</button></p>
           <p v-if="copied" class="status" role="status">链接已复制</p>
           <div class="onboarding-actions">
             <button type="button" class="button" :disabled="!inboxCode" @click="openSharePage"><MessageCircle :size="16" /> 打开留言页</button>
@@ -1714,10 +1741,9 @@ async function openSharePage() {
         </section>
         <section class="section">
           <div class="section-heading"><h2>收到的心意 <span class="count">{{ mails.length }}</span></h2><button v-if="mails.length" type="button" class="icon-button danger" title="清空留言记录" aria-label="清空留言记录" @click="onClearMails"><Trash2 :size="17" /></button></div>
+          <InboxImageSettings v-if="inboxCode" />
           <div v-if="!mails.length" class="empty-state"><MessageCircle :size="32" /><p>还没有留言，等一份小小的心意</p></div>
-          <ul v-else class="mail-list">
-            <li v-for="item in mails" :key="item.id" :class="{ unread: !item.read }"><div class="mail-meta"><time>{{ formatMailTime(item.at) }}</time><span v-if="!item.read" class="tag">未读</span></div><p>{{ item.text }}</p></li>
-          </ul>
+          <InboxMailList v-else-if="activeTab === 'inbox'" :mails="mails" @changed="refreshMails" />
         </section>
       </div>
 

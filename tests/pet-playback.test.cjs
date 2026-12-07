@@ -13,7 +13,8 @@ function fixture(actions = ["idle", "wave", "jump"]) {
   const code = local("typescript").transpileModule(compiler.compileScript(descriptor, { id: "pet-playback" }).content, {
     compilerOptions: { module: local("typescript").ModuleKind.CommonJS, target: local("typescript").ScriptTarget.ES2022 },
   }).outputText;
-  const downloads = new Map(), events = [], unmounts = [];
+  const downloads = new Map(), events = [], unmounts = [], mails = [], floats = [], notices = [];
+  let quiet = false, rejectFloat = false;
   const animations = {
     CHARACTER_FPS: 24,
     DISPLAY_HEIGHT: 274,
@@ -35,16 +36,51 @@ function fixture(actions = ["idle", "wave", "jump"]) {
           ? Promise.resolve()
           : new Promise((resolve, reject) => downloads.set(action, { resolve, reject })),
       };
-      if (name === "../desktop/quiet-hours") return { normalizeQuietHours: () => ({ enabled: false }) };
-      if (name === "../desktop/notice-queue") return { NoticeQueue: class {} };
+      if (name === "../desktop/quiet-hours") return { normalizeQuietHours: () => ({ enabled: false }), isQuietTime: () => quiet };
+      if (name === "../desktop/inbox-mail") return { addMail: async (text, eventId, image) => {
+        const mail = { id: String(mails.length + 1), text, eventId, image };
+        mails.push(mail);
+        return { mail, totalToday: mails.length };
+      } };
+      if (name === "../desktop/inbox-images") return { floatInboxImage: async (...args) => {
+        floats.push(args);
+        if (rejectFloat) throw new Error("Window unavailable");
+      } };
+      if (name === "../desktop/events") return { emitInboxMail: async () => {} };
+      if (name === "../desktop/owned-inbox") return {
+        useInboxCredential: () => vue.ref(),
+        useOwnedInbox: () => ({ code: vue.ref(""), retryIssue() {} }),
+        useOwnedInboxStream() {},
+      };
+      if (name === "../desktop/notice-queue") return { NoticeQueue: class { async enqueue(...args) { notices.push(args); } } };
       if (name === "@tauri-apps/api/event") return { emitTo: async (...args) => { events.push(args); } };
       return {};
     },
   });
   const state = exports.default.setup({}, { expose() {} });
   state.characterId.value = "first";
-  return { state, downloads, events, unmount: () => unmounts.forEach(callback => callback()) };
+  return { state, downloads, events, mails, floats, notices,
+    setQuiet: value => { quiet = value; }, rejectFloat: () => { rejectFloat = true; },
+    unmount: () => unmounts.forEach(callback => callback()) };
 }
+
+test("incoming pictures float automatically without focus, honor quiet hours and retain mail on window failure", async () => {
+  const f = fixture();
+  const image = { mime: "image/png", size: 1024, width: 100, height: 100 };
+  await f.state.onIncomingMail("photo", "event1", image);
+  assert.deepEqual(f.floats, [["1", false]]);
+  f.setQuiet(true);
+  await f.state.onIncomingMail("quiet photo", "event2", image);
+  assert.equal(f.floats.length, 1);
+  f.setQuiet(false);
+  await f.state.onIncomingMail("text", "event3");
+  assert.equal(f.floats.length, 1);
+  f.rejectFloat();
+  await f.state.onIncomingMail("retry from inbox", "event4", image);
+  assert.equal(f.mails.length, 4);
+  assert.equal(f.notices.length, 4);
+  assert.equal(f.state.todayMailCount.value, 4);
+});
 
 test("unfinished onboarding allows the default animation and blocks interactions until completion", async () => {
   const f = fixture();

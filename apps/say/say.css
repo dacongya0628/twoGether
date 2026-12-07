@@ -94,6 +94,12 @@ a.download-btn:hover { border-color: #c7869f; background: #fffbfd; }
 .product-link { margin: 24px 0 0; font-size: 12px; }
 .message-page .shell { max-width: 720px; }
 .message-page .page-layout { grid-template-columns: minmax(0, 1fr); }
+.compose-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.image-hint { margin: 10px 0 0; }
+.attachment { margin: 16px 0 0; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.attachment img { display: block; width: 100%; height: 220px; object-fit: contain; background: #f8f4f7; }
+.attachment figcaption { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; color: var(--muted); font-size: 12px; }
+.attachment button { width: 36px; height: 36px; padding: 0; border: 0; border-radius: 6px; background: #fff2f6; color: var(--accent); font-size: 22px; cursor: pointer; }
 .home-intro, .home-details { display: none; }
 .home-page .message-area { display: none; }
 .home-page .home-intro { display: block; padding: 32px 0 24px; text-align: center; }

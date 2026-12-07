@@ -20,7 +20,8 @@ import {
 import { ensureInboxCode, ensureInstallId, loadPetState, savePetState, type PetWindowState } from "../desktop/storage";
 import { apiRequest } from "../api/client";
 import { syncApplicationResults } from "../desktop/application-results";
-import { startDesktopPresence } from "../desktop/user";
+import { connectDesktopUser, startDesktopPresence } from "../desktop/user";
+import { EVENT_INBOX_LIST, EVENT_INBOX_RETRY, useInboxCredential, useOwnedInbox, useOwnedInboxStream } from "../desktop/owned-inbox";
 import {
   emitInboxMail,
   EVENT_OWNER_NAME,
@@ -34,10 +35,11 @@ import {
   onScale,
 } from "../desktop/events";
 import { createInboxCode, subscribeInbox } from "../desktop/inbox";
+import { floatInboxImage } from "../desktop/inbox-images";
 import {
   addMail,
   countTodayMails,
-  markAllRead,
+  type InboxImage,
 } from "../desktop/inbox-mail";
 import { ReminderRunner } from "../desktop/reminder-runner";
 import type { ReminderSettings } from "../desktop/reminders";
@@ -49,6 +51,16 @@ const action = ref<ActionId>("idle");
 const characterId = ref<CharacterId>("");
 const onboardingComplete = ref(true);
 const availableActions = computed(() => getActions(characterId.value));
+const inboxReady = ref(false);
+const inboxCredential = useInboxCredential();
+const activeInboxCredential = computed(() => inboxReady.value ? inboxCredential.value : undefined);
+const { code: ownedInboxCode, retryIssue } = useOwnedInbox(activeInboxCredential);
+const inboxCharacter = computed(() => availableActions.value.length ? characterId.value : "");
+useOwnedInboxStream(activeInboxCredential, ownedInboxCode, inboxCharacter, {
+  onConnected: () => { void reportInstallation(); },
+  onMessage: (text, eventId, image) => { void onIncomingMail(text, eventId, image); },
+  onAction: (actionId) => { if (!isQuietTime(quietHours)) void playAction(actionId); },
+});
 const playback = ref(0);
 const playOnce = ref(false);
 let actionRequest = 0;
@@ -118,10 +130,12 @@ const activeTime = computed(() => {
   return activityStats.value.keyboardEnabled ? formatDuration(activityStats.value.activeMs) : "需开启输入统计";
 });
 const idleTime = computed(() => {
+  if (activityError.value) return activityError.value;
   if (!activityStats.value) return "--";
   return activityStats.value.keyboardEnabled ? formatDuration(activityStats.value.idleMs) : "需开启输入统计";
 });
 const inputCounts = computed(() => {
+  if (activityError.value) return activityError.value;
   if (!activityStats.value) return "--";
   if (!activityStats.value.keyboardEnabled) return "需开启输入统计";
   return `${activityStats.value.keyPresses.toLocaleString()} / ${activityStats.value.mouseClicks.toLocaleString()}`;
@@ -135,6 +149,7 @@ async function refreshActivity() {
     activityStats.value = await invoke("get_activity_stats");
     activityError.value = "";
   } catch {
+    activityStats.value = null;
     activityError.value = "统计读取失败";
   } finally {
     activityLoading = false;
@@ -328,20 +343,23 @@ async function onPetPointerDown(event: PointerEvent) {
 }
 
 /** Incoming web message: save mail, update badge, show latest content. */
-async function onIncomingMail(text: string) {
-  const { mail, totalToday } = await addMail(text);
+async function onIncomingMail(text: string, eventId?: string, image?: InboxImage) {
+  const { mail, totalToday } = await addMail(text, eventId, image);
   todayMailCount.value = totalToday;
   await emitInboxMail(totalToday);
-  await noticeQueue.enqueue(mail.text, "message");
+  if (image && !isQuietTime(quietHours)) {
+    void floatInboxImage(mail.id, false).catch((error) => {
+      console.warn("Unable to float incoming picture; retained in inbox", error);
+    });
+  }
+  await noticeQueue.enqueue(image ? "收到一张图片，打开留言信箱查看" : mail.text, "message");
 }
 
 /** Click envelope: open panel to browse today's mails. */
 async function openEnvelope(event: MouseEvent) {
   event.stopPropagation();
-  await markAllRead();
-  todayMailCount.value = await countTodayMails();
-  await emitInboxMail(todayMailCount.value);
   await openPanelWindow();
+  await emitTo("panel", EVENT_INBOX_LIST, null);
 }
 
 /** Report once after the inbox connection confirms the server is reachable. */
@@ -491,6 +509,11 @@ onMounted(async () => {
 
   const inboxCode = await ensureInboxCode(createInboxCode);
   connectInbox(inboxCode);
+  inboxReady.value = true;
+  void connectDesktopUser().catch(() => {});
+  unsubscribers.push(await listen(EVENT_INBOX_RETRY, () => {
+    void connectDesktopUser().then(retryIssue).catch(() => {});
+  }));
 
   unsubscribers.push(watch(contentRevision, () => {
     if (characterId.value && !getCharacters().some((item) => item.id === characterId.value)) {
@@ -607,6 +630,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   disposed = true;
+  inboxReady.value = false;
   actionRequest++;
   if (displayRefreshTimer) window.clearTimeout(displayRefreshTimer);
   if (hitRegionTimer) window.clearTimeout(hitRegionTimer);
@@ -716,6 +740,7 @@ onUnmounted(() => {
 
 .activity-panel dd {
   font-variant-numeric: tabular-nums;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -751,6 +776,7 @@ onUnmounted(() => {
   position: absolute;
   left: 50%;
   bottom: -22px;
+  z-index: 6;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -764,6 +790,7 @@ onUnmounted(() => {
   border: 1px solid #f0d4de;
   border-radius: 50%;
   background: #fff8fa;
+  box-sizing: border-box;
 }
 
 .bubble-tail i:nth-child(1) { width: 8px; height: 8px; }
@@ -790,7 +817,7 @@ onUnmounted(() => {
   height: 44px;
   border: 0;
   border-radius: 14px;
-  background: linear-gradient(180deg, #fff7e4 0%, #ffe08a 100%);
+  background: linear-gradient(180deg, #fff7e4, #ffe08a);
   color: #5c4018;
   cursor: pointer;
   display: grid;
