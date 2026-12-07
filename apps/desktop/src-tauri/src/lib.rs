@@ -64,6 +64,48 @@ fn set_pet_hit_regions(window: tauri::WebviewWindow, regions: Vec<HitRegion>) ->
     Ok(())
 }
 
+/// Forward Windows display/work-area changes that do not produce a Tauri DPI event.
+#[cfg(windows)]
+fn watch_display_changes(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    use tauri::Emitter;
+    use windows::Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        UI::{
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+            WindowsAndMessaging::{SPI_SETWORKAREA, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_NCDESTROY, WM_SETTINGCHANGE},
+        },
+    };
+
+    /// Keep normal window processing intact and release the handle with the native window.
+    unsafe extern "system" fn display_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, id: usize, data: usize) -> LRESULT {
+        if message == WM_NCDESTROY {
+            let _ = RemoveWindowSubclass(hwnd, Some(display_proc), id);
+            drop(Box::from_raw(data as *mut AppHandle));
+            return DefSubclassProc(hwnd, message, wparam, lparam);
+        }
+        let changed = matches!(message, WM_DISPLAYCHANGE | WM_DPICHANGED)
+            || (message == WM_SETTINGCHANGE && wparam.0 == SPI_SETWORKAREA.0 as usize);
+        let app = changed.then(|| (&*(data as *const AppHandle)).clone());
+        let result = DefSubclassProc(hwnd, message, wparam, lparam);
+        if let Some(app) = app {
+            let _ = app.emit_to("pet", "twogether://display/change", ());
+        }
+        result
+    }
+
+    let window = window.clone();
+    window.clone().run_on_main_thread(move || {
+        let Ok(hwnd) = window.hwnd() else { return };
+        let app = Box::into_raw(Box::new(window.app_handle().clone()));
+        unsafe {
+            if !SetWindowSubclass(hwnd, Some(display_proc), 1, app as usize).as_bool() {
+                drop(Box::from_raw(app));
+                eprintln!("Could not observe Windows display changes");
+            }
+        }
+    })
+}
+
 /// Close earlier copies of this exe so boot / update / shortcut cannot leave two pets running.
 fn close_other_instances() {
     #[cfg(windows)]
@@ -214,6 +256,8 @@ pub fn run() {
             // Keep installed test builds distinguishable from the production application.
             if let Some(window) = app.get_webview_window("pet") {
                 window.set_title(&app.package_info().name)?;
+                #[cfg(windows)]
+                watch_display_changes(&window)?;
             }
             if let Some(window) = app.get_webview_window("panel") {
                 window.set_title(&format!("{} 控制面板", app.package_info().name))?;

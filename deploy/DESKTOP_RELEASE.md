@@ -10,26 +10,26 @@ Mac首次安装按[免费版安装指引](#mac-免费版首次安装与验收)�
 
 ## 版本与签名
 
-2026-11-20核对：桌面package、Tauri、Cargo及Cargo.lock为**1.0.1**；根项目、server、say、shared仍为1.0.0。版本以`apps/desktop/package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`及Cargo.lock为准；打包工具只更新桌面版本。源码版本不能证明安装包已生成或线上已发布，交付状态见[交接记录](../docs/HANDOFF.md)。
+2026-12-07发布版本：桌面package、Tauri、Cargo及Cargo.lock为**1.0.5**；根项目、server、say、shared仍为1.0.0。版本以`apps/desktop/package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`及Cargo.lock为准；打包工具只更新桌面版本。源码版本不能证明安装包已生成或线上已发布，交付状态见[交接记录](../docs/HANDOFF.md)。
 
 原更新私钥放在`apps/desktop/.tauri-updater.key`，或安全配置`TAURI_SIGNING_PRIVATE_KEY`；有密码时设置`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。私钥和密码不提交Git、不上传服务器、不进入ZIP；换电脑或另一平台沿用同一密钥。它是更新签名密钥，与管理员密码、Apple签名证书不同。
 
 ## 当前版本发布
 
-本次播放速度与动作坐标修复只需新版桌面包，无需部署服务器或重新上传角色素材。当前源码仍为1.0.1；面向已有用户发布本次修复时，执行下方递增流程生成1.0.2。修复保留完整PNG画布和透明留白，不再按不同动作的姿态重新缩放 / 定位；发布前用实际角色检查衔接和人物显示大小。
+本次1.0.5修复关机再开机人物位置漂移，以及Windows运行中更改显示缩放 / 分辨率后的适配。只需新版桌面包，无新增接口或数据库迁移，无需重新上传角色素材。已有产物时从第4步发布，不必再打包；产物与实机待验收状态见[交接记录](../docs/HANDOFF.md)。
 
 1. 新电脑先按[本地准备](../docs/PROJECT.md#本地启动)安装工具和锁定依赖，放回原签名私钥。已有环境可直接使用；不要为重试重建密钥。
-2. 服务器和桌面同时变化时，先按[服务器日常更新](SERVER_UPDATE.md)部署配套接口与管理网页，自动应用全部待执行迁移。当前最新迁移为`20261119093000_desktop_user_admin_note`；本次角色排序复用原字段，无新增迁移。仅首次安装或明确清空数据时使用完全重新部署。
-3. 确定本次发布版本。面向已安装1.0.1的用户发布修复，在项目根目录PowerShell执行：
+2. 服务器和桌面同时变化时，先按[服务器日常更新](SERVER_UPDATE.md)部署接口与网页。本次服务器ZIP用于源码 / 文档同步，可按需部署；仅首次安装或明确清空数据时使用完全重新部署。
+3. 本次已确定版本1.0.5。重打或失败重试在项目根目录PowerShell执行：
 
    ```powershell
-   .\build-desktop.cmd
+   .\build-desktop.cmd --current-version
    ```
 
-   从当前1.0.1自动递增为1.0.2，输出在项目同级`twoGether-releases/desktop/1.0.2/windows-x64/`，包含`TwoGether_1.0.2_x64-setup.exe`与对应`.exe.sig`。实际以工具输出版本为准，只使用工具成功且文件齐全的产物。
-4. 同版本重打、失败后重试或为另一平台构建相同版本，执行`.\build-desktop.cmd --current-version`，避免再次递增。只有明确要构建当前1.0.1而不让已安装1.0.1的用户自动升级时，才从一开始使用此参数。同版本替换不会触发自动升级，完全重部署服务器也不会重置用户已安装版本。
-5. 按[打包后同步版本](#打包后同步版本)提交工具生成的版本改动并推送Gitee / GitHub。需要Mac时，再按[GitHub Actions](#github-actions-构建-mac)构建，正式包不要勾选`test-build`。Windows包与Mac包使用同一桌面版本，Mac不再递增。
-6. 完成目标系统[实机验收](../docs/HANDOFF.md#验证结果与待验收)，再按[管理端发布](#管理端发布)分别发布Windows和Mac文件，版本填写工具实际输出。
+   输出在项目同级`twoGether-releases/desktop/1.0.5/windows-x64/`，包含`TwoGether_1.0.5_x64-setup.exe`与对应`.exe.sig`。工作区另有未完成草稿时，先使用只含发布内容的干净源码；本次产物从独立快照生成。下一次发布新修复使用不带参数的入口，从1.0.5递增为1.0.6。
+4. 在Windows检查本次EXE，重点验证开机位置、100% / 125% / 150%显示缩放、分辨率降低 / 恢复，以及点击 / 拖动区域。然后打开线上管理端“安装包与更新”，选择Windows x64，版本填写**1.0.5**，同时上传EXE和同次`.exe.sig`，填写更新说明，保存后“发布更新”。可用备注：`修复重启后伙伴位置漂移；改善Windows显示缩放与分辨率变化后的自动适配。`
+5. 按[打包后同步版本](#打包后同步版本)提交并推送Gitee / GitHub。需要Mac时，再按[GitHub Actions](#github-actions-构建-mac)从同一提交构建，正式包不要勾选`test-build`。Windows包与Mac包使用同一桌面版本，Mac不再递增；本机Windows不能生成Mac安装包。
+6. 完成目标系统[实机验收](../docs/HANDOFF.md#验证结果与待验收)，再按[管理端发布](#管理端发布)发布对应平台文件。旧版用户检查更新并确认升级至1.0.5，核对身份、角色和设置保留；同版本替换不会触发自动更新。
 
 最新播放速度、动作对齐、角色管理、近期互动缓存与独立引导需要新桌面包；仅服务器 / 管理网页变更无需单独重打桌面。后续只调整角色、动作、顺序或分享语录时，在管理端保存并发布资源即可，不需要重新编译。公开角色需有可用默认动作，受限角色仍需授权。
 
@@ -70,15 +70,15 @@ Windows 需要 Node.js 22、pnpm 9.15.0、Rust、Visual Studio C++ Build Tools �
 pnpm release:desktop
 ```
 
-工具安装锁定依赖、同步桌面版本文件并编译签名。Windows入口可双击；下表以1.0.1为示例，实际读取运行时版本：
+工具安装锁定依赖、同步桌面版本文件并编译签名。Windows入口可双击；下表以1.0.5为示例，实际读取运行时版本：
 
 | 入口 | 版本变化 | 等价命令 |
 | --- | --- | --- |
-| `build-desktop.cmd` | C加一：1.0.1 → 1.0.2 | `pnpm release:desktop` |
-| `build-desktop-minor.cmd` | B加一、C清零：1.0.1 → 1.1.0 | `pnpm release:desktop --minor` |
-| `build-desktop-major.cmd` | A加一、B / C清零：1.0.1 → 2.0.0 | `pnpm release:desktop --major` |
+| `build-desktop.cmd` | C加一：1.0.5 → 1.0.6 | `pnpm release:desktop` |
+| `build-desktop-minor.cmd` | B加一、C清零：1.0.5 → 1.1.0 | `pnpm release:desktop --minor` |
+| `build-desktop-major.cmd` | A加一、B / C清零：1.0.5 → 2.0.0 | `pnpm release:desktop --major` |
 
-打包已确定的1.0.1、同版本重打、失败后重试或构建同版本另一平台时执行：
+打包已确定的1.0.5、同版本重打、失败后重试或构建同版本另一平台时执行：
 
 ```powershell
 pnpm release:desktop --current-version

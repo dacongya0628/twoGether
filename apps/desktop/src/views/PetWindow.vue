@@ -7,8 +7,9 @@ import { DISPLAY_HEIGHT, PLAYBACK_SPEED_DEFAULT, getAction, getActions, getChara
 import { contentNotice, contentProgress, ensureAction, restoreContent, subscribeContent, syncContent } from "../character/content";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  getWindowPosition,
+  getWindowPlacement,
   openPanelWindow,
+  placePetAtStartup,
   setAlwaysOnTop,
   setClickThrough,
   setPetHitRegions,
@@ -16,7 +17,7 @@ import {
   setWindowPosition,
   startWindowDrag,
 } from "../desktop/window";
-import { ensureInboxCode, ensureInstallId, loadPetState, savePetState } from "../desktop/storage";
+import { ensureInboxCode, ensureInstallId, loadPetState, savePetState, type PetWindowState } from "../desktop/storage";
 import { apiRequest } from "../api/client";
 import { syncApplicationResults } from "../desktop/application-results";
 import { startDesktopPresence } from "../desktop/user";
@@ -56,6 +57,13 @@ let appliedRequest = 0;
 /** Extra space above the character for bubbles, dot trails, and activity statistics. */
 const PET_TOP_UI = 170;
 let petHeight = DISPLAY_HEIGHT + PET_TOP_UI;
+let startupPosition: Pick<PetWindowState, "x" | "y" | "physicalPosition"> | undefined;
+let startupPlacement: Promise<void> | undefined;
+let displayRefreshTimer: number | undefined;
+let displayPlacement: Promise<void> | undefined;
+let petDragging = false;
+let disposed = false;
+const petStage = ref<HTMLElement | null>(null);
 let hitRegionTimer: number | undefined;
 const scale = ref(1);
 const playbackSpeed = ref(PLAYBACK_SPEED_DEFAULT);
@@ -255,6 +263,28 @@ function onActionFailure() {
 /** Keep the character, bubble, and hover controls inside the native window. */
 async function onCharacterResize(size: { width: number; height: number }) {
   const height = size.height + PET_TOP_UI;
+  if (startupPosition) {
+    const saved = startupPosition;
+    startupPosition = undefined;
+    petHeight = height;
+    // The first resize carries the decoded action's real dimensions, not the placeholder's.
+    startupPlacement = nextTick(async () => {
+      const character = petStage.value?.querySelector<HTMLElement>(".stage");
+      if (!character) return;
+      if (!saved.physicalPosition) await setWindowPosition(saved.x, saved.y);
+      await placePetAtStartup(character, scale.value, height, saved.physicalPosition);
+      await persistPosition();
+    }).catch((error) => {
+      console.warn("Unable to place the pet at startup", error);
+    }).finally(() => {
+      startupPlacement = undefined;
+      scheduleHitRegionRefresh();
+    });
+    await startupPlacement;
+    return;
+  }
+  if (startupPlacement) await startupPlacement;
+  if (displayPlacement) await displayPlacement;
   if (height === petHeight) return;
   petHeight = height;
   await setPetWindowScale(scale.value, petHeight);
@@ -273,16 +303,23 @@ function showBubble(text: string) {
   }, BUBBLE_MS);
 }
 
+/** Persist the final origin after dragging, restoring or scaling the pet. */
 async function persistPosition() {
-  const pos = await getWindowPosition();
-  await savePetState({ x: pos.x, y: pos.y, scale: scale.value });
+  const pos = await getWindowPlacement();
+  await savePetState({ ...pos, scale: scale.value });
 }
 
 /** Play one random action on click without immediately repeating the current one; dragging only moves. */
 async function onPetPointerDown(event: PointerEvent) {
-  if (await startWindowDrag(event)) {
-    await persistPosition();
-    return;
+  if (startupPlacement || displayPlacement) return;
+  petDragging = true;
+  try {
+    if (await startWindowDrag(event)) {
+      await persistPosition();
+      return;
+    }
+  } finally {
+    petDragging = false;
   }
   if (!onboardingComplete.value) return;
   const next = pickRandomAction(action.value);
@@ -356,6 +393,43 @@ function scheduleHitRegionRefresh() {
   });
 }
 
+/** Refit the current placement after Windows has applied display settings. */
+async function refreshDisplay() {
+  if (startupPlacement) await startupPlacement;
+  if (disposed || startupPosition) return;
+  if (petDragging) {
+    scheduleDisplayRefresh();
+    return;
+  }
+  const character = petStage.value?.querySelector<HTMLElement>(".stage");
+  if (!character?.isConnected || !availableActions.value.length) return;
+  try {
+    await setPetHitRegions([]);
+    await placePetAtStartup(character, scale.value, petHeight);
+    if (!disposed) await persistPosition();
+  } finally {
+    if (!disposed) scheduleHitRegionRefresh();
+  }
+}
+
+/** Merge bursts of native display events and serialize geometry updates. */
+function scheduleDisplayRefresh() {
+  if (disposed) return;
+  if (displayRefreshTimer) window.clearTimeout(displayRefreshTimer);
+  displayRefreshTimer = window.setTimeout(() => {
+    displayRefreshTimer = undefined;
+    if (displayPlacement) {
+      scheduleDisplayRefresh();
+      return;
+    }
+    displayPlacement = refreshDisplay().catch((error) => {
+      console.warn("Unable to adapt the pet to display changes", error);
+    }).finally(() => {
+      displayPlacement = undefined;
+    });
+  }, 300);
+}
+
 /** Reconnect the inbox with the current character without changing its share code. */
 function connectInbox(code: string) {
   closeInbox?.();
@@ -384,10 +458,8 @@ onMounted(async () => {
   });
   updateHitRegions();
   window.addEventListener("resize", updateHitRegions);
-  // System display scale changes invalidate SetWindowRgn and clip bubbles until refreshed.
-  unsubscribers.push(await getCurrentWindow().onScaleChanged(() => {
-    void setPetWindowScale(scale.value, petHeight).finally(() => scheduleHitRegionRefresh());
-  }));
+  unsubscribers.push(await getCurrentWindow().onScaleChanged(scheduleDisplayRefresh));
+  unsubscribers.push(await listen("twogether://display/change", scheduleDisplayRefresh));
   startDesktopPresence();
 
   const state = await loadPetState();
@@ -403,13 +475,16 @@ onMounted(async () => {
   quietHours = state.quietHours;
   await noticeQueue.start(quietHours);
   noticeTimer = window.setInterval(() => { void noticeQueue.tick().catch(() => {}); }, 1000);
+  scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
+  playbackSpeed.value = state.playbackSpeed ?? PLAYBACK_SPEED_DEFAULT;
+  if (state.characterId) startupPosition = state;
   characterId.value = state.characterId;
   if (!characterId.value || !state.onboardingComplete) await openPanelWindow();
   playAction(getDefaultAction(characterId.value));
-  scale.value = Math.min(1, Math.max(0.1, state.scale || 1));
-  playbackSpeed.value = state.playbackSpeed ?? PLAYBACK_SPEED_DEFAULT;
-  await setWindowPosition(state.x, state.y);
-  await setPetWindowScale(scale.value, petHeight);
+  if (!state.characterId) {
+    await setWindowPosition(state.x, state.y);
+    await setPetWindowScale(scale.value, petHeight);
+  }
   await setClickThrough(state.clickThrough);
   await setAlwaysOnTop(state.alwaysOnTop ?? true);
   todayMailCount.value = await countTodayMails();
@@ -419,6 +494,7 @@ onMounted(async () => {
 
   unsubscribers.push(watch(contentRevision, () => {
     if (characterId.value && !getCharacters().some((item) => item.id === characterId.value)) {
+      startupPosition = undefined;
       characterId.value = "";
       void savePetState({ characterId: characterId.value });
       void openPanelWindow();
@@ -451,6 +527,7 @@ onMounted(async () => {
         await syncContent(nextCharacter).catch(() => {});
       }
       if (nextCharacter && !getAction(getDefaultAction(nextCharacter), nextCharacter).frames.length) return;
+      if (nextCharacter !== characterId.value) startupPosition = undefined;
       characterId.value = nextCharacter;
       playAction(getDefaultAction(characterId.value));
       connectInbox(inboxCode);
@@ -458,9 +535,11 @@ onMounted(async () => {
   );
   unsubscribers.push(
     await onScale(async (nextScale) => {
+      if (startupPlacement) await startupPlacement;
+      if (displayPlacement) await displayPlacement;
       scale.value = nextScale;
       await setPetWindowScale(nextScale, petHeight);
-      await savePetState({ scale: nextScale });
+      await persistPosition();
     }),
   );
   unsubscribers.push(
@@ -527,7 +606,9 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  disposed = true;
   actionRequest++;
+  if (displayRefreshTimer) window.clearTimeout(displayRefreshTimer);
   if (hitRegionTimer) window.clearTimeout(hitRegionTimer);
   if (noticeTimer) window.clearInterval(noticeTimer);
   closeContent?.();
@@ -543,7 +624,7 @@ onUnmounted(() => {
 
 <template>
   <div class="pet-root">
-    <div v-show="availableActions.length > 0" class="pet-stage" :style="{ transform: `translateX(-50%) scale(${scale})` }" @pointerleave="hideActivity">
+    <div v-show="availableActions.length > 0" ref="petStage" class="pet-stage" :style="{ transform: `translateX(-50%) scale(${scale})` }" @pointerleave="hideActivity">
       <section v-if="activityVisible && !bubbleText" class="activity-panel" aria-label="今日简报" @pointerenter="showActivity">
         <dl>
           <div><dt>今日陪伴</dt><dd>{{ companionTime }}</dd></div>

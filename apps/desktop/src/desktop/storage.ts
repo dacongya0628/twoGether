@@ -19,6 +19,8 @@ export interface PetWindowState {
   characterId: CharacterId;
   x: number;
   y: number;
+  /** Outer window origin in desktop physical pixels, including negative coordinates. */
+  physicalPosition?: { x: number; y: number };
   scale: number;
   /** Global playback speed percent (100 = each action's authored fps). */
   playbackSpeed: number;
@@ -74,11 +76,14 @@ function normalizePlaybackSpeed(saved: { playbackSpeed?: unknown; fps?: unknown 
 export async function loadPetState(): Promise<PetWindowState> {
   const entries = Object.fromEntries(await store.entries());
   const saved = { ...(entries.pet as Partial<PetWindowState> & { fps?: number } ?? {}) };
-  for (const key of [...Object.keys(DEFAULT_STATE), "inboxCode", "fps"] as string[]) {
+  for (const key of [...Object.keys(DEFAULT_STATE), "physicalPosition", "inboxCode", "fps"] as string[]) {
     if (`pet.${key}` in entries) Object.assign(saved, { [key]: entries[`pet.${key}`] });
   }
   const merged = { ...DEFAULT_STATE, ...(saved ?? {}) };
   merged.characterId = typeof saved?.characterId === "string" && /^[a-z][a-z0-9_-]{0,39}$/.test(saved.characterId) ? saved.characterId : "";
+  const position = saved.physicalPosition;
+  const validCoordinate = (value: number) => Number.isInteger(value) && value >= -2147483648 && value <= 2147483647;
+  if (!position || !validCoordinate(position.x) || !validCoordinate(position.y)) delete merged.physicalPosition;
   merged.playbackSpeed = normalizePlaybackSpeed(saved);
   merged.alwaysOnTop = saved?.alwaysOnTop ?? DEFAULT_STATE.alwaysOnTop;
   merged.reminders = normalizeReminders(saved?.reminders ?? merged.reminders);
