@@ -4,6 +4,7 @@ import { Window } from "@tauri-apps/api/window";
 import { apiBaseUrl, apiRequest } from "../api/client";
 import { cacheMailImage, loadMailImage, markMailLiked, selectFloatingMail, type InboxMail } from "./inbox-mail";
 import { emitInboxMail } from "./events";
+import { loadPetState } from "./storage";
 
 export const EVENT_FLOATING_IMAGE = "twogether://inbox/floating-image";
 let floating = Promise.resolve();
@@ -51,6 +52,7 @@ export async function exportInboxImage(mail: InboxMail, action: "save" | "wallpa
 /** Serialize arrivals in one reusable window; automatic display must not activate it. */
 export function floatInboxImage(id: string, focus = true): Promise<void> {
   const next = floating.then(async () => {
+    if (!focus && !(await loadPetState()).autoFloatImages) return;
     const win = await Window.getByLabel("inbox-image");
     if (!win) throw new Error("图片窗口不可用，请重启桌面端");
     await selectFloatingMail(id);

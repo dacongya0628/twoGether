@@ -108,6 +108,7 @@ async function fixture() {
       const moduleSources = ${JSON.stringify(browser.modules)};
       const loaded = {};
       const token = Vue.ref('recipient');
+      window.petSettings = { autoFloatImages: false };
       window.nativeCalls = [];
       window.imageExports = [];
       window.exportResult = '/test/received-image.png';
@@ -136,6 +137,13 @@ async function fixture() {
           const json = await response.json(); if (!response.ok) throw new Error(json.error?.message || 'failed'); return json.data;
         } };
         if (name.endsWith('/owned-inbox')) return { useInboxCredential: () => token };
+        if (name.endsWith('/storage')) return {
+          loadPetState: async () => ({ ...petSettings }),
+          savePetState: async patch => {
+            if (window.settingsSaveFailure) throw new Error('Settings unavailable');
+            Object.assign(petSettings, patch);
+          },
+        };
         if (name.endsWith('/inbox')) return { acknowledgeInboxMessage: async (id, token) => require('../api/client').apiRequest('/inbox/messages/' + id + '/read', { method: 'POST', token }) };
         if (name.endsWith('/user')) return { loadDesktopUser: async () => {} };
         if (name.endsWith('/events')) return { onInboxMail: async () => () => {}, emitInboxMail: async () => {} };
@@ -160,6 +168,12 @@ async function fixture() {
       const MailList = require('./InboxMailList').default;
       Vue.createApp({ setup: () => () => visible.value ? Vue.h(MailList, { mails: rows.value, onChanged: refreshMails }) : null }).mount('#app');
       document.getElementById('list').onclick = () => { visible.value = true; };
+      /** Mount the real receive/display controls with replaceable native persistence. */
+      window.mountImageSettings = () => {
+        const root = document.createElement('div'); document.body.append(root);
+        const app = Vue.createApp(require('./InboxImageSettings').default); app.mount(root);
+        window.unmountImageSettings = () => { app.unmount(); root.remove(); };
+      };
       window.mountFloating = async () => {
         const root = document.createElement('div'); root.style = 'position:fixed;inset:0'; document.body.append(root);
         const app = Vue.createApp(require('./InboxImageWindow').default); app.mount(root);
@@ -331,6 +345,27 @@ test('web upload/paste, real desktop image preview/cache and independent like SS
     const event = f.frames.at(-1);
     await panel.evaluate(async event => { await mail.addMail(event.text, event.id, event.image); await refreshMails(); }, event);
     assert.equal(f.requests.filter(item => item.path.endsWith('/image')).length, 0);
+    await panel.evaluate(() => images.floatInboxImage(rows.value[0].id, false));
+    assert.deepEqual(await panel.evaluate(() => nativeCalls), []);
+    assert.equal(f.requests.filter(item => item.path.endsWith('/image')).length, 0);
+    const preferenceWrites = f.requests.filter(item => item.method === 'POST' && item.path.endsWith('/preferences/images')).length;
+    await panel.evaluate(() => mountImageSettings());
+    const autoFloat = panel.getByRole('checkbox', { name: '收到图片时自动悬浮' });
+    await panel.waitForFunction(() => !document.querySelector('.image-setting label:last-of-type input').disabled);
+    assert.equal(await autoFloat.isChecked(), false);
+    await panel.evaluate(() => { window.settingsSaveFailure = true; });
+    await autoFloat.evaluate(input => input.click());
+    await panel.getByRole('status').filter({ hasText: '自动悬浮设置保存失败' }).waitFor();
+    assert.equal(await autoFloat.isChecked(), false);
+    await panel.evaluate(() => { window.settingsSaveFailure = false; });
+    await autoFloat.check();
+    await panel.waitForFunction(() => petSettings.autoFloatImages);
+    await panel.evaluate(() => { unmountImageSettings(); mountImageSettings(); });
+    await panel.waitForFunction(() => document.querySelector('.image-setting label:last-of-type input').checked);
+    await panel.setViewportSize({ width: 320, height: 640 });
+    assert(await panel.locator('.image-setting label').evaluateAll(labels => labels.every(label => label.getBoundingClientRect().right <= innerWidth)));
+    await panel.screenshot({ path: path.join(os.tmpdir(), 'twogether-inbox-image-settings.png') });
+    await panel.setViewportSize({ width: 1280, height: 720 });
     await panel.evaluate(async () => { await mountFloating(); await images.floatInboxImage(rows.value[0].id, false); });
     await panel.locator('.floating-image img').waitFor();
     assert.equal(await panel.locator('.image-caption').textContent(), '给今天的你');
@@ -366,6 +401,13 @@ test('web upload/paste, real desktop image preview/cache and independent like SS
     assert.equal(f.rows[0].likedAt, null);
     await panel.getByRole('button', { name: '关闭悬浮图片' }).click();
     await panel.evaluate(() => { unmountFloating(); nativeCalls.length = 0; });
+    await autoFloat.uncheck();
+    await panel.waitForFunction(() => !petSettings.autoFloatImages);
+    await panel.evaluate(() => images.floatInboxImage(rows.value[0].id, false));
+    assert.deepEqual(await panel.evaluate(() => nativeCalls), []);
+    assert.equal(f.requests.filter(item => item.method === 'POST' && item.path.endsWith('/preferences/images')).length, preferenceWrites);
+    assert.equal(f.inbox.imagesEnabled, true);
+    await panel.evaluate(() => unmountImageSettings());
     await panel.locator('#list').click();
     assert.equal(f.rows[0].readAt, null);
     await panel.getByRole('button', { name: /打开未读图片/ }).click();

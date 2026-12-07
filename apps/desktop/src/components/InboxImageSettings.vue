@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { onMounted, ref, watch } from "vue";
 import { apiRequest } from "../api/client";
 import { useInboxCredential } from "../desktop/owned-inbox";
+import { loadPetState, savePetState } from "../desktop/storage";
 
 const credential = useInboxCredential();
 const enabled = ref(false);
@@ -9,6 +10,35 @@ const ready = ref(false);
 const saving = ref(false);
 const error = ref("");
 const retry = ref(0);
+const autoFloat = ref(false);
+const autoFloatBusy = ref(true);
+const autoFloatError = ref("");
+
+/** Restore the local display preference independently of the online receive setting. */
+async function loadAutoFloat() {
+  autoFloatBusy.value = true;
+  autoFloatError.value = "";
+  try { autoFloat.value = (await loadPetState()).autoFloatImages; }
+  catch { autoFloatError.value = "自动悬浮设置读取失败，请重试"; }
+  finally { autoFloatBusy.value = false; }
+}
+
+/** Persist only the automatic display preference; receiving pictures remains independent. */
+async function changeAutoFloat(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const next = input.checked;
+  input.checked = autoFloat.value;
+  if (autoFloatBusy.value) return;
+  autoFloatBusy.value = true;
+  autoFloatError.value = "";
+  try {
+    await savePetState({ autoFloatImages: next });
+    autoFloat.value = next;
+  } catch { autoFloatError.value = "自动悬浮设置保存失败，请重试"; }
+  finally { autoFloatBusy.value = false; }
+}
+
+onMounted(loadAutoFloat);
 
 watch([credential, retry], ([token], _old, cleanup) => {
   const request = new AbortController();
@@ -46,6 +76,8 @@ async function change(event: Event) {
   <div class="image-setting">
     <label><input type="checkbox" :checked="enabled" :disabled="!ready || saving" @change="change" /> 接收伙伴发来的图片</label>
     <p v-if="error" role="status">{{ error }} <button v-if="!ready" type="button" @click="retry++">重试</button></p>
+    <label><input type="checkbox" :checked="autoFloat" :disabled="autoFloatBusy" @change="changeAutoFloat" /> 收到图片时自动悬浮</label>
+    <p v-if="autoFloatError" role="status">{{ autoFloatError }} <button type="button" :disabled="autoFloatBusy" @click="loadAutoFloat">重新读取</button></p>
   </div>
 </template>
 

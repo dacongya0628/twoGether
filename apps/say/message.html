@@ -14,7 +14,7 @@
       href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;800&family=ZCOOL+KuaiLe&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./say.css?v=018images" />
+    <link rel="stylesheet" href="./say.css?v=019history" />
     <script src="./developer.js?v=1" defer></script>
   </head>
   <body>
@@ -77,6 +77,17 @@
         </section>
 
         <p id="status" class="status" role="status" aria-live="polite"></p>
+
+        <details id="sent-history" class="section sent-history">
+          <summary>我的发送记录</summary>
+          <div class="history-heading">
+            <p class="hint">仅保留此浏览器发给这位伙伴的记录，清除网站数据后无法恢复。</p>
+            <button id="history-refresh" class="history-refresh" type="button" aria-label="刷新发送记录与回执" title="刷新发送记录与回执">↻</button>
+          </div>
+          <p id="history-notice" class="hint" role="status"></p>
+          <ol id="history-list" class="history-list" aria-label="我的发送记录"></ol>
+          <button id="history-more" class="btn btn-secondary" type="button" hidden>查看更早的记录</button>
+        </details>
         </div>
 
         </div>
@@ -131,8 +142,210 @@
       let preparing = false;
       let selectedImage = null;
       let imageSequence = 0;
+      const historyDetails = document.getElementById("sent-history");
+      const historyList = document.getElementById("history-list");
+      const historyNotice = document.getElementById("history-notice");
+      const historyRefresh = document.getElementById("history-refresh");
+      const historyMore = document.getElementById("history-more");
+      const historyScope = JSON.stringify([new URL(apiBase, location.href).href, code]);
+      const historyLabels = { unread: "未读", read: "已读", liked: "对方已点赞", unavailable: "回执已不可用", unsupported: "此链接不支持回执" };
+      let historyDatabase = null;
+      let historyRows = [];
+      let unsavedHistory = [];
+      let historyUrls = [];
+      let historyLimit = 10;
+      let historySequence = 0;
+      let historyRequest = null;
+      let historySent = false;
+      let historyStorageFailed = false;
 
-      /** Track only the latest successful send in this page; never persist its receipt. */
+      /** Open browser-local records; receipt secrets never go into share URLs. */
+      function openHistory() {
+        if (!historyDatabase) historyDatabase = new Promise((resolve, reject) => {
+          const request = indexedDB.open("twogether-sent-messages", 1);
+          request.onupgradeneeded = () => {
+            const store = request.result.createObjectStore("messages", { keyPath: "id", autoIncrement: true });
+            store.createIndex("scope", "scope");
+            store.createIndex("receipt", ["scope", "receipt"]);
+          };
+          request.onsuccess = () => {
+            const db = request.result;
+            db.onversionchange = () => { db.close(); historyDatabase = null; };
+            resolve(db);
+          };
+          request.onerror = () => reject(request.error);
+          request.onblocked = () => reject(new Error("History storage blocked"));
+        }).catch(error => { historyDatabase = null; throw error; });
+        return historyDatabase;
+      }
+
+      /** Save only acknowledged sends; storage failure must not turn a delivery into a failure. */
+      async function rememberSend(text, image, receipt) {
+        historySent = true;
+        const row = { scope: historyScope, text, image: image?.blob || null, at: Date.now(),
+          receipt: typeof receipt === "string" && /^[a-f0-9]{64}$/.test(receipt) ? receipt : undefined };
+        row.status = row.receipt ? "unread" : "unsupported";
+        try {
+          const db = await openHistory();
+          await new Promise((resolve, reject) => {
+            const transaction = db.transaction("messages", "readwrite");
+            transaction.objectStore("messages").add(row);
+            transaction.oncomplete = resolve;
+            transaction.onabort = () => reject(transaction.error);
+            transaction.onerror = () => reject(transaction.error);
+          });
+        } catch {
+          unsavedHistory.unshift(row);
+          historyStorageFailed = true;
+        }
+        historyLimit = 10;
+        await loadHistory(false);
+      }
+
+      /** Keep known receipt states monotonic, including responses arriving from another tab. */
+      async function rememberReceipt(receipt, state) {
+        const ranks = { unread: 0, read: 1, liked: 2, unavailable: 3 };
+        const row = [...historyRows, ...unsavedHistory].find(item => item.receipt === receipt);
+        if (row && (ranks[row.status] ?? -1) < ranks[state]) row.status = state;
+        const index = historyRows.findIndex(item => item.receipt === receipt);
+        if (index >= 0) historyList.children[index]?.querySelector(".history-state")?.replaceChildren(historyLabels[row.status]);
+        try {
+          const db = await openHistory();
+          await new Promise((resolve, reject) => {
+            const transaction = db.transaction("messages", "readwrite");
+            const store = transaction.objectStore("messages");
+            const request = store.index("receipt").get([historyScope, receipt]);
+            request.onsuccess = () => {
+              const saved = request.result;
+              if (saved?.scope === historyScope && (ranks[saved.status] ?? -1) < ranks[state]) store.put({ ...saved, status: state });
+            };
+            transaction.oncomplete = resolve;
+            transaction.onabort = () => reject(transaction.error);
+            transaction.onerror = () => reject(transaction.error);
+          });
+        } catch {
+          historyStorageFailed = true;
+          historyNotice.textContent = unsavedHistory.length ? "部分新记录仅保留在本页，刷新后会丢失。"
+            : "回执状态未能保存，可稍后刷新重试。";
+        }
+      }
+
+      /** Release picture URLs whenever the list is replaced or the page leaves. */
+      function releaseHistoryImages() {
+        historyUrls.forEach(url => URL.revokeObjectURL(url));
+        historyUrls = [];
+      }
+
+      /** Render sender-owned content as text and local blobs, never recipient-private image URLs. */
+      function renderHistory() {
+        releaseHistoryImages();
+        historyList.replaceChildren();
+        for (const row of historyRows) {
+          const item = document.createElement("li");
+          const meta = document.createElement("div");
+          meta.className = "history-meta";
+          const time = document.createElement("time");
+          time.dateTime = new Date(row.at).toISOString();
+          time.textContent = new Date(row.at).toLocaleString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+          const state = document.createElement("span");
+          state.className = "history-state";
+          state.textContent = historyLabels[row.status] || "回执待更新";
+          meta.append(time, state);
+          item.append(meta);
+          if (row.text) {
+            const text = document.createElement("p");
+            text.className = "history-text";
+            text.textContent = row.text;
+            item.append(text);
+          }
+          if (row.image instanceof Blob) {
+            const image = document.createElement("img");
+            image.alt = "已发送的图片";
+            image.loading = "lazy";
+            image.src = URL.createObjectURL(row.image);
+            historyUrls.push(image.src);
+            item.append(image);
+          }
+          historyList.append(item);
+        }
+      }
+
+      /** Read bounded batches locally; refresh visible unfinished receipts only on explicit page activity. */
+      async function loadHistory(refresh = historyDetails.open) {
+        const sequence = ++historySequence;
+        historyRequest?.abort();
+        historyRefresh.disabled = true;
+        historyMore.disabled = true;
+        historyList.setAttribute("aria-busy", "true");
+        let saved = [];
+        try {
+          const db = await openHistory();
+          saved = await new Promise((resolve, reject) => {
+            const transaction = db.transaction("messages", "readonly");
+            const rows = [];
+            const request = transaction.objectStore("messages").index("scope").openCursor(IDBKeyRange.only(historyScope), "prev");
+            request.onsuccess = () => {
+              const cursor = request.result;
+              if (!cursor || rows.length > historyLimit) return;
+              rows.push(cursor.value);
+              cursor.continue();
+            };
+            transaction.oncomplete = () => resolve(rows);
+            transaction.onabort = () => reject(transaction.error);
+            transaction.onerror = () => reject(transaction.error);
+          });
+          historyStorageFailed = unsavedHistory.length > 0;
+        } catch {
+          historyStorageFailed = true;
+          saved = historyRows.filter(row => !unsavedHistory.includes(row));
+        }
+        if (sequence !== historySequence) return;
+        const rows = [...unsavedHistory, ...saved].sort((a, b) => b.at - a.at || (b.id || 0) - (a.id || 0));
+        historyRows = rows.slice(0, historyLimit);
+        historyMore.hidden = rows.length <= historyLimit;
+        historyNotice.textContent = unsavedHistory.length ? "部分新记录仅保留在本页，刷新后会丢失。"
+          : historyStorageFailed ? "无法读取本机记录，请稍后刷新重试。"
+          : historyRows.length ? "" : "还没有发送记录。";
+        renderHistory();
+        if (!historySent && !currentReceipt && historyRows[0]?.receipt) trackReceipt(historyRows[0].receipt, !!historyRows[0].image);
+        const request = new AbortController();
+        historyRequest = request;
+        let failed = false;
+        if (refresh && historyDetails.open && document.visibilityState !== "hidden") {
+          const pending = historyRows.filter(row => row.receipt && row.receipt !== currentReceipt && row.status !== "liked"
+            && row.status !== "unavailable" && !(row.status === "read" && !row.image));
+          await Promise.all(Array.from({ length: Math.min(2, pending.length) }, async () => {
+            while (pending.length && !request.signal.aborted) {
+              const row = pending.shift();
+              try {
+                const response = await fetch(apiBase + "/inbox/receipts/status", {
+                  method: "POST", headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ receipt: row.receipt }), cache: "no-store",
+                  signal: AbortSignal.any([request.signal, AbortSignal.timeout(8000)]),
+                });
+                const state = response.status === 404 ? "unavailable" : (await response.json()).data?.status;
+                if ((!response.ok && response.status !== 404) || !historyLabels[state]) throw new Error("Receipt unavailable");
+                if (!request.signal.aborted) await rememberReceipt(row.receipt, state);
+              } catch {
+                if (!request.signal.aborted) failed = true;
+              }
+            }
+          }));
+        }
+        if (sequence !== historySequence) return;
+        if (failed && !historyStorageFailed) historyNotice.textContent = "部分回执暂未更新，已保留上次状态，可稍后刷新。";
+        historyRefresh.disabled = false;
+        historyMore.disabled = false;
+        historyList.setAttribute("aria-busy", "false");
+      }
+
+      historyDetails.addEventListener("toggle", () => { if (historyDetails.open) loadHistory(); else historyRequest?.abort(); });
+      historyRefresh.addEventListener("click", () => loadHistory());
+      historyMore.addEventListener("click", () => { historyLimit += 10; loadHistory(); });
+      if (codeOk) loadHistory(false);
+      else historyDetails.hidden = true;
+
+      /** Stream the latest successful send and persist its state with the sender's local record. */
       function trackReceipt(receipt, image = receiptImage) {
         receiptPoll?.abort();
         receiptPoll = null;
@@ -156,6 +369,7 @@
             });
             if (response.status === 404) {
               receiptStatus.textContent = prefix + "回执已不可用";
+              rememberReceipt(receipt, "unavailable");
               return;
             }
             if (!response.ok || !response.headers.get("content-type")?.includes("text/event-stream") || !response.body) throw new Error("Receipt connection failed");
@@ -175,6 +389,7 @@
                 if (poll.signal.aborted) return;
                 if (state === "read" || state === "unread" || state === "liked") {
                   receiptStatus.textContent = prefix + (state === "liked" ? "对方已点赞" : state === "read" ? "已读" : "未读");
+                  rememberReceipt(receipt, state);
                   retry = 1000;
                   if (state === "liked" || (state === "read" && !image)) { poll.abort(); return; }
                 }
@@ -195,12 +410,16 @@
 
       // Resume the latest receipt after returning to this tab or restoring its page.
       document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "hidden") receiptPoll?.abort();
-        else if (currentReceipt) trackReceipt(currentReceipt);
+        if (document.visibilityState === "hidden") { receiptPoll?.abort(); historyRequest?.abort(); }
+        else {
+          if (currentReceipt) trackReceipt(currentReceipt);
+          if (historyDetails.open) loadHistory();
+        }
       });
-      window.addEventListener("pagehide", () => receiptPoll?.abort());
+      window.addEventListener("pagehide", () => { receiptPoll?.abort(); historyRequest?.abort(); releaseHistoryImages(); });
       window.addEventListener("pageshow", (event) => {
         if (event.persisted && currentReceipt) trackReceipt(currentReceipt);
+        if (event.persisted && historyDetails.open) loadHistory();
       });
 
       function setStatus(message, kind) {
@@ -274,7 +493,7 @@
         }
       }
 
-      /** Release the pending preview without keeping picture bytes in browser storage. */
+      /** Release the unsent preview; only successful deliveries enter browser history. */
       function clearImage() {
         imageSequence++;
         if (selectedImage) URL.revokeObjectURL(selectedImage.url);
@@ -409,6 +628,7 @@
           input.value = "";
           clearImage();
           setStatus("送到啦！对方伙伴会收到～", "ok");
+          await rememberSend(text, image, json.data?.receipt);
           trackReceipt(json.data?.receipt, !!image);
         } catch (error) {
           setStatus(error.message || "发送失败", "err");

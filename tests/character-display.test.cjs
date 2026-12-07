@@ -120,3 +120,16 @@ test('concurrent partial settings retain both changes and migrate legacy fields 
   assert.equal(state.playbackSpeed, 50);
   assert.equal(state.inboxCode, 'ABCDEF');
 });
+
+test('automatic image floating defaults off for new and legacy settings and persists an explicit choice', async () => {
+  for (const saved of [undefined, { ownerName: 'before' }, { autoFloatImages: 'true' }, { autoFloatImages: false }]) {
+    assert.equal((await fixture(saved).loadPetState()).autoFloatImages, false);
+  }
+  const f = fixture({ ownerName: 'before' });
+  await f.savePetState({ autoFloatImages: true });
+  assert.equal((await f.loadPetState()).autoFloatImages, true);
+  await f.savePetState({ autoFloatImages: false });
+  const state = await f.loadPetState();
+  assert.equal(state.autoFloatImages, false);
+  assert.equal(state.ownerName, 'before');
+});

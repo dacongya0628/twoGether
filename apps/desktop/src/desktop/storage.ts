@@ -38,6 +38,8 @@ export interface PetWindowState {
   onboardingComplete: boolean;
   /** Share cumulative usage with the server independently of local statistics. */
   reportUsage: boolean;
+  /** Automatically float newly received pictures only after opting in on this device. */
+  autoFloatImages: boolean;
 }
 
 const DEFAULT_STATE: PetWindowState = {
@@ -54,6 +56,7 @@ const DEFAULT_STATE: PetWindowState = {
   quietHours: normalizeQuietHours(),
   onboardingComplete: false,
   reportUsage: false,
+  autoFloatImages: false,
 };
 
 const store = new LazyStore(IS_TEST_BUILD ? "pet-settings.dev.json" : "pet-settings.json");
@@ -91,6 +94,7 @@ export async function loadPetState(): Promise<PetWindowState> {
   merged.quietHours = normalizeQuietHours(saved?.quietHours);
   merged.onboardingComplete = saved?.onboardingComplete === true;
   merged.reportUsage = saved?.reportUsage === true;
+  merged.autoFloatImages = saved?.autoFloatImages === true;
   delete (merged as { fps?: number }).fps;
   return merged;
 }
