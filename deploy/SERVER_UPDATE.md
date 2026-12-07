@@ -134,6 +134,46 @@ curl -fsSI 'https://twogether.dacongya.cn/logo.png?v=20261116'
 
 本地不能验证服务器的 Nginx、网络、Docker 镜像下载和实际数据库状态；这些以服务器执行结果为准。
 
+## Docker 构建时 APT 签名校验失败
+
+出现 `At least one invalid signature was encountered` 或 `The repository ... is not signed` 时，失败点是构建镜像内的 `apt-get update`。旧命令里的 `sed: can't read /etc/apt/sources.list` 已被 `|| true` 跳过，并非本次退出原因。仅凭这些日志不能确定是镜像站响应、代理缓存、Docker磁盘 / inode耗尽还是其他服务器问题。
+
+2026-12-07修正后的`docker/server/Dockerfile`只处理实际存在的源文件，要求全部索引更新成功，禁用HTTP代理缓存并重试下载；阿里云源失败后清除本次APT索引并尝试Debian官方源，始终保留签名校验。当前基础镜像未预装CA证书，不能只把源地址改成HTTPS，否则会先遇到证书验证失败。不要使用`trusted=yes`、`--allow-unauthenticated`或关闭TLS校验。
+
+先在宝塔终端完整执行以下只读检查：
+
+```bash
+bash <<'TWOGETHER_APT_CHECK'
+set -eu
+docker_root="$(docker info --format '{{.DockerRootDir}}')"
+df -h / "$docker_root"
+df -i / "$docker_root"
+docker system df
+date -u
+TWOGETHER_APT_CHECK
+```
+
+磁盘空间或inode耗尽时先释放相应空间；若`docker system df`显示构建缓存占用较大，可运行`docker builder prune --filter 'until=24h'`并确认，清除超过24小时未使用的构建缓存。此命令作用于当前Docker构建器，其他项目的缓存也会受影响；不删除业务数据卷。不要用`docker compose down -v`或清理数据库卷来处理构建错误。
+
+空间 / inode正常后，上传含修正的服务器ZIP及其配套SHA256，重新执行本页[更新命令](#服务器更新命令)。若已单独替换服务器的`docker/server/Dockerfile`，可直接续跑：
+
+```bash
+(cd /www/wwwroot/twogether.dacongya.cn && bash deploy/update.sh)
+```
+
+仍然失败时提供新的完整APT报错和上述检查结果。仅在怀疑构建缓存损坏时额外执行以下无缓存构建，成功后再续跑`update.sh`：
+
+```bash
+bash <<'TWOGETHER_APT_REBUILD'
+set -eu
+cd /www/wwwroot/twogether.dacongya.cn
+docker compose -f docker-compose.yml -f docker-compose.prod.yml build --no-cache server
+bash deploy/update.sh
+TWOGETHER_APT_REBUILD
+```
+
+该错误发生在`update.sh`的镜像构建阶段，本次尝试尚未执行后面的MySQL备份、服务替换及数据库迁移；上传解压步骤已执行的网页 / 源码会保留。此修正不改接口、数据库或桌面代码，不需要重打1.0.6桌面安装包。
+
 ## 备份与恢复
 
 上传覆盖前的 `before-*` 目录保存项目源码、下载文件、原 `.env` 和可用时的旧管理文件；`update.sh` 另将迁移前 MySQL、`.env` 及旧管理目录备份至最后输出的目录。数据库业务数据、`apps/say/downloads/` 和环境配置需要一起保留，不能仅备份 Git。Navicat 与表结构说明见 [数据库管理](DATABASE.md)。

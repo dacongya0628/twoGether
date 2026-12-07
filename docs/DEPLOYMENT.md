@@ -31,6 +31,7 @@
 | 旧数据迁移、Navicat、表用途与数据库测试 | [DATABASE.md](../deploy/DATABASE.md) |
 | 角色可申请 / 仅邀请、旧受限角色迁移与上线顺序 | [角色申请与邀请升级](../deploy/DATABASE.md#角色申请与邀请升级) |
 | 删除配置后 MySQL 1045、保留或清空数据的处理选择 | [DATABASE.md 故障处理](../deploy/DATABASE.md#删除配置后出现-mysql-1045) |
+| Docker构建时APT签名校验失败、磁盘检查与重试 | [SERVER_UPDATE.md 故障处理](../deploy/SERVER_UPDATE.md#docker-构建时-apt-签名校验失败) |
 | 首页 / 管理端 / 网页图标403，公开网页权限修复 | [BAOTA_DEPLOY.md 网页权限](../deploy/BAOTA_DEPLOY.md#首页管理端或图标-403) |
 
 ## 线上入口与路径
