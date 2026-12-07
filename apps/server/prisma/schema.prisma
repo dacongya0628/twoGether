@@ -138,7 +138,7 @@ model InteractionInvitation {
   actionId       String
   params         Json?
   status         InteractionStatus  @default(pending)
-  expiresAt      DateTime
+  expiresAt      DateTime           @default(now())
   createdAt      DateTime           @default(now())
   handledAt      DateTime?
 
@@ -146,8 +146,8 @@ model InteractionInvitation {
   sender   User          @relation("InteractionSender", fields: [senderUserId], references: [id])
   receiver User          @relation("InteractionReceiver", fields: [receiverUserId], references: [id])
 
-  @@index([receiverUserId, status])
   @@index([bindingId, status])
+  @@index([receiverUserId, status])
 }
 
 model CharacterEvent {
@@ -219,7 +219,7 @@ model ContentCharacter {
 }
 
 model ContentAction {
-  stage       String           @db.VarChar(16)
+  stage        String           @db.VarChar(16)
   characterId String           @db.VarChar(40)
   id          String           @db.VarChar(40)
   name        String           @db.VarChar(40)
@@ -313,7 +313,7 @@ model InboxEvent {
 
 model Feedback {
   id         String    @id @default(cuid())
-  text       String    @db.Text
+  text       String    @db.VarChar(500)
   source     String    @db.VarChar(16)
   mailStatus String    @default("pending") @db.VarChar(16)
   createdAt  DateTime  @default(now())
