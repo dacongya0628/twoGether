@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { PrismaService } from "../common/prisma/prisma.service";
 import type { AdminState, ContentCharacter } from "./content.types";
 
-export type ContentReadScope = "all" | "published" | "download" | "developer";
+export type ContentReadScope = "all" | "published" | "download" | "developer" | "holiday";
 
 @Injectable()
 export class ContentRepository {
@@ -98,18 +98,20 @@ export class ContentRepository {
       })),
       instructions: settings.instructions,
       developer: { name: settings.developerName, email: settings.developerEmail, wechatQr: settings.wechatQr, qqQr: settings.qqQr },
+      ...(settings.holidayGreeting ? { holidayGreeting: settings.holidayGreeting as unknown as AdminState["holidayGreeting"] } : {}),
       latest,
     };
   }
 
   /** Persist individual business fields rather than storing the old state as a JSON blob. */
   private async save(tx: Prisma.TransactionClient, before: AdminState | null, state: AdminState): Promise<void> {
-    if (!before || before.instructions !== state.instructions || before.catalog.revision !== state.catalog.revision || !isDeepStrictEqual(before.developer, state.developer) || !isDeepStrictEqual(before.shareQuotes, state.shareQuotes)) {
+    if (!before || before.instructions !== state.instructions || before.catalog.revision !== state.catalog.revision || !isDeepStrictEqual(before.developer, state.developer) || !isDeepStrictEqual(before.shareQuotes, state.shareQuotes) || !isDeepStrictEqual(before.holidayGreeting, state.holidayGreeting)) {
       await tx.siteSettings.update({ where: { id: 1 }, data: {
         initialized: true, contentRevision: state.catalog.revision, instructions: state.instructions,
         shareQuotes: state.shareQuotes ?? [], publishedShareQuotes: state.catalog.shareQuotes ?? [],
         developerName: state.developer.name, developerEmail: state.developer.email,
         wechatQr: state.developer.wechatQr, qqQr: state.developer.qqQr,
+        ...(state.holidayGreeting ? { holidayGreeting: state.holidayGreeting as unknown as Prisma.InputJsonValue } : {}),
       } });
     }
     for (const stage of ["draft", "published"]) {

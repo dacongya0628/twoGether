@@ -47,6 +47,13 @@ import {
   type ReminderSettings,
   type ScheduledReminder,
 } from "../desktop/reminders";
+import {
+  BUILTIN_HOLIDAYS,
+  createLocalHolidayId,
+  DEFAULT_HOLIDAY_GREETING,
+  normalizeHolidayGreeting,
+  type HolidayGreetingSettings,
+} from "../desktop/holidays";
 import logoUrl from "../assets/logo/logo.png";
 import donateWechatUrl from "../assets/donate/wx.jpg";
 import donateAlipayUrl from "../assets/donate/zfb.jpg";
@@ -89,6 +96,9 @@ const scheduledAt = ref("");
 const scheduledRepeat = ref<"once" | "weekly">("once");
 const scheduledWeekdays = ref(REMINDER_WEEKDAYS.map((day) => day.value));
 const scheduledError = ref("");
+const holidayGreeting = ref<HolidayGreetingSettings>(normalizeHolidayGreeting(DEFAULT_HOLIDAY_GREETING));
+const holidayDraft = ref({ name: "", date: "", greeting: "" });
+const holidayError = ref("");
 const mails = ref<InboxMail[]>([]);
 const statistics = ref<{ downloads: number; installs: number } | null>(null);
 const developer = ref<{ name: string; email: string; wechatQr: string; qqQr: string } | null>(null);
@@ -1178,6 +1188,7 @@ onMounted(async () => {
   if (!state.onboardingComplete) activeTab.value = "characters";
   panelReady.value = true;
   reminders.value = normalizeReminders(state.reminders);
+  holidayGreeting.value = normalizeHolidayGreeting(state.holidayGreeting);
   updateMode.value = state.updateMode;
   appVersion.value = await getVersion().catch(() => "");
   unlistenMail = await onInboxMail(() => {
@@ -1371,8 +1382,40 @@ async function persistReminders() {
   await emitReminders(next);
 }
 
-/** Persist the independent usage-reporting preference without changing local statistics. */
-async function onReportingChange(event: Event) {
+/** 保存节日祝福设置并通知角色窗口按新设置重新检查。 */
+async function persistHolidayGreeting() {
+  const next = normalizeHolidayGreeting(holidayGreeting.value);
+  holidayGreeting.value = next;
+  await savePetState({ holidayGreeting: next });
+  await emitTo("pet", "twogether://holiday-greeting/change", null);
+}
+
+/** 添加本机自定义节日（公历 MM-DD，每年重复）。 */
+async function addHolidayFestival() {
+  const name = holidayDraft.value.name.trim().slice(0, 20);
+  const date = holidayDraft.value.date.trim();
+  if (!name || !/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(date)) {
+    holidayError.value = "请输入节日名称和 MM-DD 格式的公历日期";
+    return;
+  }
+  holidayGreeting.value.customFestivals.push({
+    id: createLocalHolidayId(),
+    name,
+    date,
+    greeting: holidayDraft.value.greeting.trim().slice(0, 600),
+  });
+  holidayDraft.value = { name: "", date: "", greeting: "" };
+  holidayError.value = "";
+  await persistHolidayGreeting();
+}
+
+/** 删除本机自定义节日。 */
+async function removeHolidayFestival(id: string) {
+  holidayGreeting.value.customFestivals = holidayGreeting.value.customFestivals.filter((item) => item.id !== id);
+  await persistHolidayGreeting();
+}
+
+/** Persist the independent usage-reporting preference without changing local statistics. */async function onReportingChange(event: Event) {
   const enabled = (event.target as HTMLInputElement).checked;
   reportingBusy.value = true;
   reportingStatus.value = "";
@@ -1724,6 +1767,38 @@ async function openSharePage() {
             </form>
           </details>
         </section>
+        <section class="section">
+          <div class="section-heading"><h2>节日祝福</h2><span class="tag" :class="{ mint: holidayGreeting.enabled }">{{ holidayGreeting.enabled ? '已开启' : '已关闭' }}</span></div>
+          <label class="setting-row"><span>节假日自动祝福</span><input v-model="holidayGreeting.enabled" class="toggle" type="checkbox" @change="persistHolidayGreeting" /></label>
+          <label class="field">当天触发时间<input v-model="holidayGreeting.time" type="time" required @change="persistHolidayGreeting" /></label>
+          <p class="status">内置元旦、情人节、520、儿童节、国庆、平安夜、圣诞及春节、元宵、端午、七夕、中秋、重阳、腊八、除夕等农历节日；当天到点自动祝福一次，遵守安静时段与提醒方式。</p>
+          <details class="add-reminder">
+            <summary><Plus :size="16" /> 自定义节日（{{ holidayGreeting.customFestivals.length }} 个）</summary>
+            <article v-for="item in holidayGreeting.customFestivals" :key="item.id" class="reminder-item">
+              <div class="reminder-top">
+                <input v-model="item.name" class="reminder-name" type="text" maxlength="20" placeholder="节日 / 纪念日名称" aria-label="自定义节日名称" @change="persistHolidayGreeting" />
+                <input v-model="item.date" class="holiday-date" type="text" maxlength="5" placeholder="MM-DD" aria-label="公历日期（月-日）" @change="persistHolidayGreeting" />
+                <button type="button" class="icon-button danger" title="删除自定义节日" aria-label="删除自定义节日" @click="removeHolidayFestival(item.id)"><Trash2 :size="16" /></button>
+              </div>
+              <textarea v-model="item.greeting" class="reminder-text holiday-textarea" rows="2" maxlength="600" placeholder="祝福语，每行一条；留空使用通用祝福" aria-label="自定义节日祝福语" @change="persistHolidayGreeting"></textarea>
+            </article>
+            <form @submit.prevent="addHolidayFestival">
+              <label class="field">节日名称<input v-model="holidayDraft.name" type="text" maxlength="20" required placeholder="例如：我们的纪念日" /></label>
+              <label class="field">公历日期<input v-model="holidayDraft.date" type="text" maxlength="5" required placeholder="MM-DD" pattern="(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])" /></label>
+              <label class="field">祝福语（可选，每行一条）<textarea v-model="holidayDraft.greeting" rows="2" maxlength="600"></textarea></label>
+              <p v-if="holidayError" class="status error" role="alert">{{ holidayError }}</p>
+              <button type="submit" class="button primary"><Plus :size="16" /> 添加节日</button>
+            </form>
+          </details>
+          <details class="add-reminder">
+            <summary><Plus :size="16" /> 自定义节日祝福语</summary>
+            <label v-for="festival in BUILTIN_HOLIDAYS" :key="festival.id" class="field">
+              {{ festival.name }}
+              <textarea v-model="holidayGreeting.greetings[festival.id]" class="reminder-text holiday-textarea" rows="2" maxlength="600" :placeholder="festival.greetings[0]" :aria-label="`${festival.name}祝福语`" @change="persistHolidayGreeting"></textarea>
+            </label>
+            <p class="status">每行一条；留空则使用管理端下发或内置祝福语。</p>
+          </details>
+        </section>
       </div>
 
       <div v-show="activeTab === 'inbox'" class="page-content">
@@ -2041,6 +2116,8 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; f
 .reminder-name { flex: 1; width: 0; min-width: 0; border: 0; border-bottom: 1px solid transparent; background: transparent; padding: 7px 0; font-weight: 600; }
 .reminder-name:hover, .reminder-name:focus { border-bottom-color: #e3d5de; }
 .reminder-text { width: 100%; margin: 8px 0 10px; padding: 9px 10px; border: 1px solid #eee9ee; border-radius: 5px; background: #fcfafc; font-size: 12px; }
+.holiday-date { flex: none; width: 74px; padding: 7px 6px; border: 1px solid #eee9ee; border-radius: 5px; background: #fcfafc; font-size: 12px; }
+.holiday-textarea { resize: vertical; line-height: 1.6; }
 .interval { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; color: #8a808e; font-size: 12px; }
 .interval input { width: 65px; padding: 6px 8px; border: 1px solid #e6dfe7; border-radius: 5px; background: #fff; }
 .add-reminder { margin-top: 16px; }

@@ -424,6 +424,7 @@ function render() {
   $("#draft-status").className = `badge${hasDraft() ? " draft" : ""}`;
   document.querySelectorAll("[data-publish-content]").forEach((button) => { button.disabled = !hasDraft(); });
   renderQuotes();
+  renderHoliday();
   if (!selectedCharacter()) libraryOpen = true;
   $("#characters").classList.toggle("library-open", libraryOpen);
   renderCharacterLibrary();
@@ -1004,8 +1005,71 @@ for (const field of ["wechatQr", "qqQr"]) {
     renderContact(field, "", "保存后移除");
   });
 }
-$("#developer-form").addEventListener("submit", (event) => { event.preventDefault(); const form = event.currentTarget; run(async () => {
-  const data = new FormData(form);
+/** 生成一行自定义节日编辑行。 */
+function holidayCustomRow(item = { id: "", name: "", date: "", greetings: [] }) {
+  const row = node("article", undefined, "holiday-custom");
+  row.dataset.holidayCustomId = item.id || "";
+  const name = node("input"); name.type = "text"; name.maxLength = 20; name.placeholder = "节日 / 纪念日名称"; name.value = item.name || ""; name.dataset.field = "name";
+  const date = node("input"); date.type = "text"; date.maxLength = 5; date.placeholder = "MM-DD"; date.value = item.date || ""; date.dataset.field = "date";
+  const remove = command("", () => { row.remove(); }, "icon danger", "trash"); remove.title = "删除自定义节日"; remove.setAttribute("aria-label", "删除自定义节日");
+  const top = node("div", undefined, "holiday-custom-top"); top.append(name, date, remove);
+  const greeting = node("textarea"); greeting.rows = 2; greeting.maxLength = 600; greeting.placeholder = "祝福语，每行一条；留空使用通用祝福"; greeting.value = (item.greetings || []).join("\n"); greeting.dataset.field = "greetings";
+  row.append(top, greeting);
+  return row;
+}
+
+/** 渲染节日祝福配置表单（内置节日与自定义节日）。 */
+function renderHoliday() {
+  const config = state.holidayGreeting || { enabled: false, time: "09:00", greetings: {}, customFestivals: [] };
+  $("#holiday-enabled").checked = config.enabled === true;
+  $("#holiday-time").value = config.time || "09:00";
+  const builtin = $("#holiday-builtin-list");
+  builtin.replaceChildren();
+  for (const item of state.builtinHolidays || []) {
+    const label = node("label");
+    label.append(document.createTextNode(item.name));
+    const textarea = node("textarea");
+    textarea.rows = 2; textarea.maxLength = 600; textarea.dataset.holidayId = item.id;
+    textarea.placeholder = item.example || "";
+    textarea.value = (config.greetings?.[item.id] || []).join("\n");
+    label.append(textarea); builtin.append(label);
+  }
+  const custom = $("#holiday-custom-list");
+  custom.replaceChildren();
+  for (const item of config.customFestivals || []) custom.append(holidayCustomRow(item));
+  if (!(config.customFestivals || []).length) custom.append(node("p", "还没有自定义节日", "muted"));
+}
+
+/** 收集节日祝福表单为管理端配置 JSON。 */
+function collectHoliday() {
+  const greetings = {};
+  for (const textarea of document.querySelectorAll("#holiday-builtin-list textarea")) {
+    const lines = textarea.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    if (lines.length) greetings[textarea.dataset.holidayId] = lines;
+  }
+  const customFestivals = [];
+  for (const row of document.querySelectorAll("#holiday-custom-list .holiday-custom")) {
+    const name = row.querySelector('[data-field="name"]').value.trim();
+    const date = row.querySelector('[data-field="date"]').value.trim();
+    if (!name && !date) continue;
+    if (!name || !/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(date)) throw new Error("自定义节日需要填写名称和 MM-DD 格式日期");
+    const lines = row.querySelector('[data-field="greetings"]').value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    customFestivals.push({ id: row.dataset.holidayCustomId || `custom_${crypto.randomUUID().slice(0, 8)}`, name, date, greetings: lines });
+  }
+  return { enabled: $("#holiday-enabled").checked, time: $("#holiday-time").value, greetings, customFestivals };
+}
+
+$("#holiday-add").addEventListener("click", () => {
+  const list = $("#holiday-custom-list");
+  list.querySelector(".muted")?.remove();
+  list.append(holidayCustomRow());
+});
+$("#holiday-form").addEventListener("submit", (event) => { event.preventDefault(); run(async () => {
+  await request("/holiday-greeting", "PUT", collectHoliday());
+  await refresh();
+  notify("节日祝福设置已保存");
+}); });
+$("#developer-form").addEventListener("submit", (event) => { event.preventDefault(); const form = event.currentTarget; run(async () => {  const data = new FormData(form);
   for (const field of ["wechatQr", "qqQr"]) {
     const file = form.elements[field].files[0];
     if (!file) data.delete(field);

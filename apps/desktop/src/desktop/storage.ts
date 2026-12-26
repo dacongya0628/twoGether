@@ -12,6 +12,7 @@ import {
   normalizeReminders,
   type ReminderSettings,
 } from "./reminders";
+import { DEFAULT_HOLIDAY_GREETING, normalizeHolidayGreeting, type HolidayGreetingSettings } from "./holidays";
 import type { UpdateMode } from "./updater";
 import { normalizeQuietHours, type QuietHours } from "./quiet-hours";
 
@@ -33,6 +34,8 @@ export interface PetWindowState {
   inboxCode?: string;
   /** Local care reminders. */
   reminders: ReminderSettings;
+  /** 节假日自动祝福设置。 */
+  holidayGreeting: HolidayGreetingSettings;
   updateMode: UpdateMode;
   quietHours: QuietHours;
   onboardingComplete: boolean;
@@ -52,6 +55,7 @@ const DEFAULT_STATE: PetWindowState = {
   alwaysOnTop: true,
   ownerName: "",
   reminders: structuredClone(DEFAULT_REMINDERS),
+  holidayGreeting: structuredClone(DEFAULT_HOLIDAY_GREETING),
   updateMode: "confirm",
   quietHours: normalizeQuietHours(),
   onboardingComplete: false,
@@ -90,6 +94,7 @@ export async function loadPetState(): Promise<PetWindowState> {
   merged.playbackSpeed = normalizePlaybackSpeed(saved);
   merged.alwaysOnTop = saved?.alwaysOnTop ?? DEFAULT_STATE.alwaysOnTop;
   merged.reminders = normalizeReminders(saved?.reminders ?? merged.reminders);
+  merged.holidayGreeting = normalizeHolidayGreeting(saved?.holidayGreeting ?? merged.holidayGreeting);
   merged.updateMode = saved?.updateMode === "auto" ? "auto" : "confirm";
   merged.quietHours = normalizeQuietHours(saved?.quietHours);
   merged.onboardingComplete = saved?.onboardingComplete === true;
@@ -103,6 +108,7 @@ export async function loadPetState(): Promise<PetWindowState> {
 export async function savePetState(state: Partial<PetWindowState>): Promise<void> {
   const next = { ...state };
   if (state.reminders) next.reminders = normalizeReminders(state.reminders);
+  if (state.holidayGreeting) next.holidayGreeting = normalizeHolidayGreeting(state.holidayGreeting);
   if (state.playbackSpeed !== undefined) next.playbackSpeed = clampPlaybackSpeed(Number(state.playbackSpeed) || PLAYBACK_SPEED_DEFAULT);
   for (const [key, value] of Object.entries(next)) await store.set(`pet.${key}`, value);
   await store.save();

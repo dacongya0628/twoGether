@@ -43,6 +43,8 @@ import {
 } from "../desktop/inbox-mail";
 import { ReminderRunner } from "../desktop/reminder-runner";
 import type { ReminderSettings } from "../desktop/reminders";
+import { HolidayGreetingRunner, fetchHolidayRemote } from "../desktop/holiday-runner";
+import type { HolidayGreetingRemote } from "../desktop/holidays";
 import { checkForUpdate, publishUpdateProgress, EVENT_UPDATE_QUERY, EVENT_UPDATE_REQUEST } from "../desktop/updater";
 import { NoticeQueue, EVENT_NOTICE_QUEUE } from "../desktop/notice-queue";
 import { isQuietTime, normalizeQuietHours } from "../desktop/quiet-hours";
@@ -98,6 +100,10 @@ let closeInbox: (() => void) | undefined;
 let closeContent: (() => void) | undefined;
 let installationReported = false;
 let reminderRunner: ReminderRunner | undefined;
+let reminderSettings: ReminderSettings | undefined;
+let holidayRunner: HolidayGreetingRunner | undefined;
+let holidayRemote: HolidayGreetingRemote | null = null;
+let holidayRemoteTimer: number | undefined;
 let noticeTimer: number | undefined;
 let quietHours = normalizeQuietHours();
 const noticeQueue = new NoticeQueue(showBubble, () => {
@@ -484,7 +490,10 @@ onMounted(async () => {
   onboardingComplete.value = state.onboardingComplete;
   unsubscribers.push(await listen("twogether://onboarding/complete", () => {
     onboardingComplete.value = true;
-    void loadPetState().then(saved => reminderRunner?.restart(saved.reminders));
+    void loadPetState().then(saved => {
+      reminderRunner?.restart(saved.reminders);
+      holidayRunner?.start(saved.holidayGreeting, holidayRemote);
+    });
   }));
   unsubscribers.push(await listen(EVENT_UPDATE_QUERY, () => { void publishUpdateProgress(); }));
   unsubscribers.push(await listen(EVENT_UPDATE_REQUEST, () => {
@@ -529,6 +538,22 @@ onMounted(async () => {
 
   reminderRunner = new ReminderRunner((text, settings) => noticeQueue.enqueue(text, "reminder", settings.notifyBubble, settings.notifySystem), true);
   if (onboardingComplete.value) reminderRunner.restart(state.reminders);
+
+  reminderSettings = state.reminders;
+  holidayRunner = new HolidayGreetingRunner((text) => noticeQueue.enqueue(text, "reminder", reminderSettings?.notifyBubble ?? true, reminderSettings?.notifySystem ?? true));
+  if (onboardingComplete.value) holidayRunner.start(state.holidayGreeting, holidayRemote);
+  const refreshHolidayRemote = async () => {
+    const remote = await fetchHolidayRemote().catch(() => null);
+    if (!remote) return;
+    holidayRemote = remote;
+    holidayRunner?.setRemote(remote);
+  };
+  void refreshHolidayRemote();
+  holidayRemoteTimer = window.setInterval(() => { void refreshHolidayRemote(); }, 30 * 60 * 1000);
+  unsubscribers.push(await listen("twogether://holiday-greeting/change", async () => {
+    const saved = await loadPetState();
+    holidayRunner?.start(saved.holidayGreeting, holidayRemote);
+  }));
 
   unsubscribers.push(await onAction(playAction));
   unsubscribers.push(await listen<{ name: string }>(EVENT_OWNER_NAME, ({ payload }) => {
@@ -585,6 +610,7 @@ onMounted(async () => {
   );
   unsubscribers.push(
     await onReminders(async (reminders: ReminderSettings) => {
+      reminderSettings = reminders;
       reminderRunner?.restart(reminders);
       await savePetState({ reminders });
     }),
@@ -639,6 +665,8 @@ onUnmounted(() => {
   hideActivity();
   if (bubbleTimer) window.clearTimeout(bubbleTimer);
   reminderRunner?.stop();
+  holidayRunner?.stop();
+  if (holidayRemoteTimer) window.clearInterval(holidayRemoteTimer);
   closeInbox?.();
   hitRegionObserver?.disconnect();
   window.removeEventListener("resize", updateHitRegions);

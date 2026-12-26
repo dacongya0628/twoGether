@@ -200,6 +200,10 @@ model SiteSettings {
   developerEmail  String  @db.VarChar(254)
   wechatQr        String  @db.Text
   qqQr            String  @db.Text
+  /// 管理端节日祝福配置（HolidayGreetingRemote JSON）。
+  holidayGreeting Json?
+  /// 服务端节日推送去重状态（{ date, keys }）。
+  holidayGreetingState Json?
 }
 
 model ContentCharacter {

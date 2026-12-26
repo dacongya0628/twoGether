@@ -3,3 +3,4 @@ export * from "./errors";
 export * from "./auth";
 export * from "./character";
 export * from "./binding";
+export * from "./holidays";

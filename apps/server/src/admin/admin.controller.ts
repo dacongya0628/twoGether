@@ -84,6 +84,9 @@ export class AdminController {
   /** Save public installation instructions. */
   @Put("instructions") async instructions(@Body() body: Record<string, unknown>) { return { data: await this.content.putInstructions(body) }; }
 
+  /** Save holiday greeting copy and server-side push schedule. */
+  @Put("holiday-greeting") async holidayGreeting(@Body() body: Record<string, unknown>) { return { data: await this.content.putHolidayGreeting(body) }; }
+
   /** Publish developer contacts without changing character or installer versions. */
   @Post("developer")
   @UseInterceptors(FileFieldsInterceptor([{ name: "wechatQr", maxCount: 1 }, { name: "qqQr", maxCount: 1 }], { storage, limits: { fileSize: 1024 * 1024, fields: 4, fieldSize: 1024, files: 2 } }))
@@ -134,6 +137,11 @@ export class PublicContentController {
   @Get("developer")
   @Header("Cache-Control", "no-store")
   async developer() { return { data: await this.content.developerInfo() }; }
+
+  /** Return holiday greeting copy and schedule for desktop local greetings. */
+  @Get("holiday-greeting")
+  @Header("Cache-Control", "no-store")
+  async holidayGreeting() { return { data: await this.content.holidayGreeting() }; }
 
   /** Return a Tauri manifest with this deployment's package URLs, or 204 before a release. */
   @Get("update")

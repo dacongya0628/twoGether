@@ -1,3 +1,5 @@
+import type { HolidayGreetingRemote } from "@twogether/shared";
+
 export interface ContentAction {
   id: string;
   name: string;
@@ -56,5 +58,6 @@ export interface AdminState {
   releases: Release[];
   instructions: string;
   developer: DeveloperInfo;
+  holidayGreeting?: HolidayGreetingRemote;
   latest: { version: string; notes: string; title?: string; pub_date: string; platforms: Record<string, { url: string; signature: string; version?: string; title?: string; notes?: string; instructions?: string; pub_date?: string }>; installers?: Record<string, { url: string }> } | null;
 }

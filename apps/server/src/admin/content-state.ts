@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { unzipSync, zipSync } from "fflate";
 import { imageSize } from "image-size";
 import { Worker } from "node:worker_threads";
+import { BUILTIN_HOLIDAYS, DEFAULT_HOLIDAY_REMOTE, HOLIDAY_DATE_RE, HOLIDAY_TIME_RE, normalizeHolidayRemote, type HolidayGreetingRemote } from "@twogether/shared";
 import type { AdminState, ContentAction, ContentCatalog, ContentCharacter, DeveloperInfo, Release } from "./content.types";
 
 const ID = /^[a-z][a-z0-9_-]{0,39}$/;
@@ -132,7 +133,7 @@ export class ContentState {
   }
 
   /** Return a detached snapshot to avoid accidental mutations by request handlers. */
-  snapshot() { return { ...structuredClone(this.state), latest: this.publishedInfo(), defaultInstructions: PLATFORM_INSTRUCTIONS }; }
+  snapshot() { return { ...structuredClone(this.state), latest: this.publishedInfo(), defaultInstructions: PLATFORM_INSTRUCTIONS, builtinHolidays: BUILTIN_HOLIDAYS.map(({ id, name, greetings }) => ({ id, name, example: greetings[0] ?? "" })) }; }
 
   /** Expose only the last published content to public clients. */
   catalog(): ContentCatalog { return structuredClone(this.state.catalog); }
@@ -160,6 +161,26 @@ export class ContentState {
     const developer = { ...this.state.developer };
     for (const field of ["wechatQr", "qqQr"] as const) if (developer[field]) developer[field] = this.publicUrl(developer[field]);
     return developer;
+  }
+
+  /** 返回可下发给桌面的节日祝福配置（未配置时默认关闭）。 */
+  holidayGreeting(): HolidayGreetingRemote {
+    return structuredClone(this.state.holidayGreeting ?? DEFAULT_HOLIDAY_REMOTE);
+  }
+
+  /** 校验并保存管理端节日祝福配置，非法输入直接拒绝。 */
+  putHolidayGreeting(body: Record<string, unknown>): HolidayGreetingRemote {
+    if (typeof body?.enabled !== "boolean") throw new BadRequestException("启用状态不正确");
+    if (typeof body.time !== "string" || !HOLIDAY_TIME_RE.test(body.time)) throw new BadRequestException("祝福时间格式应为 HH:mm");
+    if (body.greetings !== undefined && (typeof body.greetings !== "object" || body.greetings === null || Array.isArray(body.greetings))) throw new BadRequestException("祝福语格式不正确");
+    if (body.customFestivals !== undefined && !Array.isArray(body.customFestivals)) throw new BadRequestException("自定义节日格式不正确");
+    for (const item of (body.customFestivals as unknown[] | undefined) ?? []) {
+      const festival = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+      if (typeof festival.name !== "string" || !festival.name.trim() || festival.name.trim().length > 20) throw new BadRequestException("自定义节日名称须为1-20字");
+      if (typeof festival.date !== "string" || !HOLIDAY_DATE_RE.test(festival.date)) throw new BadRequestException("自定义节日日期格式应为 MM-DD");
+    }
+    this.state.holidayGreeting = normalizeHolidayRemote(body);
+    return this.holidayGreeting();
   }
 
   /** Save contact details and optional immutable PNG/JPEG contact codes. */

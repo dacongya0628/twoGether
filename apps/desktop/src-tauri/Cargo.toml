@@ -1,6 +1,6 @@
 [package]
 name = "desktop"
-version = "1.0.8"
+version = "1.0.9"
 description = "TwoGether desktop client"
 authors = ["TwoGether"]
 edition = "2021"

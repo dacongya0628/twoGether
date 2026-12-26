@@ -132,6 +132,10 @@ export class ContentService implements OnModuleInit {
   downloadInfo() { return this.run(false, (content) => content.downloadInfo(), "download"); }
   /** Load public developer contacts from MySQL. */
   developerInfo() { return this.run(false, (content) => content.developerInfo(), "developer"); }
+  /** Load holiday greeting copy and schedule for desktop local greetings. */
+  holidayGreeting() { return this.run(false, (content) => content.holidayGreeting(), "holiday"); }
+  /** Save holiday greeting copy and server-side push schedule. */
+  putHolidayGreeting(body: Record<string, unknown>) { return this.run(true, (content) => content.putHolidayGreeting(body)); }
   /** Load updater metadata from MySQL. */
   updateInfo(platform?: string) { return this.run(false, (content) => content.updateInfo(platform), "download"); }
   /** Save developer contacts and their uploaded image paths. */
